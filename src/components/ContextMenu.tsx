@@ -10,6 +10,7 @@ import {
   Crosshair,
   ExternalLink,
   FileVideo,
+  Flag,
   FolderOpen,
   FolderPlus,
   Gauge,
@@ -33,6 +34,7 @@ import {
   ContextMenuTarget,
   normalizeContextPathForDisplay,
 } from "../contextMenuTypes";
+import type { VideoFile } from "../types";
 import { isTauriDesktop } from "../platformFs";
 import { isPhoto, safeCopyToClipboard } from "../utils";
 import { requestOpenLocationOnMap } from "../gpsUtils";
@@ -41,7 +43,9 @@ import { getAnyCachedGpsCoordsForVideo } from "../gpsIndexStore";
 import { showAppToast } from "../toastUtils";
 import { showInExplorer } from "../showInExplorer";
 import { findBookmarkByPath, removeBookmark } from "../bookmarksUtils";
-import { surfacePortalTarget, useSurfaceWindow } from "../multiscreen/surfaceContext";
+import { useAllAlbums } from "../context/AlbumsContext";
+import { getAlbumsForFlag } from "../flagAlbums";
+import { topLayerPortalTarget, useSurfaceWindow } from "../multiscreen/surfaceContext";
 import { ActiveContextModal } from "./ContextActionModals";
 
 interface ContextMenuProps {
@@ -105,6 +109,14 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
   });
   const [focusedIndex, setFocusedIndex] = useState<number>(-1);
   const [isMoreOpen, setIsMoreOpen] = useState(false);
+  const [isAlbumListOpen, setIsAlbumListOpen] = useState(false);
+  const allAlbums = useAllAlbums();
+  const ownAlbums = useMemo(() => {
+    if (target.type !== "file") return [];
+    const video =
+      target.video ?? ({ name: target.name, absolutePath: target.path, file: { name: target.name } } as unknown as VideoFile);
+    return getAlbumsForFlag(video, allAlbums, null, [...(target.albumIds ?? []), ...(target.albumId ? [target.albumId] : [])]);
+  }, [target, allAlbums]);
   const isDesktop = isTauriDesktop();
   const displayPath = normalizeContextPathForDisplay(target.path) || target.name;
   const existingBookmark = findBookmarkByPath(target.path, target.type);
@@ -407,18 +419,60 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
           handlers.onAddToQueue(target);
         },
       });
-      list.push({ kind: "separator", id: "sep-file-1" });
       list.push({
         kind: "action",
-        id: "file-open-map",
-        label: "Open in Map",
-        icon: <MapPin className="w-3.5 h-3.5 text-emerald-400" />,
+        id: "file-add-flag",
+        label: "Add Flag…",
+        icon: <Flag className="w-3.5 h-3.5 text-emerald-400 fill-current" />,
         accent: "emerald",
         onSelect: () => {
           onClose();
-          void handlers.onOpenOnMap(target);
+          onOpenModal({ kind: "addFlag", target });
         },
       });
+      list.push({ kind: "separator", id: "sep-file-1" });
+      if (ownAlbums.length > 0) {
+        const openIn = (album: (typeof ownAlbums)[number]) => {
+          onClose();
+          void handlers.onOpenInAlbum(target, album);
+        };
+        list.push({
+          kind: "action",
+          id: "file-open-album",
+          label: ownAlbums.length === 1 ? `Open in Album: ${ownAlbums[0].name}` : `Open in Album (${ownAlbums.length})`,
+          icon: <FolderOpen className="w-3.5 h-3.5 text-emerald-400" />,
+          accent: "emerald",
+          onSelect: () => {
+            if (ownAlbums.length === 1) openIn(ownAlbums[0]);
+            else setIsAlbumListOpen((prev) => !prev);
+          },
+        });
+        if (isAlbumListOpen && ownAlbums.length > 1) {
+          for (const album of ownAlbums) {
+            list.push({
+              kind: "action",
+              id: `file-open-album-${album.id}`,
+              label: album.name,
+              icon: <FolderOpen className="w-3.5 h-3.5 ml-4 text-zinc-400" />,
+              accent: "emerald",
+              onSelect: () => openIn(album),
+            });
+          }
+        }
+      }
+      if (!target.isOnMap) {
+        list.push({
+          kind: "action",
+          id: "file-open-map",
+          label: "Open in Map",
+          icon: <MapPin className="w-3.5 h-3.5 text-emerald-400" />,
+          accent: "emerald",
+          onSelect: () => {
+            onClose();
+            void handlers.onOpenOnMap(target);
+          },
+        });
+      }
       list.push({
         kind: "action",
         id: "file-pick-gps",
@@ -611,7 +665,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
     const short: BuiltMenuItem[] = [];
     pushOwnActions(short, target.mainActions);
     return [...short, { kind: "separator", id: "sep-more" }, switchTo(true)];
-  }, [target, displayPath, existingBookmark, isDesktop, handlers, onClose, onOpenModal, isMoreOpen]);
+  }, [target, displayPath, existingBookmark, isDesktop, handlers, onClose, onOpenModal, isMoreOpen, ownAlbums, isAlbumListOpen]);
 
   const actionableIndices = useMemo(
     () =>
@@ -794,7 +848,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
             }`}
           >
             <span className="shrink-0">{item.icon}</span>
-            <span className="flex-1 truncate">{item.label}</span>
+            <span className="flex-1 truncate" title={item.label}>{item.label}</span>
           </button>
         );
       })}
@@ -803,5 +857,5 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
   );
 
   if (typeof document === "undefined") return menuElement;
-  return createPortal(menuElement, surfacePortalTarget(surfaceWin));
+  return createPortal(menuElement, topLayerPortalTarget(surfaceWin));
 };

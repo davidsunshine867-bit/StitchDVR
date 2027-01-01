@@ -12,7 +12,7 @@ import { isPhoto, safeLocalStorage } from "./utils";
 const STORAGE_KEY = "stitch_dvr_resume_points";
 const MAX_ENTRIES = 1000;
 const WATCHED_KEY = "stitch_dvr_watched";
-const MAX_WATCHED = 5000;
+const MAX_WATCHED = 12000;
 const SAVE_EVERY_MS = 5000;
 /** Below this there is nothing worth resuming. */
 const MIN_POSITION_SEC = 2;
@@ -100,7 +100,7 @@ export function subscribeWatchProgress(listener: () => void): () => void {
 }
 
 function useWatchValue<T extends string | number>(video: VideoFile, read: (video: VideoFile) => T): T {
-  const key = resumeKey(video);
+  const key = watchedKey(video);
   const subscribe = useCallback(
     (listener: () => void) => {
       if (!key) return () => {};
@@ -129,7 +129,7 @@ export const useSavedPosition = (video: VideoFile) => useWatchValue(video, getSa
 export type WatchStatus = "new" | "started" | "watched" | "rerun";
 
 export function getWatchStatus(video: VideoFile): WatchStatus {
-  const key = resumeKey(video);
+  const key = watchedKey(video);
   if (!key) return "new";
   const isStarted = (loadPoints().get(key)?.[0] ?? 0) > 0;
   const finished = loadWatched().get(key);
@@ -149,7 +149,7 @@ export interface WatchProgress {
 }
 
 export function getWatchProgress(video: VideoFile): WatchProgress {
-  const key = resumeKey(video);
+  const key = watchedKey(video);
   const point = key ? loadPoints().get(key) : undefined;
   const finished = key ? loadWatched().get(key) : undefined;
   return {
@@ -163,7 +163,7 @@ export function getWatchProgress(video: VideoFile): WatchProgress {
 /** The user marks videos as watched or not watched, without playing them. */
 export function setWatchedByHand(videos: VideoFile[], isWatched: boolean): void {
   for (const video of videos) {
-    const key = resumeKey(video);
+    const key = watchedKey(video);
     if (!key) continue;
     loadPoints().delete(key);
     if (isWatched) loadWatched().set(key, [Date.now(), Math.max(1, loadWatched().get(key)?.[1] ?? 0), 0]);
@@ -196,6 +196,16 @@ export function resumeKey(video: VideoFile): string | null {
   const size = video.size || video.file?.size || 0;
   if (size > 0) return `${video.name.toLowerCase()}|${size}`;
   const path = video.absolutePath || video.relativePath || video.file?.webkitRelativePath || "";
+  return path ? path.replace(/\\/g, "/").toLowerCase() : null;
+}
+
+/** A photo has no place to resume at, but it can be marked as watched. */
+function watchedKey(video: VideoFile): string | null {
+  const key = resumeKey(video);
+  if (key || (video as any).flagId !== undefined || !isPhoto(video.file as unknown as File)) return key;
+  const size = video.size || video.file?.size || 0;
+  if (size > 0) return `${video.name.toLowerCase()}|${size}`;
+  const path = video.absolutePath || video.relativePath || "";
   return path ? path.replace(/\\/g, "/").toLowerCase() : null;
 }
 

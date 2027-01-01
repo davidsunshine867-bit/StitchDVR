@@ -25,6 +25,7 @@ import {
   hexToRgba,
   isPresetAdjusted,
 } from "./cueStore";
+import { setVideoLayerClean, useVideoLayerClean } from "../cleanVideoLayer";
 import { DirectionButtons } from "./DirectionButtons";
 import { FONT_OPTIONS } from "./stylePresets";
 import type {
@@ -80,6 +81,7 @@ const SubtitleStylePanelInner: React.FC<SubtitleStylePanelProps> = ({
   onScale,
   onWidth,
 }) => {
+  const isLayerClean = useVideoLayerClean();
   const [tab, setTab] = useState<Tab>("styles");
   const [filter, setFilter] = useState<Filter>("all");
   const [naming, setNaming] = useState<{ mode: "new" | "rename"; id?: string; name: string } | null>(null);
@@ -608,6 +610,11 @@ const SubtitleStylePanelInner: React.FC<SubtitleStylePanelProps> = ({
                   label="Blur the video behind the box"
                   onChange={(v) => update({ chatBlurEnabled: v })}
                 />
+                <Toggle
+                  checked={isLayerClean}
+                  label="Keep RTX VSR working (no blur over the video)"
+                  onChange={setVideoLayerClean}
+                />
                 <SliderField label="Round corners" value={style.chatBorderRadius} min={0} max={60} step={1} suffix="px" onChange={(v) => update({ chatBorderRadius: v })} />
                 <SliderField label="Space left and right" value={style.chatPaddingX} min={0} max={100} step={1} suffix="px" onChange={(v) => update({ chatPaddingX: v })} />
                 <SliderField label="Space above and below" value={style.chatPaddingY} min={0} max={60} step={1} suffix="px" onChange={(v) => update({ chatPaddingY: v })} />
@@ -636,6 +643,11 @@ const SubtitleStylePanelInner: React.FC<SubtitleStylePanelProps> = ({
                 )}
                 <SliderField label="Taller" value={style.coverPadY} min={0} max={200} step={1} suffix="px" onChange={(v) => update({ coverPadY: v })} />
                 <SliderField label="Blur" value={style.coverBlurPx} min={0} max={80} step={1} suffix="px" onChange={(v) => update({ coverBlurPx: v })} />
+                <Toggle
+                  checked={isLayerClean}
+                  label="Keep RTX VSR working (no blur over the video)"
+                  onChange={setVideoLayerClean}
+                />
                 {style.coverShape !== "pill" && (
                   <SliderField label="Softness of the edges" value={style.coverFeatherPx} min={0} max={100} step={1} suffix="px" onChange={(v) => update({ coverFeatherPx: v })} />
                 )}

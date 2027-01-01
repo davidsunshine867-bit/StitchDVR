@@ -3,7 +3,7 @@ import { getAlbumMediaSavedTimes } from "../albumMediaCache";
 import { collectAllMedia, forgetAlbumList, requestMapData, type AllMedia, type MapDataSources } from "../map/mapDataset";
 import type { VideoFile } from "../types";
 
-/** The files of every album, for "Load Entire Album to Cinema". The map's lists are used, and its places. */
+/** The files of every album, for "Include All Albums". The map's lists are used, and its places. */
 
 export interface AllMediaSources extends MapDataSources {
   openAlbumId: string;

@@ -34,11 +34,19 @@ interface MapInfoCardProps {
   width: number;
   /** A picture of this size stands on the pin: the card goes next to it instead of over it. */
   beside?: { width: number; height: number } | null;
+  onContextMenu?: (e: React.MouseEvent) => void;
   children: React.ReactNode;
 }
 
 /** The card of a clicked pin: above the toolbars, and always completely inside the window. */
-export const MapInfoCard: React.FC<MapInfoCardProps> = ({ x, y, width, beside, children }) => {
+export const MapInfoCard: React.FC<MapInfoCardProps> = ({
+  x,
+  y,
+  width,
+  beside,
+  onContextMenu = stop,
+  children,
+}) => {
   const win = useSurfaceWindow();
   const anchorRef = useRef<HTMLSpanElement | null>(null);
   const cardRef = useRef<HTMLDivElement | null>(null);
@@ -109,6 +117,7 @@ export const MapInfoCard: React.FC<MapInfoCardProps> = ({ x, y, width, beside, c
             className="fixed z-[49] rounded-xl bg-zinc-950/95 border border-zinc-700 shadow-2xl p-2.5 text-zinc-100 space-y-2 backdrop-blur-md overflow-y-auto"
             style={{ width, maxHeight: `calc(100vh - ${MARGIN * 2}px)`, visibility: "hidden" }}
             {...KEEP_EVENTS}
+            onContextMenu={onContextMenu}
           >
             {children}
           </div>,

@@ -57,6 +57,7 @@ interface MapCycleThumbnailsOverlayProps {
   >;
   buildItemsForMembers: (members: OfflineMapPinCluster[]) => FanoutMediaItem[];
   onPlayItem: (item: FanoutMediaItem, groupItems: FanoutMediaItem[], title: string) => void;
+  onItemContextMenu?: (e: React.MouseEvent, item: FanoutMediaItem) => void;
   onExpandGroup: (entry: {
     clusterKey: string;
     groupLabel: string;
@@ -439,7 +440,8 @@ const MiniBurstThumb: React.FC<{
   sizePx: number;
   accentHex: string;
   onClick: () => void;
-}> = ({ item, isHero, sizePx, accentHex, onClick }) => {
+  onContextMenu?: (e: React.MouseEvent) => void;
+}> = ({ item, isHero, sizePx, accentHex, onClick, onContextMenu }) => {
   const [url, setUrl] = useState<string | null>(() => getCachedMapThumbUrl(item.video));
 
   useEffect(() => {
@@ -465,6 +467,7 @@ const MiniBurstThumb: React.FC<{
     <button
       type="button"
       onClick={onClick}
+      onContextMenu={onContextMenu}
       className="pointer-events-auto relative rounded-lg overflow-hidden bg-zinc-900 cursor-pointer transition-all duration-300 shrink-0 hover:scale-105"
       style={{
         width: `${sizePx}px`,
@@ -492,6 +495,7 @@ export const MapCycleThumbnailsOverlay: React.FC<MapCycleThumbnailsOverlayProps>
   visibleThumbsGetterRef,
   buildItemsForMembers,
   onPlayItem,
+  onItemContextMenu,
   onExpandGroup,
   onOpenInfo,
   onOpenSettings,
@@ -833,6 +837,7 @@ export const MapCycleThumbnailsOverlay: React.FC<MapCycleThumbnailsOverlayProps>
         return (
           <div
             key={slot.slotId}
+            onContextMenu={(e) => onItemContextMenu?.(e, slot.item)}
             className="absolute transition-all duration-500 ease-out"
             style={{
               left: `${pos.left}px`,
@@ -872,6 +877,7 @@ export const MapCycleThumbnailsOverlay: React.FC<MapCycleThumbnailsOverlayProps>
                     isHero={false}
                     sizePx={miniSize}
                     accentHex={accentHex}
+                    onContextMenu={(e) => onItemContextMenu?.(e, bi)}
                     onClick={() => {
                       const allItems = buildItemsForMembers(slot.members);
                       onPlayItem(bi, allItems.length > 0 ? allItems : slot.burstItems, slot.groupLabel);

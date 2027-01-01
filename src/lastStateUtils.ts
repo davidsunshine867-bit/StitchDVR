@@ -18,6 +18,8 @@ export interface SavedCinemaPlay {
 
 /** The same, with files that are not in the open album, so they are kept whole. */
 export interface SavedCinemaGroup {
+  /** A vacation: all of its files are kept on their own, and `items` only has the ones around here. */
+  tripItemId?: string | null;
   items: { file: CachedAlbumMediaEntry; title: string; detail: string }[];
   offsetSec: number;
   wasPlaying: boolean;
@@ -57,7 +59,7 @@ export const DEFAULT_LAST_STATE_CONFIG: LastStateConfig = {
 export interface LastStateSnapshot {
   version: number;
   savedAt: number;
-  viewMode: "player" | "list" | "thumbnails" | "albums" | "settings" | "sessions" | "map" | "remix";
+  viewMode: "player" | "list" | "thumbnails" | "albums" | "settings" | "sessions" | "map" | "remix" | "cinema";
   isFlagsOpen: boolean;
   isSessionsOpen: boolean;
   isBookmarksOpen?: boolean;

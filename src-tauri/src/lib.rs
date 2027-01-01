@@ -4933,6 +4933,31 @@ fn scan_slice_for_iso6709_gps(buf: &[u8]) -> Option<(f64, f64)> {
   None
 }
 
+/// Sony cameras write their model in a small XML part near the start or the end of the video.
+fn scan_video_for_sony_model(path: &Path) -> Option<String> {
+  use std::io::{Read, Seek, SeekFrom};
+  const PART: u64 = 512 * 1024;
+  let mut file = std::fs::File::open(path).ok()?;
+  let len = file.metadata().ok()?.len();
+  for start in [0, len.saturating_sub(PART)] {
+    file.seek(SeekFrom::Start(start)).ok()?;
+    let mut bytes = Vec::new();
+    file.by_ref().take(PART).read_to_end(&mut bytes).ok()?;
+    let text = String::from_utf8_lossy(&bytes);
+    let Some(at) = text.find("<Device manufacturer=\"") else { continue };
+    let device = text[at..].split('>').next().unwrap_or("");
+    let value = |name: &str| {
+      let from = device.find(&format!("{name}=\""))? + name.len() + 2;
+      device[from..].split('"').next().map(str::trim).filter(|v| !v.is_empty())
+    };
+    if let Some(model) = value("modelName") {
+      let maker = value("manufacturer").unwrap_or("");
+      return Some(format!("{maker} {model}").trim().to_string());
+    }
+  }
+  None
+}
+
 fn scan_video_atoms_for_gps(path: &Path) -> Option<String> {
   let mut f = fs::File::open(path).ok()?;
   let total_len = f.metadata().ok()?.len();
@@ -4998,6 +5023,7 @@ async fn get_media_file_details(path: String) -> Result<MediaFileDetailsInfo, St
     let mut creation_time_tag: Option<String> = None;
     let mut gps_coordinates: Option<String> = None;
     let mut camera_model: Option<String> = None;
+    let mut track_camera: Option<&str> = None;
 
     if let Some(ffmpeg) = find_sidecar_binary(&[
       "ffmpeg-x86_64-pc-windows-msvc.exe",
@@ -5110,6 +5136,8 @@ async fn get_media_file_details(path: String) -> Result<MediaFileDetailsInfo, St
             && (lower.starts_with("com.apple.quicktime.model")
               || lower.starts_with("model ")
               || lower.starts_with("model:")
+              || lower.starts_with("model-eng")
+              || lower.starts_with("com.android.model")
               || lower.starts_with("device_model"))
           {
             if let Some((_, val)) = trimmed.split_once(':') {
@@ -5119,8 +5147,22 @@ async fn get_media_file_details(path: String) -> Result<MediaFileDetailsInfo, St
               }
             }
           }
+          // These cameras only give their name to the tracks of the file.
+          if track_camera.is_none() && lower.starts_with("handler_name") {
+            if lower.contains("gopro") {
+              track_camera = Some("GoPro");
+            } else if lower.contains("dji") {
+              track_camera = Some("DJI");
+            } else if lower.contains("insta360") || lower.contains("ins.") {
+              track_camera = Some("Insta360");
+            }
+          }
         }
       }
+    }
+
+    if !is_photo_file && camera_model.is_none() {
+      camera_model = scan_video_for_sony_model(p).or(track_camera.map(str::to_string));
     }
 
     if !is_photo_file && gps_coordinates.is_none() {

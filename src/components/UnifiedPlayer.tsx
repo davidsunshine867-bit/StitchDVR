@@ -265,6 +265,7 @@ import {
 } from "../youtube/sponsorBlock";
 import { ThumbnailGeneratorModal } from "./ThumbnailGeneratorModal";
 import { DateTimeHudOverlay, OverlayBounds } from "./DateTimeHudOverlay";
+import { getLocationParts, type LocationParts } from "../locationText";
 import { AgeClockHudOverlay, DEFAULT_SUBJECTS } from "./AgeClockHudOverlay";
 import { StopwatchHudOverlay } from "./StopwatchHudOverlay";
 import { GrowthChartHudOverlay } from "./GrowthChartHudOverlay";
@@ -387,6 +388,11 @@ import {
 } from "./RealFpsTelemetryHud";
 import { ResourceMonitorHud } from "./ResourceMonitorHud";
 import { PlayerMinimapOverlay } from "./PlayerMinimapOverlay";
+import { LocationPinIcon } from "./LocationPinIcon";
+import { useAllAlbums } from "../context/AlbumsContext";
+import { useContextMenu } from "../context/ContextMenuContext";
+import { getVideoAbsoluteOrRelativePath } from "../contextMenuTypes";
+import { getAlbumsForFlag } from "../flagAlbums";
 import {
   DecoderEngine,
   DecoderRuntimeState,
@@ -627,6 +633,53 @@ const EMPTY_SURFACE_BOUNDS: SurfaceBounds = {
 
 const HUD_CONFIG_KEY_PATTERN =
   /^stitch_dvr_(hud_|age_?clock_|stopwatch_|growth_chart|player_minimap_rect)/;
+
+/** "Open in Album" in the player's own right-click menu; with more than one album, they are listed. */
+const PlayerOpenInAlbum: React.FC<{ video: VideoFile; openAlbumId?: string; onDone: () => void }> = ({
+  video,
+  openAlbumId,
+  onDone,
+}) => {
+  const allAlbums = useAllAlbums();
+  const { openInAlbum } = useContextMenu();
+  const [isListOpen, setIsListOpen] = useState(false);
+  const own = useMemo(
+    () => getAlbumsForFlag(video, allAlbums, allAlbums.find((a) => a.id === openAlbumId) ?? null),
+    [video, allAlbums, openAlbumId],
+  );
+  if (own.length === 0) return null;
+  const open = (album: Album) => {
+    onDone();
+    void openInAlbum(
+      { type: "file", path: getVideoAbsoluteOrRelativePath(video), name: video.name, video, sourceView: "player" },
+      album,
+    );
+  };
+  const row =
+    "w-full flex items-center gap-2.5 px-2.5 py-2 hover:bg-emerald-950/40 hover:text-emerald-200 rounded-lg transition-colors cursor-pointer text-left font-semibold text-[11px]";
+  return (
+    <>
+      <button
+        type="button"
+        className={row}
+        title={own.map((album) => album.name).join(", ")}
+        onClick={() => (own.length === 1 ? open(own[0]) : setIsListOpen((prev) => !prev))}
+      >
+        <FolderOpen className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+        <span className="text-emerald-300 truncate">
+          {own.length === 1 ? `Open in Album: ${own[0].name}` : `Open in Album (${own.length})`}
+        </span>
+      </button>
+      {isListOpen &&
+        own.length > 1 &&
+        own.map((album) => (
+          <button key={album.id} type="button" className={`${row} pl-8`} title={album.name} onClick={() => open(album)}>
+            <span className="truncate">{album.name}</span>
+          </button>
+        ))}
+    </>
+  );
+};
 
 function EditableText({
   value,
@@ -898,6 +951,9 @@ function UnifiedPlayerCore({
   activeAlbumRef.current = activeAlbum || null;
   const [searchInput, setSearchInput] = useState(searchQuery);
   const [isNewFlagModalOpen, setIsNewFlagModalOpen] = useState(false);
+  /** The spot a flag was asked for with a right-click; empty for the current position. */
+  const [flagStartAt, setFlagStartAt] = useState<{ timestampMs: number; videoId: string } | null>(null);
+  const rightClickSpotRef = useRef<{ timestampMs: number; videoId: string } | null>(null);
 
   useEffect(() => {
     setSearchInput(searchQuery);
@@ -1531,6 +1587,15 @@ function UnifiedPlayerCore({
   decoderStateRef.current = decoderState;
   const [isResourceMonitorOpen, setIsResourceMonitorOpen] = useState<boolean>(false);
   const [resourceMonitorBounds, setResourceMonitorBounds] = useState<OverlayBounds | null>(null);
+  const [isLocationTextOpen, setIsLocationTextOpen] = useState(
+    () => cfgStorage.getItem("stitch_dvr_hud_loc_open") === "true",
+  );
+  const [isLocationMenuOpen, setIsLocationMenuOpen] = useState(false);
+  const toggleLocationText = (isOpen: boolean) => {
+    setIsLocationTextOpen(isOpen);
+    setIsLocationMenuOpen(false);
+    cfgStorage.setItem("stitch_dvr_hud_loc_open", String(isOpen));
+  };
   const [isMinimapOpen, setIsMinimapOpen] = useState<boolean>(() => {
     try {
       return cfgStorage.getItem("stitch_dvr_player_minimap_open") === "true";
@@ -4952,6 +5017,11 @@ function UnifiedPlayerCore({
     resolveRealGpsForPoolItem,
   ]);
 
+  const activeLocationParts = useMemo<LocationParts>(() => {
+    const coords = activeVideoGpsInfo.coords || activeVideoCalculatedGps?.coords || null;
+    return getLocationParts(coords, activeVideoGpsInfo.coords ? activeVideoGpsInfo.displayText : activeVideoCalculatedGps?.locationLabel);
+  }, [activeVideoGpsInfo, activeVideoCalculatedGps]);
+
   const activeCalcAttemptKey = useMemo(() => {
     if (!activeVideo) return "";
     return `${activeVideo.id}::${calcGpsSettings.enabled ? 1 : 0}::${calcGpsSettings.maxHours}::${calcGpsSettings.maxFolderSteps}`;
@@ -5167,6 +5237,8 @@ function UnifiedPlayerCore({
     y: number;
     video: VideoFile;
     targetBlock?: any;
+    /** Opened on the picture instead of a scrub bar. */
+    isOnPicture?: boolean;
   } | null>(null);
   const contextMenuRef = useRef<HTMLDivElement | null>(null);
   const [contextMenuPos, setContextMenuPos] = useState<{
@@ -5407,6 +5479,7 @@ function UnifiedPlayerCore({
   const isFullscreenPriorityMode = isAnyFullscreen || scrubBarMode === "minimal";
   const isAnyHudMenuOpen =
     (isClockOverlayOpen && isClockMenuOpen) ||
+        (isLocationTextOpen && isLocationMenuOpen) ||
     (isAgeClockOverlayOpen && isAgeClockMenuOpen) ||
     (isStopwatchOverlayOpen && isStopwatchMenuOpen) ||
     (isGrowthChartOverlayOpen && isGrowthChartMenuOpen) ||
@@ -6177,6 +6250,7 @@ function UnifiedPlayerCore({
       }
 
       setIsMinimapOpen(store.getItem("stitch_dvr_player_minimap_open") === "true");
+      setIsLocationTextOpen(store.getItem("stitch_dvr_hud_loc_open") === "true");
       setIsBasicInfoPinned(store.getItem("stitch_dvr_basic_info_pinned") === "true");
       try {
         const s = store.getItem("stitch_dvr_basic_info_pos");
@@ -7126,6 +7200,7 @@ function UnifiedPlayerCore({
         showWindowsCastModal ||
         showLockSetupModal ||
         isClockMenuOpen ||
+        isLocationMenuOpen ||
         isAgeClockMenuOpen ||
         isStopwatchMenuOpen ||
         isGrowthChartMenuOpen
@@ -7818,11 +7893,53 @@ function UnifiedPlayerCore({
     ],
   );
 
+  /** The file and time at a place on a scrub bar, without moving the playback there. */
+  const resolveScrubSpot = (
+    barType: "active" | "continuous" | "global",
+    pct: number,
+  ): { timestampMs: number; videoId: string } | null => {
+    if (barType === "active") {
+      if (!activeVideo) return null;
+      const segments =
+        (activeVideo as any).flagId === undefined
+          ? [activeVideo]
+          : sortedVideos.filter((v: any) => v.flagId === (activeVideo as any).flagId);
+      let restMs = pct * segments.reduce((sum, v) => sum + v.duration * 1000, 0);
+      for (const v of segments) {
+        const lengthMs = v.duration * 1000;
+        if (restMs <= lengthMs || v === segments[segments.length - 1]) {
+          return { timestampMs: v.startTime + Math.min(restMs, lengthMs), videoId: v.id };
+        }
+        restMs -= lengthMs;
+      }
+      return null;
+    }
+    if (barType === "continuous") {
+      const zoom = continuousZoomStateRef.current;
+      const contigMs = (zoom?.startContig ?? 0) + pct * (zoom?.spanContig ?? continuousMap.totalContig);
+      const block = findContigBlockBinarySearch(contigMs);
+      if (!block) return null;
+      const offsetMs = Math.max(0, Math.min(block.duration * 1000, contigMs - block.contigStart));
+      return { timestampMs: block.startTime + offsetMs, videoId: block.id };
+    }
+    const timestampMs = getClosestValidTimestamp(timeRangeStart + pct * durationMs);
+    const video = getClosestVideoBinarySearch(timestampMs);
+    return video ? { timestampMs, videoId: video.id } : null;
+  };
+
   const handleScrubPointerDown = (
     e: React.PointerEvent<HTMLDivElement>,
     barType: "active" | "continuous" | "global",
     rowIndex: number = 0
   ) => {
+    if (e.button === 2) {
+      const bar = e.currentTarget.getBoundingClientRect();
+      const barPct = Math.max(0, Math.min(1, (e.clientX - bar.left) / bar.width));
+      rightClickSpotRef.current = resolveScrubSpot(
+        barType,
+        barType === "continuous" ? (rowIndex + barPct) / footageScrubRows : barPct,
+      );
+    }
     // Clear any pending jump seek verification and active gap hold immediately on scrub start
     clearGapHold();
     pendingVideoSeekRef.current = null;
@@ -10338,6 +10455,7 @@ function UnifiedPlayerCore({
     showLockSetupModal ||
     regenModalVideo !== null ||
     isClockMenuOpen ||
+    isLocationMenuOpen ||
     isAgeClockMenuOpen ||
     isStopwatchMenuOpen ||
     isGrowthChartMenuOpen;
@@ -16075,6 +16193,48 @@ function UnifiedPlayerCore({
   const panelCacheRef = useRef<
     Record<SurfaceId, { key: string; at: number; node: React.ReactNode } | null>
   >({ main: null, popup: null });
+  /** Opens the New Flag window, after moving to the given spot so that the picture shows what is flagged. */
+  const openFlagWindow = (spot: { timestampMs: number; videoId: string } | null) => {
+    if (spot) {
+      if (isPlaying) handlePlayPauseToggle();
+      const video = sortedVideosById.get(spot.videoId);
+      const isThere =
+        activeVideo?.id === spot.videoId &&
+        Math.abs(currentTimestampRef.current - spot.timestampMs) < 40;
+      if (video && !isThere) {
+        pendingJumpRef.current = {
+          timestamp: spot.timestampMs,
+          videoId: video.id,
+          videoName: video.name,
+          offsetSec: Math.max(0, (spot.timestampMs - video.startTime) / 1000),
+          reqId: Date.now() + Math.random(),
+          requestedAt: Date.now(),
+          autoPlay: false,
+          fromSearch: false,
+        };
+        executeJump("add-flag");
+      }
+    }
+    setFlagStartAt(spot);
+    setIsNewFlagModalOpen(true);
+  };
+
+  const handlePictureContextMenu = (e: React.MouseEvent<HTMLDivElement>) => {
+    const target = e.target as Element;
+    // Shift keeps the browser's own menu, which has its casting options
+    if (e.defaultPrevented || e.shiftKey || !activeVideo) return;
+    // Windows opened over the picture are drawn elsewhere, but their events still arrive here
+    if (!e.currentTarget.contains(target)) return;
+    if (target.closest("button, input, select, textarea, label, a, [data-map-preview]")) return;
+    e.preventDefault();
+    e.stopPropagation();
+    rightClickSpotRef.current = {
+      timestampMs: currentTimestampRef.current,
+      videoId: activeVideo.id,
+    };
+    setContextMenu({ x: e.clientX, y: e.clientY, video: activeVideo, isOnPicture: true });
+  };
+
   const isPanelStaleRef = useRef(false);
   isPanelStaleRef.current = false;
   const [, refreshPanels] = useState(0);
@@ -16729,6 +16889,7 @@ function UnifiedPlayerCore({
 
       className={`flex flex-col bg-zinc-950 select-none ${
         (isClockOverlayOpen && isClockMenuOpen) ||
+        (isLocationTextOpen && isLocationMenuOpen) ||
         (isAgeClockOverlayOpen && isAgeClockMenuOpen) ||
         (isStopwatchOverlayOpen && isStopwatchMenuOpen) ||
         (isGrowthChartOverlayOpen && isGrowthChartMenuOpen) ||
@@ -16871,12 +17032,13 @@ function UnifiedPlayerCore({
 
 
 
-      {/* Video Viewport - Default browser context menu preserved for Chromecast / native features */}
+      {/* Video Viewport - Shift + right-click keeps the browser's own menu for Chromecast / native features */}
       <div
         ref={isPopup ? setPopupViewportEl : videoViewportRef}
         data-video-viewport="true"
         className={`flex-grow min-h-0 bg-black relative flex items-center justify-center border-0 outline-none shadow-none select-none ${
           (isClockOverlayOpen && isClockMenuOpen) ||
+        (isLocationTextOpen && isLocationMenuOpen) ||
           (isAgeClockOverlayOpen && isAgeClockMenuOpen) ||
           (isStopwatchOverlayOpen && isStopwatchMenuOpen) ||
           (isGrowthChartOverlayOpen && isGrowthChartMenuOpen) ||
@@ -16906,6 +17068,7 @@ function UnifiedPlayerCore({
           hoverPosRef.current = null;
           if (!isPopup) setIsPointerOverVideoWindow(false);
         }}
+        onContextMenu={handlePictureContextMenu}
         onClick={(e) => {
           if (hasActivelyPannedRef.current) return;
           // Ignore clicks on buttons, inputs, interactive controls, and overlay HUDs (stopwatch, clock, age clock, growth chart)
@@ -18011,6 +18174,27 @@ function UnifiedPlayerCore({
             </span>
           </button>
 
+          {/* Location text: city and country on the video */}
+          <button
+            type="button"
+            onClick={() => toggleLocationText(!isLocationTextOpen)}
+            className={`px-2 py-2 rounded border transition-colors flex items-center gap-1.5 cursor-pointer ${
+              isLocationTextOpen
+                ? "bg-red-600/70 border-red-400 text-white shadow-[0_0_10px_rgba(239,68,68,0.4)]"
+                : "bg-black/60 hover:bg-black/80 text-zinc-300 hover:text-white border-zinc-800"
+            }`}
+            title={
+              isLocationTextOpen
+                ? "Hide the location text"
+                : "Show where this was recorded as text on the video, such as the city and country"
+            }
+          >
+            <LocationPinIcon className="w-4 h-4" />
+            <span className={`text-[11px] font-mono font-semibold whitespace-nowrap ${showTopBarLabels ? "hidden lg:inline" : "hidden"}`}>
+              Location
+            </span>
+          </button>
+
           {/* CPU / GPU Live Indicator & Manual Override Buttons (controlled in Codec & Audio Settings) */}
           {decoderState.settings.showTopBarButtons && (
             <div
@@ -18529,6 +18713,18 @@ function UnifiedPlayerCore({
           timelineSpanDurationSec={globalDurationSec}
         />
 
+        {/* Location text, which looks and is set up like the clock */}
+        <DateTimeHudOverlay
+          key={`location-${hudKey}`}
+          location={activeLocationParts}
+          timestamp={currentTimestamp}
+          isOpen={isLocationTextOpen}
+          onClose={() => toggleLocationText(false)}
+          isExpandedMode={isExpandedMode}
+          onMenuOpenChange={ifHere(setIsLocationMenuOpen)}
+          hasActiveVideo={Boolean(activeVideo)}
+        />
+
         {/* Age Clock HUD Overlay (toggled via Age Clock / Hourglass icon) */}
         <AgeClockHudOverlay
           key={`age-${hudKey}`}
@@ -18592,6 +18788,7 @@ function UnifiedPlayerCore({
           activeVideo={activeVideo}
           videos={sortedVideos}
           activeAlbum={activeAlbum || null}
+          startAt={flagStartAt}
           pictureDuration={pictureDuration}
           isPlaying={isPlaying}
           onTogglePlay={handlePlayPauseToggle}
@@ -19033,6 +19230,7 @@ function UnifiedPlayerCore({
           <div
             className={`absolute bottom-0 left-0 right-0 ${
               (isClockOverlayOpen && isClockMenuOpen) ||
+        (isLocationTextOpen && isLocationMenuOpen) ||
               (isAgeClockOverlayOpen && isAgeClockMenuOpen) ||
               (isStopwatchOverlayOpen && isStopwatchMenuOpen) ||
               (isGrowthChartOverlayOpen && isGrowthChartMenuOpen) ||
@@ -19216,6 +19414,7 @@ function UnifiedPlayerCore({
           isExpandedMode
             ? `absolute bottom-0 left-0 right-0 ${
                 (isClockOverlayOpen && isClockMenuOpen) ||
+        (isLocationTextOpen && isLocationMenuOpen) ||
                 (isAgeClockOverlayOpen && isAgeClockMenuOpen) ||
                 (isStopwatchOverlayOpen && isStopwatchMenuOpen) ||
                 (isGrowthChartOverlayOpen && isGrowthChartMenuOpen) ||
@@ -19889,7 +20088,7 @@ function UnifiedPlayerCore({
                     </button>
                   )}
                   <button
-                    onClick={() => setIsNewFlagModalOpen(true)}
+                    onClick={() => openFlagWindow(null)}
                     className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-black font-bold text-xs flex items-center gap-1 cursor-pointer shadow-sm whitespace-nowrap"
                     title="Add Flag"
                   >
@@ -19990,7 +20189,7 @@ function UnifiedPlayerCore({
                     <div className="flex items-center shrink-0">
                       <button
                         id="create-flag-btn"
-                        onClick={() => setIsNewFlagModalOpen(true)}
+                        onClick={() => openFlagWindow(null)}
                         className="relative px-2 py-0.5 h-4 rounded font-bold text-[9px] tracking-wide transition-all duration-150 flex items-center gap-1 border select-none cursor-pointer whitespace-nowrap bg-gradient-to-t from-emerald-700 to-emerald-500 text-white border-emerald-600 shadow-[0_1px_0_0_#065f46,0_1.5px_3px_-1px_rgba(16,185,129,0.35)] border-b-[1.5px] hover:brightness-110 active:translate-y-0.5 active:border-b-0 active:shadow-[inset_0_0.5px_1.5px_rgba(0,0,0,0.8)] pb-[0.5px]"
                         title="Add Flag (Point or Range)"
                       >
@@ -21944,6 +22143,23 @@ function UnifiedPlayerCore({
               </div>
 
               <button
+                id="add-flag-menu-btn"
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setContextMenu(null);
+                  openFlagWindow(rightClickSpotRef.current);
+                }}
+                className="w-full flex items-center gap-2.5 px-2.5 py-2 hover:bg-emerald-950/40 hover:text-emerald-200 rounded-lg transition-colors cursor-pointer text-left font-semibold text-[11px]"
+              >
+                <Flag className="w-3.5 h-3.5 text-emerald-400 fill-current shrink-0" />
+                <span className="text-emerald-300">
+                  {contextMenu.isOnPicture ? "Add Flag" : "Add Flag Here"}
+                </span>
+              </button>
+
+              <button
                 id="regen-thumb-menu-btn"
                 onPointerDown={(e) => e.stopPropagation()}
                 onClick={(e) => {
@@ -21996,6 +22212,13 @@ function UnifiedPlayerCore({
                 <FolderOpen className="w-3.5 h-3.5 text-amber-400 shrink-0" />
                 <span className="text-blue-300">View Item in Folders View</span>
               </button>
+
+              <PlayerOpenInAlbum
+                key={contextMenu.video.id}
+                video={resolveVideoFile(contextMenu.video) || (contextMenu.video as VideoFile)}
+                openAlbumId={activeAlbum?.id}
+                onDone={() => setContextMenu(null)}
+              />
 
               <button
                 id="open-in-map-menu-btn"
@@ -22133,6 +22356,8 @@ function UnifiedPlayerCore({
               </span>
             </button>
 
+            {!contextMenu.isOnPicture && (
+            <>
             <div className="border-t border-zinc-900 my-1" />
 
             <button
@@ -22229,6 +22454,8 @@ function UnifiedPlayerCore({
               <ZoomIn className="w-3.5 h-3.5 text-zinc-500" />
               <span>Pivot Zoom: Album View</span>
             </button>
+            </>
+            )}
             </div>
           </>,
           ((typeof document !== "undefined" && document.fullscreenElement) as HTMLElement) ||

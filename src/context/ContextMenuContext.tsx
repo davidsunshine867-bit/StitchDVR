@@ -4,10 +4,11 @@ import { Album } from "../types";
 import {
   eventWindow,
   lastInputWindow,
-  surfacePortalTarget,
+  topLayerPortalTarget,
   SurfaceWindowContext,
 } from "../multiscreen/surfaceContext";
 import { ContextMenuHandlers, ContextMenuTarget } from "../contextMenuTypes";
+import { AlbumsContext } from "./AlbumsContext";
 import { ContextMenu } from "../components/ContextMenu";
 import { refuseWhileLocked } from "../playerLock";
 import { ActiveContextModal, ContextActionModals } from "../components/ContextActionModals";
@@ -24,6 +25,9 @@ interface ContextMenuContextValue {
   openContextMenu: (e: React.MouseEvent, target: ContextMenuTarget) => void;
   closeContextMenu: () => void;
   openModalForTarget: (modal: ActiveContextModal) => void;
+  openInAlbum: ContextMenuHandlers["onOpenInAlbum"];
+  /** A right-click menu, or a window opened from one, is on screen. */
+  isContextMenuBusy: boolean;
 }
 
 const ContextMenuContext = createContext<ContextMenuContextValue | null>(null);
@@ -35,6 +39,8 @@ export const useContextMenu = (): ContextMenuContextValue => {
       openContextMenu: () => {},
       closeContextMenu: () => {},
       openModalForTarget: () => {},
+      openInAlbum: () => {},
+      isContextMenuBusy: false,
     };
   }
   return ctx;
@@ -83,8 +89,15 @@ export const ContextMenuProvider: React.FC<ContextMenuProviderProps> = ({
 
   return (
     <ContextMenuContext.Provider
-      value={{ openContextMenu, closeContextMenu, openModalForTarget }}
+      value={{
+        openContextMenu,
+        closeContextMenu,
+        openModalForTarget,
+        openInAlbum: handlers.onOpenInAlbum,
+        isContextMenuBusy: menuState !== null || activeModal !== null,
+      }}
     >
+      <AlbumsContext.Provider value={albums}>
       {children}
       {menuState && (
         <SurfaceWindowContext.Provider value={menuState.win}>
@@ -106,9 +119,10 @@ export const ContextMenuProvider: React.FC<ContextMenuProviderProps> = ({
             albums={albums}
             handlers={handlers}
           />,
-          surfacePortalTarget(modalWin),
+          topLayerPortalTarget(modalWin),
         )}
       </SurfaceWindowContext.Provider>
+      </AlbumsContext.Provider>
     </ContextMenuContext.Provider>
   );
 };

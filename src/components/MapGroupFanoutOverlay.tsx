@@ -46,6 +46,7 @@ import {
   setMapPreviewStill,
   showMapPreview,
   cancelWarmMapPreview,
+  getMapPreviewVideo,
   stopMapPreview,
   unblockMapPreviewAudio,
   useMapPreview,
@@ -829,6 +830,9 @@ interface MapGroupFanoutOverlayProps {
   onPlayAll: () => void;
   onOpenInAlbum: (album: Album, item: FanoutMediaItem) => void;
   onOpenInfo: (item: FanoutMediaItem, thumbUrl: string | null) => void;
+  onItemContextMenu?: (e: React.MouseEvent, item: FanoutMediaItem, offsetSec?: number) => void;
+  /** A menu or window of an item is open, so the tour has to wait. */
+  isMenuOpen?: boolean;
   onFilterMapWithFolder?: (item: FanoutMediaItem, folderPath: string) => void;
   resolveMatchingAlbums: (item: FanoutMediaItem) => Album[];
   animateCycleStep?: number;
@@ -847,6 +851,8 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
   onPlayAll,
   onOpenInAlbum,
   onOpenInfo,
+  onItemContextMenu,
+  isMenuOpen = false,
   onFilterMapWithFolder,
   resolveMatchingAlbums,
   animateCycleStep = 0,
@@ -897,8 +903,13 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
     }
   }, []);
 
+  const isMenuOpenRef = useRef(isMenuOpen);
+  isMenuOpenRef.current = isMenuOpen;
+
   const scheduleHidePreview = useCallback(() => {
     clearHideTimer();
+    // The mouse leaves the thumbnail to get to its right-click menu
+    if (isMenuOpenRef.current) return;
     const delay = expandSettings.previewHideDelayMs;
     hideTimerRef.current = window.setTimeout(() => {
       hideTimerRef.current = null;
@@ -910,6 +921,13 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
       }
     }, delay);
   }, [clearHideTimer, previewLocked, onInteractionPauseChange, expandSettings.previewHideDelayMs]);
+
+  const wasMenuOpenRef = useRef(false);
+  useEffect(() => {
+    if (isMenuOpen) clearHideTimer();
+    else if (wasMenuOpenRef.current) scheduleHidePreview();
+    wasMenuOpenRef.current = isMenuOpen;
+  }, [isMenuOpen, clearHideTimer, scheduleHidePreview]);
 
   useEffect(() => {
     return () => {
@@ -1425,6 +1443,10 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
               setHoveredIdx((cur) => (cur === idx ? null : cur));
               scheduleHidePreview();
             }}
+            onContextMenu={(e) => {
+              clearPreviewDelayTimer();
+              onItemContextMenu?.(e, item);
+            }}
             onClick={(e) => {
               e.stopPropagation();
               isPointerOverCardOrPreviewRef.current = true;
@@ -1515,6 +1537,10 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
             }}
             onPointerDown={(e) => e.stopPropagation()}
             onClick={(e) => e.stopPropagation()}
+            onContextMenu={(e) => {
+              const isPlayingHere = playInCard && playback.video?.id === item.video.id;
+              onItemContextMenu?.(e, item, isPlayingHere ? getMapPreviewVideo()?.currentTime : undefined);
+            }}
             onMouseEnter={() => {
               isPointerOverCardOrPreviewRef.current = true;
               clearHideTimer();

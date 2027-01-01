@@ -185,6 +185,7 @@ interface MapScreensaverOverlayProps {
   onOpenInAlbum?: (album: Album, pt: PlottedMediaPoint) => void;
   onOpenInList?: (pt: PlottedMediaPoint) => void;
   onPlayFull?: (pt: PlottedMediaPoint) => void;
+  onItemContextMenu?: (e: React.MouseEvent, pt: PlottedMediaPoint, offsetSec?: number) => void;
   onInfo?: (pt: PlottedMediaPoint) => void;
 }
 
@@ -216,6 +217,7 @@ export const MapScreensaverOverlay: React.FC<MapScreensaverOverlayProps> = ({
   onOpenInAlbum,
   onOpenInList,
   onPlayFull,
+  onItemContextMenu,
   onInfo,
 }) => {
   interface SlideSnapshot {
@@ -1508,6 +1510,9 @@ export const MapScreensaverOverlay: React.FC<MapScreensaverOverlayProps> = ({
       {/* Right-Aligned Vertically Maximized Memory Showcase Card (10px top/bottom buffer, true aspect ratio) */}
       <div
         ref={frameCardRef}
+        onContextMenu={(e) => {
+          if (currentPoint) onItemContextMenu?.(e, currentPoint, videoElRef.current?.currentTime);
+        }}
         className={`absolute z-30 rounded-2xl overflow-hidden shadow-[0_32px_90px_rgba(0,0,0,0.88)] border border-white/20 bg-black/95 ${
           isVisible ? "pointer-events-auto" : "pointer-events-none"
         }`}

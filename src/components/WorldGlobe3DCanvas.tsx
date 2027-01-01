@@ -59,6 +59,8 @@ interface WorldGlobe3DCanvasProps {
   clusters: OfflineMapPinCluster[];
   selectedClusterKey: string | null;
   onSelectCluster: (key: string | null) => void;
+  /** Right-click on a pin or thumbnail. */
+  onContextMenuCluster?: (e: React.MouseEvent, members: OfflineMapPinCluster[]) => void;
   /** Adds a filmstrip button to every thumbnail, which plays all of its items. */
   onPlayGroup?: (members: OfflineMapPinCluster[]) => void;
   /** Whether a video is among the items, which puts a triangle on the thumbnail. */
@@ -697,6 +699,7 @@ const WorldGlobe3DCanvas: React.FC<WorldGlobe3DCanvasProps> = ({
   clusters,
   selectedClusterKey,
   onSelectCluster,
+  onContextMenuCluster,
   onPlayGroup,
   hasClusterVideo,
   cameraTarget,
@@ -1664,7 +1667,7 @@ const WorldGlobe3DCanvas: React.FC<WorldGlobe3DCanvasProps> = ({
     const wasClick = !dragRef.current.moved;
     dragRef.current.active = false;
     dragRef.current.pointerId = -1;
-    if (!wasClick) return;
+    if (!wasClick || e.button === 2) return;
     const hit = raycastHit(e.clientX, e.clientY);
     if (hit) {
       if (isOnPlayButton(hit, e.clientX, e.clientY)) {
@@ -1712,6 +1715,11 @@ const WorldGlobe3DCanvas: React.FC<WorldGlobe3DCanvasProps> = ({
       onPointerCancel={handlePointerUp}
       onPointerLeave={() => onHoverClusterRef.current?.(null)}
       onWheel={handleWheel}
+      onContextMenu={(e) => {
+        if (!onContextMenuCluster || dragRef.current.moved) return;
+        const hit = raycastHit(e.clientX, e.clientY);
+        if (hit) onContextMenuCluster(e, [hit.cluster]);
+      }}
     >
       <div ref={containerRef} className="w-full h-full" />
       <canvas ref={raisedButtonRef} className="absolute pointer-events-none" style={{ display: "none" }} />

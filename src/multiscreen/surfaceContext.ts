@@ -18,6 +18,14 @@ export function surfacePortalTarget(win: Window): HTMLElement {
   return document.body;
 }
 
+/** Like surfacePortalTarget, but inside a full screen map or preview, since nothing outside it is drawn then. */
+export function topLayerPortalTarget(win: Window): HTMLElement {
+  const doc = win.closed ? document : win.document;
+  const full = doc.fullscreenElement as HTMLElement | null;
+  const isOnePart = full && full !== doc.documentElement && full !== doc.body;
+  return isOnePart ? full : surfacePortalTarget(win);
+}
+
 /** The window an input event happened in. */
 export function eventWindow(e: { view?: unknown; nativeEvent?: unknown }): Window {
   const native = (e.nativeEvent ?? e) as UIEvent;

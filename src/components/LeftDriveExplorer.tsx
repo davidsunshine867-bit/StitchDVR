@@ -1181,6 +1181,7 @@ export const LeftDriveExplorer: React.FC<LeftDriveExplorerProps> = ({
   const handleEntryContextMenu = (
     e: React.MouseEvent,
     entry: BrowserExplorerEntry,
+    flagOffsetSec?: number,
   ) => {
     const cleanPath = normalizeContextPathForDisplay(entry.path);
     if (entry.isDir) {
@@ -1249,6 +1250,7 @@ export const LeftDriveExplorer: React.FC<LeftDriveExplorerProps> = ({
       name: entry.name,
       mediaType: isPic ? "photo" : "video",
       video: resolvedVideo,
+      flagOffsetSec,
       browserFileHandle:
         !isDesktopMode && entry.browserHandle
           ? (entry.browserHandle as FileSystemFileHandle)
@@ -2399,7 +2401,12 @@ export const LeftDriveExplorer: React.FC<LeftDriveExplorerProps> = ({
             ) : (
               <div className="flex-1 overflow-y-auto p-4 space-y-4 min-h-0">
                 {/* Preview Surface */}
-                <div className="aspect-video w-full rounded-xl overflow-hidden bg-black border border-zinc-800 flex items-center justify-center relative">
+                <div
+                  className="aspect-video w-full rounded-xl overflow-hidden bg-black border border-zinc-800 flex items-center justify-center relative"
+                  onContextMenu={(e) =>
+                    handleEntryContextMenu(e, selectedEntry, e.currentTarget.querySelector("video")?.currentTime)
+                  }
+                >
                   {selectedEntry.isDir ? (
                     <Folder className="w-16 h-16 text-amber-400 fill-amber-400/20" />
                   ) : selectedIsPhoto ? (

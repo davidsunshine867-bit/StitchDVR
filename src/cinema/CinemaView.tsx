@@ -9,6 +9,7 @@ import {
   EyeOff,
   Film,
   Home,
+  Library,
   Maximize,
   Palmtree,
   Play,
@@ -485,26 +486,32 @@ export interface CinemaViewProps {
   videos: VideoFile[];
   isActive: boolean;
   onPlay: (request: CinemaPlayRequest) => void;
+  /** How long the player shows a photo, in seconds. */
+  photoSec: number;
   /** Puts new files into the album and takes removed ones out. */
   onFolderChanges: (album: Album, changes: AlbumFolderChanges) => Promise<void> | void;
   /** The album is still being read for the first time. */
   isAlbumLoading: boolean;
   /** Looks through all folders of these albums. Gives the number of new files. */
   onRescan: (albums: Album[]) => Promise<number>;
-  /** All albums, for "Load Entire Album to Cinema". */
+  /** All albums, for "Include All Albums". */
   library: Pick<AllMediaSources, "albums" | "albumVideos" | "calc" | "canUseMap">;
+  /** Album Cinema: only ever the open album. */
+  isAlbumOnly?: boolean;
   /** Out of Cinema, to the rest of the program. */
   onExit: () => void;
 }
 
-export const CinemaView: React.FC<CinemaViewProps> = ({ album, videos: openVideos, isActive, onPlay, onFolderChanges, isAlbumLoading, onRescan, library: sources, onExit }) => {
+export const CinemaView: React.FC<CinemaViewProps> = ({ album, videos: openVideos, isActive, onPlay, photoSec, onFolderChanges, isAlbumLoading, onRescan, library: sources, isAlbumOnly = false, onExit }) => {
   const surfaceWin = useSurfaceWindow();
   const { openContextMenu } = useContextMenu();
   const rootRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
-  const [prefs, setPrefs] = useState(loadCinemaPrefs);
+  const [savedPrefs, setPrefs] = useState(loadCinemaPrefs);
+  const prefs = isAlbumOnly ? { ...savedPrefs, loadEntireAlbum: false } : savedPrefs;
   const changePrefs = (change: Partial<CinemaPrefs>) => {
-    const next = { ...prefs, ...change };
+    // Cinema and Album Cinema can be open at the same time.
+    const next = { ...loadCinemaPrefs(), ...change };
     setPrefs(next);
     saveCinemaPrefs(next);
   };
@@ -590,8 +597,8 @@ export const CinemaView: React.FC<CinemaViewProps> = ({ album, videos: openVideo
   useEffect(() => {
     void getStartupInfo().then((info) => setStartsWithWindowsState(info.startsWithWindows));
   }, []);
-  const showVideos = !prefs.loadEntireAlbum || prefs.loadVideos;
-  const showPhotos = prefs.loadEntireAlbum && prefs.loadPhotos;
+  const showVideos = prefs.loadVideos;
+  const showPhotos = prefs.loadPhotos;
   const mapVersion = useMapDataset().datasetVersion;
   const isFirstMapBuild = useIsFirstMapBuild();
   const mapProgress = useMapBuildProgress();
@@ -742,18 +749,27 @@ export const CinemaView: React.FC<CinemaViewProps> = ({ album, videos: openVideo
   const pagePx = Math.max(SIZES.s.px, unitPx * SIZES[prefs.size].scale);
 
   // ----- Playing -----
-  const playItems = (items: CinemaPlayItem[], fromStart = false) => onPlay({ items, fromStart });
+  const playItems = (items: CinemaPlayItem[], fromStart = false) =>
+{
+    if (isSurpriseRef.current) surprisedRef.current = [...surprisedRef.current, items[0].video.id].slice(-30);
+    onPlay({ items, fromStart, surprise: isSurpriseRef.current ? () => surpriseRef.current() : undefined });
+  };
+  // The button for another pick is on the player, while this view may have changed.
+  const isSurpriseRef = useRef(false);
+  const surpriseRef = useRef<() => void>(() => {});
+  /** Picked lately, so that "Surprise me again" gives something else. */
+  const surprisedRef = useRef<string[]>([]);
   const playEpisode = (episode: CinemaEpisode, fromStart = false) =>
     playItems(showItems(episode, true), fromStart);
   const playMovie = (movie: CinemaMovie, fromStart = false) =>
     playItems([{ video: movie.video, title: movie.title, detail: movie.year ? String(movie.year) : "" }], fromStart);
   const playOther = (video: VideoFile, fromStart = false) =>
     playItems([{ video, title: video.name, detail: "" }], fromStart);
-  /** From this one on through the whole vacation, one after the other. */
+  /** The whole vacation as one timeline, starting with this one. */
   const playTrip = (trip: CinemaTrip, from: TripItem, fromStart = false) => {
     const names = new Map(trip.places.map((p) => [p.id, p.name]));
-    playItems(
-      trip.items.slice(trip.items.indexOf(from)).map(({ video, placeId }) => ({
+    onPlay({
+      items: trip.items.map(({ video, placeId }) => ({
         video,
         title: trip.title,
         detail: [
@@ -762,21 +778,26 @@ export const CinemaView: React.FC<CinemaViewProps> = ({ album, videos: openVideo
         ].filter(Boolean).join(" · "),
       })),
       fromStart,
-    );
+      tripStart: Math.max(0, trip.items.indexOf(from)),
+    });
   };
 
   const surprise = () => {
     const pickFrom = <T,>(list: T[]) => list[Math.floor(Math.random() * list.length)];
-    const isNew = (video: VideoFile) => getWatchProgress(video).status === "new";
+    const isNew = (video: VideoFile) =>
+      getWatchProgress(video).status === "new" && !surprisedRef.current.includes(video.id);
     const movies = library.movies.filter((m) => isNew(m.video));
-    const shows = library.shows.filter((s) => s.episodes.some((e) => getWatchProgress(e.video).status !== "watched"));
+    const shows = library.shows.filter((s) => s.episodes.some((e) => getWatchProgress(e.video).status !== "watched") && !surprisedRef.current.includes(episodeToPlay(s).video.id));
+    isSurpriseRef.current = true;
     const wantsShow = place.tab === "shows" || (place.tab !== "movies" && Math.random() * (movies.length + shows.length) >= movies.length);
     if (wantsShow && shows.length + library.shows.length > 0) {
       playEpisode(episodeToPlay(pickFrom(shows.length > 0 ? shows : library.shows)));
     } else if (library.movies.length > 0) {
       playMovie(pickFrom(movies.length > 0 ? movies : library.movies));
     }
+    isSurpriseRef.current = false;
   };
+  surpriseRef.current = surprise;
 
   const checkNow = async () => {
     const albums = (isAll ? sources.albums : album ? [album] : []).filter((a) => !isYouTubeAlbum(a) && a.directories?.length);
@@ -821,7 +842,7 @@ export const CinemaView: React.FC<CinemaViewProps> = ({ album, videos: openVideo
   ) => {
     e.preventDefault();
     const isPhoto = isPhotoFile(video);
-    const all = (options.all ?? [video]).filter((v) => !isPhotoFile(v));
+    const all = options.all ?? [video];
     const isWatched = all.length > 0 && all.every((v) => getWatchProgress(v).status === "watched");
     const count = all.length > 1 ? ` (${all.length})` : "";
     const { seconds, status } = getWatchProgress(video);
@@ -1113,6 +1134,24 @@ export const CinemaView: React.FC<CinemaViewProps> = ({ album, videos: openVideo
     });
   };
 
+  /** How long it takes to watch, photos included. */
+  const durationOf = (trip: CinemaTrip): string => {
+    let known = 0;
+    let knownCount = 0;
+    for (const { video, isPhoto } of trip.items) {
+      const length = isPhoto ? 0 : knownDuration(video, getWatchProgress(video));
+      if (length <= 0) continue;
+      known += length;
+      knownCount++;
+    }
+    const photosSec = (trip.items.length - trip.videoCount) * photoSec;
+    if (trip.videoCount === 0) return minutesLabel(photosSec);
+    if (knownCount === 0) return "";
+    // Lengths that were not read yet are guessed from the others.
+    const total = (known / knownCount) * trip.videoCount + photosSec;
+    return `${knownCount < trip.videoCount ? "about " : ""}${minutesLabel(total)}`;
+  };
+
   const countLabel = (trip: CinemaTrip) => {
     const photoCount = trip.items.length - trip.videoCount;
     return [
@@ -1135,8 +1174,8 @@ export const CinemaView: React.FC<CinemaViewProps> = ({ album, videos: openVideo
           trip.places.length > 1 ? `${trip.places.length} places` : trip.places[0]?.name,
           countLabel(trip),
         ].filter(Boolean).join(" · ")}
-        note={watched > 0 && !isWatched ? `${trip.videoCount - watched} left` : undefined}
-        progress={watched > 0 && !isWatched ? watched / trip.videoCount : undefined}
+        note={[durationOf(trip), watched > 0 && !isWatched && `${trip.items.length - watched} left`].filter(Boolean).join(" · ")}
+        progress={watched > 0 && !isWatched ? watched / trip.items.length : undefined}
         isWatched={isWatched}
         action="Open"
         onOpen={() => goTo({ ...NOTHING_OPEN, tab: "trips", tripId: trip.id, search: "" })}
@@ -1239,7 +1278,7 @@ export const CinemaView: React.FC<CinemaViewProps> = ({ album, videos: openVideo
   );
   const loadAllButton = (
     <button type="button" data-nav onClick={() => changePrefs({ loadEntireAlbum: true })} className={PRIMARY}>
-      <Palmtree className={ICON} /> Load all albums to find vacations
+      <Library className={ICON} /> Include All Albums
     </button>
   );
 
@@ -1278,7 +1317,7 @@ export const CinemaView: React.FC<CinemaViewProps> = ({ album, videos: openVideo
   const homeTrip = (trip: CinemaTrip): HomeCard =>
     homeCard(`t:${trip.id}`, trip.items[Math.floor(trip.items.length / 3)].video, {
       title: trip.title,
-      detail: datesLabel(trip),
+      detail: [datesLabel(trip), durationOf(trip)].filter(Boolean).join(" · "),
       isWatched: getTripProgress(trip).isWatched,
       onOpen: () => goTo({ ...NOTHING_OPEN, tab: "trips", tripId: trip.id, search: "" }),
       onMenu: (e) => tripMenu(e, trip),
@@ -1437,8 +1476,11 @@ export const CinemaView: React.FC<CinemaViewProps> = ({ album, videos: openVideo
         }
       >
         {shelfCards.length === 0 ? (
-          <Empty title="Nothing to show here yet">
-            Add folders with TV shows, movies or your own videos to this album, and they appear here.
+          <Empty title={!album && !isAll ? "No album is open" : "Nothing to show here yet"}>
+            {!album && !isAll
+              ? "Include all albums to see everything you have, or open one album to see only that one here."
+              : "Add folders with TV shows, movies or your own videos to this album, and they appear here."}
+            {!isAlbumOnly && !isAll && <span className="block pt-[1.2em]">{loadAllButton}</span>}
             {prefs.hideWatched && <span className="block pt-[1.2em]">{hideWatchedButton}</span>}
           </Empty>
         ) : undefined}
@@ -1596,7 +1638,7 @@ export const CinemaView: React.FC<CinemaViewProps> = ({ album, videos: openVideo
       <div className="flex flex-col gap-[1.2em]">
         <div className="flex flex-wrap items-center gap-[0.8em]">
           <h2 className="text-[1.6em] font-bold text-white mr-auto">Vacations</h2>
-          {!prefs.loadEntireAlbum && trips.length > 0 && loadAllButton}
+          {!isAlbumOnly && !isAll && trips.length > 0 && loadAllButton}
           {hideWatchedButton}
         </div>
         {list.length > 0 ? (
@@ -1608,7 +1650,7 @@ export const CinemaView: React.FC<CinemaViewProps> = ({ album, videos: openVideo
         ) : (
           <Empty title="No vacations found yet">
             A vacation is a group of videos made far from home, found by the GPS position in the files.
-            {!prefs.loadEntireAlbum && <span className="block pt-[1.2em]">{loadAllButton}</span>}
+            {!isAlbumOnly && !isAll && <span className="block pt-[1.2em]">{loadAllButton}</span>}
           </Empty>
         )}
       </div>
@@ -1622,7 +1664,8 @@ export const CinemaView: React.FC<CinemaViewProps> = ({ album, videos: openVideo
     const placeId = trip.places.some((p) => p.id === place.tripPlace) ? place.tripPlace : null;
     const items = trip.items.filter((item) => placeId === null || item.placeId === placeId);
     const shown = items.filter((item) => !isHidden(item.video));
-    const itemVideos = items.filter((item) => !item.isPhoto).map((item) => item.video);
+    const itemVideos = items.map((item) => item.video);
+    const duration = durationOf(trip);
     const isPlaceWatched = itemVideos.every((video) => getWatchProgress(video).status === "watched");
     const placeName = trip.places.find((p) => p.id === placeId)?.name;
     const pill = (id: string | null, label: string) => (
@@ -1649,11 +1692,19 @@ export const CinemaView: React.FC<CinemaViewProps> = ({ album, videos: openVideo
             <div className="text-zinc-300">
               {[datesLabel(trip), countLabel(trip), watched > 0 && `${watched} watched`].filter(Boolean).join(" · ")}
             </div>
-            <div className="flex flex-wrap gap-[0.7em]">
-              <button type="button" data-nav data-nav-first onClick={() => playTrip(trip, from, isWatched)} className={`${PRIMARY} text-[1.15em]`}>
-                <Play className={`${ICON} fill-current`} />
-                {seconds > 0 ? `Resume at ${clockTime(seconds)}` : next ? "Go on watching" : isWatched ? "Watch it again" : "Play the whole vacation"}
-              </button>
+            <div className="flex flex-wrap items-start gap-[0.7em]">
+              <div className="flex flex-col items-center gap-[0.35em]">
+                <button type="button" data-nav data-nav-first onClick={() => playTrip(trip, from, isWatched)} className={`${PRIMARY} text-[1.15em]`}>
+                  <Play className={`${ICON} fill-current`} />
+                  {seconds > 0 ? `Resume at ${clockTime(seconds)}` : next ? "Go on watching" : isWatched ? "Watch it again" : "Play the whole vacation"}
+                </button>
+                {duration && <span className="text-zinc-300 tabular-nums">Whole vacation: {duration}</span>}
+              </div>
+              {(next || seconds > 0) && (
+                <button type="button" data-nav onClick={() => playTrip(trip, trip.items[0], true)} className={`${QUIET} text-[1.15em]`}>
+                  <RotateCcw className={ICON} /> Start from Beginning
+                </button>
+              )}
               {placeName && (
                 <button type="button" data-nav onClick={() => playTrip(trip, items[0], isPlaceWatched)} className={`${QUIET} text-[1.15em]`}>
                   <Play className={ICON} /> Play from {placeName}
@@ -1815,10 +1866,26 @@ export const CinemaView: React.FC<CinemaViewProps> = ({ album, videos: openVideo
             className="px-[0.9em] py-[0.3em] rounded-full font-extrabold whitespace-nowrap"
             style={{ backgroundColor: "#4ade80", color: "#052e16", boxShadow: "0 0 1em rgba(74,222,128,0.5)" }}
           >
-            CINEMA MODE
+            {isAlbumOnly ? "ALBUM CINEMA" : "CINEMA MODE"}
           </span>
+          {!isAll && album && (
+            <span className="min-w-0 truncate font-semibold text-zinc-300" title={album.name}>
+              {album.name}
+            </span>
+          )}
         </button>
         <div data-nav-row className="shrink-0 flex items-center gap-[0.7em]">
+          {!isAlbumOnly && !isAll && (
+            <button
+              type="button"
+              data-nav
+              onClick={() => changePrefs({ loadEntireAlbum: true })}
+              className={HEADER_BUTTON}
+              title="Show everything in all your albums. Turn it off again in Settings."
+            >
+              <Library className="w-[1.3em] h-[1.3em]" /> ALL ALBUMS
+            </button>
+          )}
           {library.shows.length + library.movies.length > 1 && !isSearching && !place.search && (
             <button type="button" data-nav onClick={surprise} className={HEADER_BUTTON} title="Plays something you haven't watched yet">
               <Dices className="w-[1.3em] h-[1.3em]" /> SURPRISE ME
@@ -1901,14 +1968,13 @@ export const CinemaView: React.FC<CinemaViewProps> = ({ album, videos: openVideo
                   {optionRow("Play the next episode", "Goes on by itself when an episode ends.", prefs.playNextEpisode, () =>
                     changePrefs({ playNextEpisode: !prefs.playNextEpisode }),
                   )}
-                  {optionRow(
-                    "Load Entire Album to Cinema",
-                    "Everything in all your albums, with the places the map already knows.",
+                  {!isAlbumOnly && optionRow(
+                    "Include All Albums",
+                    "Everything in all your albums, with the places the map already knows. Off: only the open album.",
                     prefs.loadEntireAlbum,
                     () => changePrefs({ loadEntireAlbum: !prefs.loadEntireAlbum }),
                   )}
-                  {prefs.loadEntireAlbum && (
-                    <div className="ml-[1.2em] border-l border-zinc-700 pl-[0.6em]">
+                    <div>
                       {/* One of the two stays on. */}
                       {optionRow("Videos", "Your own videos, next to the shows and movies.", prefs.loadVideos, () =>
                         changePrefs(prefs.loadVideos ? { loadVideos: false, loadPhotos: true } : { loadVideos: true }),
@@ -1917,7 +1983,6 @@ export const CinemaView: React.FC<CinemaViewProps> = ({ album, videos: openVideo
                         changePrefs(prefs.loadPhotos ? { loadPhotos: false, loadVideos: true } : { loadPhotos: true }),
                       )}
                     </div>
-                  )}
                   {startsWithWindows !== null &&
                     optionRow("Start with Windows", "Comes back to exactly where you were.", startsWithWindows, () => {
                       setStartsWithWindowsState(!startsWithWindows);

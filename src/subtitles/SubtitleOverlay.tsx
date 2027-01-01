@@ -7,7 +7,9 @@ import {
   buildCoverStyle,
   clampCaptionScale,
   getCaptionScriptProps,
+  hexToRgba,
 } from "./cueStore";
+import { useVideoLayerClean } from "../cleanVideoLayer";
 import { formatCompactTimestamp } from "./parsers";
 import type {
   ChatLogLineEntry,
@@ -839,7 +841,12 @@ export const SubtitleOverlay: React.FC<SubtitleOverlayProps> = ({
     liveWidthPct !== undefined ? `${MAX_WIDTH_PCT}%` : `${style.maxWidthPct}%`;
 
   const isInteracting = interactionMode !== null;
+  const isLayerClean = useVideoLayerClean();
   const coverStyle = buildCoverStyle(style, liveScale);
+  // Without its blur, only a dense tint still hides the captions in the picture
+  if (coverStyle && isLayerClean && coverStyle.backdropFilter) {
+    coverStyle.backgroundColor = hexToRgba(style.coverColor ?? "#000000", Math.max(0.88, style.coverOpacity ?? 0));
+  }
   const chatAlign = style.chatAlign ?? "center";
 
   return (

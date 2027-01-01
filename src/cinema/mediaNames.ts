@@ -1,7 +1,9 @@
 /**
  * Works out from a file's path whether it is an episode of a TV series, a movie or something else,
- * such as a home video. Everything is read from the names; nothing is looked up online.
+ * such as a home video. Everything is read from the names and compared with the list of known movies
+ * and shows that comes with the program; nothing is looked up online.
  */
+import { findKnownWorks, hasKnownTitles } from "./knownTitles";
 
 export type NamedMedia =
   | {
@@ -190,6 +192,21 @@ function readSeasonFolder(folder: string): { season: number; show: string } | nu
   return null;
 }
 
+/** Whether a known movie of this name fits what is known about the file. */
+function isKnownMovie(title: string, year: number | null, facts: MediaNameFacts): boolean {
+  const minutes = facts.durationSec / 60;
+  return findKnownWorks(title).some((work) => {
+    if (work.isShow) return false;
+    const fitsLength = !work.minutes || minutes <= 0 || Math.abs(minutes - work.minutes) <= Math.max(12, work.minutes * 0.15);
+    // A movie can come out a year later elsewhere.
+    if (year !== null) return fitsLength && (work.year === null || Math.abs(work.year - year) <= 1);
+    // Without a year, a name such as "Home" or "Japan" says little: the length has to fit too.
+    const isLongName = /\S\s+\S/.test(title);
+    if (minutes > 0) return fitsLength && minutes >= 40 && work.fame >= (isLongName ? (work.minutes ? 2 : 5) : 15);
+    return facts.sizeBytes >= 600 * MB && work.fame >= 10 && isLongName;
+  });
+}
+
 export function readMediaName(path: string, facts: MediaNameFacts): NamedMedia {
   const parts = path.replace(/\\/g, "/").split("/").filter(Boolean);
   const file = parts.pop() ?? "";
@@ -220,7 +237,12 @@ export function readMediaName(path: string, facts: MediaNameFacts): NamedMedia {
       fromFolder.show !== "" &&
       ![TV_FOLDER, MOVIE_FOLDER, GENERAL_FOLDER].some((general) => general.test(folderShow));
     const named = isInSeries && isFolderUsable ? fromFolder : fromFile.show || !isFolderUsable ? fromFile : fromFolder;
-    if (named.show) {
+    // "Birthday episode 2" or "Beach - 04" can be anybody's video, unless it is a known show.
+    const isPlainNumber =
+      !isInSeries && !/\bS\d{1,3}[\s-]*E|\d{1,2}x\d{2}|\bseason\b/i.test(name) && !CHINESE_EPISODE.test(name) && !RELEASE_TAG.test(name);
+    const isUnknown =
+      isPlainNumber && hasKnownTitles() && !findKnownWorks(named.show).some((work) => work.isShow);
+    if (named.show && !isUnknown) {
       return {
         kind: "episode",
         show: named.show,
@@ -246,12 +268,22 @@ export function readMediaName(path: string, facts: MediaNameFacts): NamedMedia {
   const hasMovieTag = hasTag || (best === ofFolder && best !== null);
   const isTooShort = facts.durationSec > 0 && facts.durationSec < 20 * 60;
 
+  // A release tag or a folder called Movies says enough. Anything else has to be a known movie:
+  // "Japan (2019)" and a long recording are more likely somebody's own videos.
+  const isVouchedFor = (title: string, year: number | null) =>
+    !hasKnownTitles() || hasMovieTag || isInMovies || isKnownMovie(title, year, facts);
   if (best && !isTooShort && (best.isBracketed || hasMovieTag || isLong || isInMovies)) {
     const title = tidyTitle(best.title);
-    if (title) return { kind: "movie", title, year: best.year, isSure: true };
+    if (title && isVouchedFor(title, best.year)) return { kind: "movie", title, year: best.year, isSure: true };
   }
   if ((isInMovies || (hasTag && (isBig || isLong))) && !isTooShort) {
     return { kind: "movie", title: tidyTitle(rawName) || name, year: null, isSure: true };
+  }
+  if (hasKnownTitles()) {
+    if (isTooShort) return { kind: "other" };
+    const title = tidyTitle(own ? own.title : rawName);
+    if (isKnownMovie(title, own?.year ?? null, facts)) return { kind: "movie", title, year: own?.year ?? null, isSure: true };
+    return { kind: "other" };
   }
   if (isLong && isBig) return { kind: "movie", title: tidyTitle(rawName) || name, year: null, isSure: false };
   return { kind: "other" };

@@ -13,6 +13,10 @@ export interface CinemaPlayRequest {
   /** The one to play, followed by the rest of the show. */
   items: CinemaPlayItem[];
   fromStart?: boolean;
+  /** All of a vacation: it gets a timeline of its own, and playing starts at this item. */
+  tripStart?: number;
+  /** Plays something else at random; given when this was picked at random too. */
+  surprise?: () => void;
 }
 
 export interface CinemaPrefs {
@@ -53,6 +57,12 @@ export function loadCinemaPrefs(): CinemaPrefs {
 
 export const saveCinemaPrefs = (prefs: CinemaPrefs) =>
   safeLocalStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
+
+const ORIGIN_KEY = "stitch_dvr_cinema_origin";
+
+/** Where the last thing was started: in Cinema of the main tool bar, or in the Album Cinema of Folders. */
+export const isFromMainCinema = () => safeLocalStorage.getItem(ORIGIN_KEY) === "main";
+export const setFromMainCinema = (isMain: boolean) => safeLocalStorage.setItem(ORIGIN_KEY, isMain ? "main" : "album");
 
 export const RESTORE_BIG_EVENT = "stitch-cinema-restore-big";
 

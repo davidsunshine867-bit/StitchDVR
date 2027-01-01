@@ -22,6 +22,13 @@ const WEEK_MS = 7 * DAY_MS;
 const AWAY_KM = 80;
 /** A longer pause without videos ends a vacation. */
 const MAX_PAUSE_DAYS = 4;
+/** Files of one stay can be days apart. How far apart depends on how likely a visit home in between is. */
+const FAR_KM = 1000;
+const VERY_FAR_KM = 3000;
+const SAME_STAY_DAYS = 21;
+const SAME_STAY_NEAR_DAYS = 7;
+/** From one country straight on to the next. */
+const NEXT_COUNTRY_DAYS = 7;
 /** In a stitched album, somebody already put these videos together. */
 const MAX_PAUSE_DAYS_STITCHED = 10;
 /** Towns this close to each other are one place. */
@@ -136,6 +143,94 @@ export function markNotVacation(trip: CinemaTrip): void {
 }
 
 // ----- Finding them -----
+
+interface Stretch {
+  from: number;
+  to: number;
+}
+
+/**
+ * Puts together what belongs to one stay: the same country (or the same region at home), as long as
+ * nobody can have been home in between. A camera at home, or one photo with a wrong place, would
+ * otherwise cut a vacation into pieces.
+ */
+function joinStays(
+  stretches: Stretch[],
+  points: Point[],
+  homes: GpsCoordinates[],
+  homeCountry: string | null,
+  isHome: (coords: GpsCoordinates) => boolean,
+  isStitched: boolean,
+): Stretch[] {
+  const describe = ({ from, to }: Stretch) => {
+    const countries = new Set<string>();
+    const regions = new Set<string>();
+    let farthestKm = 0;
+    let first: GpsCoordinates | null = null;
+    let last: GpsCoordinates | null = null;
+    for (let i = from; i <= to; i++) {
+      const { coords } = points[i];
+      if (!coords || isHome(coords)) continue;
+      first ??= coords;
+      last = coords;
+      const city = cityAt(coords)?.city;
+      if (city) {
+        countries.add(city.country);
+        regions.add(regionOf(city));
+      }
+      if (homes.length > 0) farthestKm = Math.max(farthestKm, Math.min(...homes.map((home) => haversineDistanceKm(home, coords))));
+    }
+    return { countries, regions, farthestKm, first, last };
+  };
+  const joined: Stretch[] = [];
+  let before: ReturnType<typeof describe> | null = null;
+  for (const stretch of stretches) {
+    const now = describe(stretch);
+    const last = joined[joined.length - 1];
+    if (last && before) {
+      const gapDays = (points[stretch.from].at - points[last.to].at) / DAY_MS;
+      const shares = (a: Set<string>, b: Set<string>, except: string | null) => [...a].some((name) => name !== except && b.has(name));
+      const isSameCountry = shares(before.countries, now.countries, homeCountry);
+      const isSamePlace =
+        isSameCountry ||
+        shares(before.regions, now.regions, null) ||
+        (before.last !== null && now.first !== null && haversineDistanceKm(before.last, now.first) < 300);
+      const isAbroad = homeCountry !== null && [...now.countries].some((name) => name !== homeCountry);
+      const nearestKm = Math.min(before.farthestKm, now.farthestKm);
+      // More than a stray file on a day at home means that somebody was there.
+      const homeOnDay = new Map<string, number>();
+      for (let i = last.to + 1; i < stretch.from; i++) {
+        const { coords, at } = points[i];
+        if (!coords || !isHome(coords)) continue;
+        const day = new Date(at).toDateString();
+        homeOnDay.set(day, (homeOnDay.get(day) ?? 0) + 1);
+      }
+      const wasHome = [...homeOnDay.values()].some((count) => count >= 2);
+      let maxGapDays = 0;
+      if (wasHome) {
+        // There and back again takes longer than this, so the files at home are somebody else's.
+        if (isSamePlace) maxGapDays = nearestKm > VERY_FAR_KM ? 4 : nearestKm > FAR_KM ? 2 : 0;
+        else if (isAbroad && nearestKm > VERY_FAR_KM) maxGapDays = 2;
+      } else if (isSamePlace) {
+        maxGapDays = isSameCountry || nearestKm > FAR_KM ? SAME_STAY_DAYS : SAME_STAY_NEAR_DAYS;
+      } else if (isAbroad) {
+        maxGapDays = NEXT_COUNTRY_DAYS;
+      }
+      if (isStitched && !wasHome) maxGapDays = Math.max(maxGapDays, MAX_PAUSE_DAYS_STITCHED);
+      if (gapDays <= maxGapDays) {
+        last.to = stretch.to;
+        now.countries.forEach((name) => before!.countries.add(name));
+        now.regions.forEach((name) => before!.regions.add(name));
+        before.farthestKm = Math.max(before.farthestKm, now.farthestKm);
+        before.last = now.last;
+        continue;
+      }
+    }
+    joined.push({ ...stretch });
+    before = now;
+  }
+  return joined;
+}
 
 const letOthersRun = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 const AT_ONCE = 1500;
@@ -298,9 +393,15 @@ export async function findTrips(
     current.to = i;
   }
 
+  const filesIn = new Map<string, number>();
+  for (const { video } of points) filesIn.set(folderOf(video), (filesIn.get(folderOf(video)) ?? 0) + 1);
+  const homeCountry = homeCity ? homeCity.city.country : null;
+  await letOthersRun();
+  if (isStale()) return null;
+
   const notTrips = loadNotTrips();
   const trips: CinemaTrip[] = [];
-  for (const { from, to } of stretches) {
+  for (const { from, to } of joinStays(stretches, points, homes, homeCountry, isHome, isStitched)) {
     const startMs = points[from].at;
     const endMs = points[to].at;
     if (notTrips.some(([start, end]) => Math.min(end, endMs) - Math.max(start, startMs) >= (endMs - startMs) / 2)) continue;
@@ -308,6 +409,10 @@ export async function findTrips(
     const withPlace = span.filter((point) => point.coords);
     // Cameras without GPS are part of it when their files are kept with the others.
     const folders = new Set(withPlace.map((point) => folderOf(point.video)));
+    // So are folders that hold little else than files from these days.
+    const inSpan = new Map<string, number>();
+    for (const { video } of span) inSpan.set(folderOf(video), (inSpan.get(folderOf(video)) ?? 0) + 1);
+    for (const [folder, count] of inSpan) if (count >= (filesIn.get(folder) ?? 0) * 0.6) folders.add(folder);
     const all = span.filter((point) => point.coords || isStitched || folders.has(folderOf(point.video)));
     const dayCount = new Set(all.map((point) => new Date(point.at).toDateString())).size;
     if (dayCount < 2 && all.length < 5) continue;
@@ -364,22 +469,21 @@ export function getTripProgress(trip: CinemaTrip): TripProgress {
   let watched = 0;
   let last = -1;
   let lastWatchedMs = 0;
-  const progress = trip.items.map((item) => (item.isPhoto ? null : getWatchProgress(item.video)));
+  const progress = trip.items.map((item) => getWatchProgress(item.video));
   progress.forEach((p, i) => {
-    if (!p) return;
     if (p.status === "watched") watched++;
     if (p.lastWatchedMs > 0 && p.lastWatchedMs >= lastWatchedMs) {
       lastWatchedMs = p.lastWatchedMs;
       last = i;
     }
   });
-  const isWatched = trip.videoCount > 0 && watched === trip.videoCount;
+  const isWatched = watched === trip.items.length;
   let next: TripItem | null = null;
   if (last >= 0 && !isWatched) {
     next =
-      progress[last]!.seconds > 0
+      progress[last].seconds > 0
         ? trip.items[last]
-        : trip.items.find((_, i) => i > last && progress[i]?.status !== "watched") ?? null;
+        : trip.items.find((_, i) => i > last && progress[i].status !== "watched") ?? null;
   }
   return { watched, isWatched, lastWatchedMs, next };
 }

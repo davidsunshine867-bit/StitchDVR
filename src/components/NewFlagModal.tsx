@@ -1,8 +1,11 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
-import { surfacePortalTarget, useSurfaceWindow } from "../multiscreen/surfaceContext";
+import { topLayerPortalTarget, useSurfaceWindow } from "../multiscreen/surfaceContext";
 import { createPortal } from 'react-dom';
 import { Flag, X, Tag, Plus, Check, Clock, Play, Pause, Film, Image as ImageIcon, Layers, FolderOpen } from 'lucide-react';
 import { VideoFile, Album } from '../types';
+import { getAlbumsForFlag } from '../flagAlbums';
+import { useAllAlbums } from '../context/AlbumsContext';
+import { showAppToast } from '../toastUtils';
 import {
   SavedFlag,
   getFlagCategories,
@@ -10,7 +13,7 @@ import {
   getMediaFilesForRange,
   addSavedFlag,
 } from '../flagsUtils';
-import { isPhoto } from '../utils';
+import { formatDuration, isPhoto } from '../utils';
 
 interface NewFlagModalProps {
   isOpen: boolean;
@@ -19,6 +22,12 @@ interface NewFlagModalProps {
   activeVideo: VideoFile | null;
   videos: VideoFile[];
   activeAlbum: Album | null;
+  /** Albums known to hold the file, besides the ones its path belongs to. */
+  knownAlbumIds?: string[];
+  /** The spot that was right-clicked, when it is not the current position. */
+  startAt?: { timestampMs: number; videoId: string } | null;
+  /** For a file outside the player: the position is set with sliders instead of by playing. */
+  isStandalone?: boolean;
   pictureDuration?: number;
   onFlagSaved?: (flag: SavedFlag) => void;
   isPlaying?: boolean;
@@ -28,18 +37,24 @@ interface NewFlagModalProps {
 export default function NewFlagModal({
   isOpen,
   onClose,
-  currentTimestamp,
+  currentTimestamp: playheadMs,
   activeVideo,
   videos,
   activeAlbum,
+  knownAlbumIds,
+  startAt = null,
+  isStandalone = false,
   pictureDuration = 3,
   onFlagSaved,
   isPlaying = false,
   onTogglePlay,
 }: NewFlagModalProps) {
   const surfaceWin = useSurfaceWindow();
+  const albums = useAllAlbums();
   // Capture frozen start timestamp at modal opening
-  const [flagStartMs, setFlagStartMs] = useState<number>(currentTimestamp);
+  const [flagStartMs, setFlagStartMs] = useState<number>(playheadMs);
+  const [standaloneEndMs, setStandaloneEndMs] = useState<number>(playheadMs);
+  const currentTimestamp = isStandalone ? standaloneEndMs : playheadMs;
 
   // Form fields
   const [title, setTitle] = useState('');
@@ -53,11 +68,23 @@ export default function NewFlagModal({
 
   const [flagStartVideoId, setFlagStartVideoId] = useState<string | null>(activeVideo?.id || null);
 
+  // The album is worked out once, so that it does not change while the range is played
+  const [albumChoices, setAlbumChoices] = useState<Album[]>([]);
+  const [selectedAlbumId, setSelectedAlbumId] = useState<string | null>(null);
+  const flagAlbum =
+    albumChoices.find((a) => a.id === selectedAlbumId) ?? albumChoices[0] ?? null;
+
   // When modal opens, initialize start timestamp to current playback point
   useEffect(() => {
     if (isOpen) {
-      setFlagStartMs(currentTimestamp);
-      setFlagStartVideoId(activeVideo?.id || null);
+      const startMs = startAt?.timestampMs ?? playheadMs;
+      const startVideo =
+        (startAt && videos.find((v) => v.id === startAt.videoId)) || activeVideo;
+      setFlagStartMs(startMs);
+      setStandaloneEndMs(startMs);
+      setFlagStartVideoId(startVideo?.id || null);
+      setAlbumChoices(getAlbumsForFlag(startVideo, albums, activeAlbum, knownAlbumIds));
+      setSelectedAlbumId(activeAlbum?.id ?? (startVideo as any)?.sourceAlbumId ?? null);
       setTitle('');
       setNotes('');
       setShowCustomCatInput(false);
@@ -69,7 +96,7 @@ export default function NewFlagModal({
         inputRef.current?.focus();
       }, 60);
     }
-  }, [isOpen]);
+  }, [isOpen, startAt]);
 
   // Compute live range duration based on actual playback/scrub timestamp displacement
   const rawDisplacementSec = (currentTimestamp - flagStartMs) / 1000;
@@ -159,8 +186,8 @@ export default function NewFlagModal({
       duration: parseFloat(finalDurSec.toFixed(2)),
       isPoint: isPointFlag,
       createdAt: Date.now(),
-      albumId: activeAlbum?.id || null,
-      albumName: activeAlbum?.name || null,
+      albumId: flagAlbum?.id || null,
+      albumName: flagAlbum?.name || null,
       mediaFiles,
       fileNames,
       directoryNames,
@@ -172,10 +199,25 @@ export default function NewFlagModal({
 
     addSavedFlag(newFlag);
     onFlagSaved?.(newFlag);
+    if (isStandalone) {
+      showAppToast({
+        variant: 'success',
+        title: 'Flag Added',
+        message: flagAlbum ? `"${finalTitle}" in album "${flagAlbum.name}"` : `"${finalTitle}"`,
+      });
+    }
     onClose();
   };
 
   if (!isOpen) return null;
+
+  const isStandalonePhoto = Boolean(isStandalone && activeVideo && isPhoto(activeVideo.file));
+  const clipStartMs = activeVideo?.startTime ?? 0;
+  const clipDurationMs = Math.max(0, activeVideo?.duration ?? 0) * 1000;
+  const positionLabel = (ms: number) =>
+    isStandalone && !isStandalonePhoto
+      ? formatDuration((ms - clipStartMs) / 1000)
+      : new Date(ms).toLocaleTimeString();
 
   const content = (
     <div className="fixed inset-0 z-[100050] pointer-events-none select-none">
@@ -196,7 +238,11 @@ export default function NewFlagModal({
           <div className="min-w-0">
             <h2 className="text-sm font-bold text-white tracking-wide">New Flag</h2>
             <p className="text-[10px] text-zinc-400">
-              Save this point, or play or scrub to where the range should end
+              {isStandalonePhoto
+                ? "Save this picture as a flag"
+                : isStandalone
+                  ? "Save this point, or move End to save a range"
+                  : "Save this point, or play or scrub to where the range should end"}
             </p>
           </div>
         </div>
@@ -209,12 +255,31 @@ export default function NewFlagModal({
           <FolderOpen className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
           <div className="min-w-0 flex-1">
             <div className="text-[10px] text-emerald-300/90">
-              {activeAlbum ? "This flag opens in album:" : "This flag is not in an album"}
+              {flagAlbum
+                ? albumChoices.length > 1
+                  ? `This file is in ${albumChoices.length} albums. The flag opens in:`
+                  : "This flag opens in album:"
+                : "This flag is not in an album"}
             </div>
-            {activeAlbum && (
-              <div className="text-sm font-bold text-white leading-snug [overflow-wrap:anywhere]">
-                {activeAlbum.name}
-              </div>
+            {albumChoices.length > 1 ? (
+              <select
+                data-flag-album-select
+                value={flagAlbum?.id}
+                onChange={(e) => setSelectedAlbumId(e.target.value)}
+                className="mt-1 w-full bg-zinc-950 border border-emerald-700/70 rounded-lg px-2 py-1.5 text-sm font-bold text-white cursor-pointer focus:outline-none focus:border-emerald-400"
+              >
+                {albumChoices.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.name}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              flagAlbum && (
+                <div className="text-sm font-bold text-white leading-snug [overflow-wrap:anywhere]">
+                  {flagAlbum.name}
+                </div>
+              )
             )}
           </div>
         </div>
@@ -252,8 +317,8 @@ export default function NewFlagModal({
             <div className="flex items-center gap-1.5 text-zinc-300 font-mono text-[11px] tabular-nums">
               <Clock className="w-3 h-3 text-zinc-500" />
               <span>
-                {new Date(rangeStart).toLocaleTimeString()}
-                {liveRangeDurationSec > 0.1 && ` to ${new Date(rangeEnd).toLocaleTimeString()}`}
+                {positionLabel(rangeStart)}
+                {liveRangeDurationSec > 0.1 && ` to ${positionLabel(rangeEnd)}`}
               </span>
             </div>
             <div className="flex items-center gap-1.5 ml-auto text-[11px] font-mono">
@@ -270,6 +335,51 @@ export default function NewFlagModal({
             </div>
           </div>
 
+          {isStandalone && !isStandalonePhoto && clipDurationMs > 1000 && (
+            <div className="flex flex-col gap-1.5 pt-2 border-t border-zinc-800">
+              {(["Start", "End"] as const).map((edge) => {
+                const valueMs = edge === "Start" ? flagStartMs : standaloneEndMs;
+                return (
+                  <label key={edge} className="flex items-center gap-2 text-[11px] text-zinc-300">
+                    <span className="w-8 shrink-0">{edge}</span>
+                    <input
+                      type="range"
+                      data-flag-edge={edge}
+                      min={0}
+                      max={clipDurationMs}
+                      step={100}
+                      value={valueMs - clipStartMs}
+                      onChange={(e) => {
+                        const next = clipStartMs + Number(e.target.value);
+                        if (edge === "Start") {
+                          setFlagStartMs(next);
+                          // End follows a point, and never comes before the start
+                          setStandaloneEndMs((end) => (end === flagStartMs ? next : Math.max(end, next)));
+                        } else {
+                          setStandaloneEndMs(Math.max(next, flagStartMs));
+                        }
+                      }}
+                      className="flex-1 min-w-0 accent-emerald-500 cursor-pointer"
+                    />
+                    <span className="w-14 text-right font-mono tabular-nums">
+                      {formatDuration((valueMs - clipStartMs) / 1000)}
+                    </span>
+                  </label>
+                );
+              })}
+              <button
+                type="button"
+                onClick={() => {
+                  setFlagStartMs(clipStartMs);
+                  setStandaloneEndMs(clipStartMs + clipDurationMs);
+                }}
+                className="self-end px-2 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-[10px] text-zinc-200 cursor-pointer"
+              >
+                Whole video
+              </button>
+            </div>
+          )}
+
           <div className="text-[10px] font-mono text-zinc-400 flex items-center gap-1">
             <Layers className="w-3 h-3 text-blue-400 shrink-0" />
             <span>
@@ -283,7 +393,7 @@ export default function NewFlagModal({
         <div className="flex flex-col gap-1">
           <label className="text-[11px] font-semibold text-zinc-300 flex items-center justify-between">
             <span>Flag Name:</span>
-            <span className="text-[9px] text-zinc-500 font-normal">Enter saves a 3s point</span>
+            <span className="text-[9px] text-zinc-500 font-normal">{isStandalonePhoto ? "Enter saves the flag" : "Enter saves a 3s point"}</span>
           </label>
           <input
             ref={inputRef}
@@ -406,10 +516,11 @@ export default function NewFlagModal({
             title="Save as 3-second point flag (Default, Press Enter)"
           >
             <Flag className="w-3 h-3 fill-current shrink-0" />
-            <span>Save Point (3s)</span>
+            <span>{isStandalonePhoto ? "Save Flag" : "Save Point (3s)"}</span>
           </button>
           <button
             type="button"
+            hidden={isStandalonePhoto}
             onClick={() => handleSave(false)}
             className="flex-1 whitespace-nowrap py-2 px-2 rounded-xl font-bold text-xs bg-gradient-to-t from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white shadow-[0_0_14px_rgba(59,130,246,0.3)] transition-all flex items-center justify-center gap-1.5 active:scale-[0.98] cursor-pointer border border-blue-400/30"
             title="Save range from flag start to current playback/scrub point"
@@ -434,5 +545,5 @@ export default function NewFlagModal({
     </div>
   );
 
-  return typeof document !== 'undefined' ? createPortal(content, surfacePortalTarget(surfaceWin)) : null;
+  return typeof document !== 'undefined' ? createPortal(content, topLayerPortalTarget(surfaceWin)) : null;
 }

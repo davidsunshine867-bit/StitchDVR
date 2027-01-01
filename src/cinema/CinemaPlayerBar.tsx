@@ -1,11 +1,13 @@
 import React, { useEffect, useRef, useState } from "react";
-import { ArrowLeft, RotateCcw, SkipForward } from "lucide-react";
+import { ArrowLeft, Dices, RotateCcw, SkipForward } from "lucide-react";
 import { usePlayerLocked } from "../playerLock";
 import { eventWindow, useSurfaceWindow } from "../multiscreen/surfaceContext";
 import { loadCinemaPrefs, type CinemaPlayItem } from "./cinemaSession";
 
 const SHOWN_FOR_MS = 3500;
-const SIZE_PX = { s: 13, m: 16, l: 21 };
+const SIZE_PX = { s: 26, m: 32, l: 42 };
+/** In a small window the bar gets smaller, so that the title still fits. */
+const MAX_SHARE = 1 / 42;
 
 /** On the player while something from Cinema plays: what it is, the next episode, and the way back. */
 export const CinemaPlayerBar: React.FC<{
@@ -16,13 +18,20 @@ export const CinemaPlayerBar: React.FC<{
   onBack: () => void;
   onNext: () => void;
   onReplay: () => void;
+  /** The name of the screen that Back leads to. */
+  backTo: string;
+  /** A part of a vacation, not an episode. */
+  isTrip: boolean;
+  /** Picks something else at random, when this was picked that way. */
+  onSurprise?: () => void;
   /** The player covers the whole window, not only its place in the page. */
   isPlayerFullWindow: boolean;
-}> = ({ item, next, hasEnded, onBack, onNext, onReplay, isPlayerFullWindow }) => {
+}> = ({ item, next, hasEnded, onBack, onNext, onReplay, backTo, isTrip, onSurprise, isPlayerFullWindow }) => {
   const win = useSurfaceWindow();
   const isLocked = usePlayerLocked("main");
   const [isAwake, setIsAwake] = useState(true);
-  const [fontSize] = useState(() => SIZE_PX[loadCinemaPrefs().size]);
+  const [maxSize] = useState(() => SIZE_PX[loadCinemaPrefs().size]);
+  const fontSize = `clamp(13px, ${MAX_SHARE * 100}vw, ${maxSize}px)`;
   const onBackRef = useRef(onBack);
   onBackRef.current = onBack;
 
@@ -85,11 +94,16 @@ export const CinemaPlayerBar: React.FC<{
             </button>
           )}
           <button type="button" autoFocus={!next} onClick={onBack} className={next ? quiet : primary}>
-            <ArrowLeft className="w-[1.1em] h-[1.1em]" /> Back to Cinema
+            <ArrowLeft className="w-[1.1em] h-[1.1em]" /> Back to {backTo}
           </button>
           <button type="button" onClick={onReplay} className={quiet}>
             <RotateCcw className="w-[1.1em] h-[1.1em]" /> Watch again
           </button>
+          {onSurprise && (
+            <button type="button" onClick={onSurprise} className={quiet}>
+              <Dices className="w-[1.1em] h-[1.1em]" /> Surprise me again
+            </button>
+          )}
         </section>
       </div>
     );
@@ -98,17 +112,22 @@ export const CinemaPlayerBar: React.FC<{
     <div
       data-cinema-bar
       style={{ fontSize }}
-      className={`${position} top-[4.2em] left-1/2 -translate-x-1/2 z-[10000] max-w-[92%] flex items-center gap-[0.8em] p-[0.4em] pr-[1.2em] rounded-full bg-black/80 border border-zinc-600/70 shadow-xl transition-opacity duration-300 ${
+      className={`${position} top-[2.2em] left-1/2 -translate-x-1/2 z-[10000] max-w-[96%] w-max flex items-center gap-[0.8em] p-[0.4em] pr-[1.2em] rounded-full bg-black/80 border border-zinc-600/70 shadow-xl transition-opacity duration-300 ${
         isAwake ? "opacity-100" : "opacity-0 pointer-events-none"
       }`}
     >
       <button type="button" onClick={onBack} className={primary} title="Your place is remembered (Backspace)">
-        <ArrowLeft className="w-[1.1em] h-[1.1em]" /> Back to Cinema
+        <ArrowLeft className="w-[1.1em] h-[1.1em]" /> Back to {backTo}
       </button>
       {name}
       {next && (
         <button type="button" onClick={onNext} className={quiet} title={[next.title, next.detail].join(", ")}>
-          <SkipForward className="w-[1.1em] h-[1.1em] fill-current" /> Next episode
+          <SkipForward className="w-[1.1em] h-[1.1em] fill-current" /> {isTrip ? "Next" : "Next episode"}
+        </button>
+      )}
+      {onSurprise && (
+        <button type="button" onClick={onSurprise} className={quiet} title="Plays something else you haven't watched yet">
+          <Dices className="w-[1.1em] h-[1.1em]" /> Surprise me again
         </button>
       )}
     </div>

@@ -2,6 +2,7 @@ import type { VideoFile } from "../types";
 import { isPhoto, safeLocalStorage } from "../utils";
 import { getWatchProgress, resumeKey, type WatchProgress } from "../resumePlayback";
 import { getTripProgress, type CinemaTrip, type TripItem } from "./vacations";
+import { loadKnownTitles } from "./knownTitles";
 import { readMediaName, readQuality, type NamedMedia } from "./mediaNames";
 
 /** The TV shows and movies of an album, as the Cinema view lists them. */
@@ -188,6 +189,8 @@ export async function buildCinemaLibrary(
   videos: VideoFile[],
   isStale: () => boolean,
 ): Promise<CinemaLibrary | null> {
+  await loadKnownTitles();
+  if (isStale()) return null;
   const kept = new Map<string, NamedMedia>();
   const shows = new Map<string, FoundEpisode[]>();
   const movies = new Map<string, CinemaMovie>();

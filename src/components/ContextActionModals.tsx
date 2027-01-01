@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   Bookmark,
@@ -57,6 +57,7 @@ import {
 import { getCameraTypeBadgeClass, getEffectiveCameraInfo } from "../cameraTypeUtils";
 import { formatDuration, formatSize, isPhoto } from "../utils";
 import { showAppToast } from "../toastUtils";
+import NewFlagModal from "./NewFlagModal";
 import {
   addOrUpdateBookmark,
   BOOKMARK_ACCENT_STYLES,
@@ -70,6 +71,7 @@ import {
 
 export type ActiveContextModal =
   | { kind: "addToAlbum"; target: ContextMenuTarget }
+  | { kind: "addFlag"; target: ContextMenuTarget }
   | { kind: "driveInfo"; target: ContextMenuTarget }
   | { kind: "mediaInfo"; target: ContextMenuTarget }
   | { kind: "rename"; target: ContextMenuTarget }
@@ -104,6 +106,18 @@ export const ContextActionModals: React.FC<ContextActionModalsProps> = ({
   }, [modal, onClose]);
 
   if (!modal) return null;
+
+  if (modal.kind === "addFlag") {
+    return (
+      <AddFlagForFile
+        key={modal.target.path || modal.target.name}
+        target={modal.target}
+        albums={albums}
+        handlers={handlers}
+        onClose={onClose}
+      />
+    );
+  }
 
   return (
     <div
@@ -468,6 +482,69 @@ const DriveInfoModal: React.FC<{
         </button>
       </div>
     </div>
+  );
+};
+
+/** The New Flag window for a file outside the player. */
+const AddFlagForFile: React.FC<{
+  target: ContextMenuTarget;
+  albums: Album[];
+  handlers: ContextMenuHandlers;
+  onClose: () => void;
+}> = ({ target, albums, handlers, onClose }) => {
+  const [video, setVideo] = useState<VideoFile | null>(null);
+  const handlersRef = useRef(handlers);
+  handlersRef.current = handlers;
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+
+  useEffect(() => {
+    let isCancelled = false;
+    const load = async () => {
+      // Without its own video, the target is looked up in the open album and the albums opened before
+      const fileOnly: ContextMenuTarget = { ...target, video: undefined, selectedVideos: undefined, videosInScope: undefined };
+      const isFromExplorer = Boolean(target.video?.id.startsWith("explorer_"));
+      let found: VideoFile | undefined = isFromExplorer
+        ? handlersRef.current.resolveVideosForTarget(fileOnly)[0] || target.video
+        : target.video;
+      if (!found) found = (await handlersRef.current.loadVideosForTarget(fileOnly))[0];
+      if (!found) throw new Error("not found");
+      // Lengths that were not read yet are missing or a placeholder of one second
+      if (!isPhoto(found.file) && !(found.duration > 1)) {
+        const details = await requestMediaFileDetails(found, true).catch(() => null);
+        if (details?.durationSec) found = { ...found, duration: details.durationSec };
+      }
+      if (!isCancelled) setVideo(found);
+    };
+    load().catch(() => {
+      if (isCancelled) return;
+      showAppToast({
+        variant: "error",
+        title: "Add Flag",
+        message: `Could not open "${target.name}".`,
+      });
+      closeRef.current();
+    });
+    return () => {
+      isCancelled = true;
+    };
+  }, [target]);
+
+  const clip = useMemo(() => (video ? [video] : []), [video]);
+  if (!video) return null;
+  const maxOffsetSec = Math.max(0, (video.duration || 0) - 0.1);
+  const offsetSec = Math.max(0, Math.min(maxOffsetSec, target.flagOffsetSec ?? 0));
+  return (
+    <NewFlagModal
+      isOpen
+      isStandalone
+      onClose={onClose}
+      currentTimestamp={video.startTime + offsetSec * 1000}
+      activeVideo={video}
+      videos={clip}
+      activeAlbum={albums.find((a) => a.id === target.albumId) ?? null}
+      knownAlbumIds={target.albumIds}
+    />
   );
 };
 

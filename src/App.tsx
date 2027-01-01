@@ -87,7 +87,7 @@ import {
   setPlayerAudioVolume,
   syncPlayerAudioFromExternal,
 } from "./utils/playerAudioSync";
-import { SavedFlag, getSavedFlags, verifyFlagInCurrentAlbum, buildStitchedPlaylistForFlags, resolveFlagParentAlbum } from "./flagsUtils";
+import { SavedFlag, getSavedFlags, verifyFlagInCurrentAlbum, findFlagVideo, buildStitchedPlaylistForFlags, resolveFlagParentAlbum } from "./flagsUtils";
 import { isVideoMatchingSearch, getSearchEngineConfig, SearchScope, WatchHistoryItem, resolveHistoryItemAlbum } from "./searchUtils";
 import {
   AlbumLastWatchedState,
@@ -276,6 +276,7 @@ const yieldToEventLoop = (): Promise<void> =>
 import {
   Loader2,
   Clapperboard,
+  Popcorn,
   LayoutGrid,
   Library,
   Play,
@@ -452,12 +453,15 @@ import {
   useFrozenWhile,
   usePlayerLocked,
 } from "./playerLock";
-import { carryOnByHand, getWatchProgress, openByHand, setResumeNotice, startOverByHand } from "./resumePlayback";
+import { carryOnByHand, getWatchProgress, openByHand, setResumeNotice, setWatchedByHand, startOverByHand } from "./resumePlayback";
 import { saveResumeFile, setStateSaver, waitForDrivesAfterBoot } from "./startup";
 import { rescanClosedAlbum, saveRescan } from "./cinema/rescanAlbum";
+import { CinemaView } from "./cinema/CinemaView";
 import { CinemaPlayerBar } from "./cinema/CinemaPlayerBar";
 import {
   isCinemaBig,
+  isFromMainCinema,
+  setFromMainCinema,
   LEAVE_FULLSCREEN_EVENT,
   loadCinemaPrefs,
   restoreCinemaBig,
@@ -488,6 +492,8 @@ interface UndockPanelOptions {
 /** Start screen row for the update check: "Snoozed" right away while the user has update checks snoozed. */
 /** Enough to go on with a show after a restart, without saving a thousand episodes every second. */
 const MAX_SAVED_CINEMA_ITEMS = 60;
+/** All files of the vacation that plays, written once when it starts because there can be thousands. */
+const CINEMA_TRIP_KEY = "stitch_dvr_cinema_trip";
 
 const getInitialUpdateStage = (): BootStageItem =>
   isTauriRuntime() && isSnoozed()
@@ -938,7 +944,7 @@ export default function App() {
     safeLocalStorage.setItem("stitch_dvr_is_mobile", isMobileView.toString());
   }, [isMobileView]);
 
-  type AppViewMode = "player" | "list" | "thumbnails" | "albums" | "settings" | "sessions" | "map" | "remix";
+  type AppViewMode = "player" | "list" | "thumbnails" | "albums" | "settings" | "sessions" | "map" | "remix" | "cinema";
   const [viewMode, setViewModeRaw] = useState<AppViewMode>(() => {
     if (bootInspection.shouldPromptSafeMode) {
       return "albums";
@@ -8812,6 +8818,9 @@ export default function App() {
     items: CinemaPlayItem[];
     hasEnded: boolean;
     wasWindowFullscreen: boolean;
+    /** All of a vacation, which has the player's timeline to itself. */
+    isTrip?: boolean;
+    surprise?: () => void;
   } | null>(null);
   const cinemaPlayRef = useRef(cinemaPlay);
   cinemaPlayRef.current = cinemaPlay;
@@ -8841,6 +8850,17 @@ export default function App() {
     return () => window.removeEventListener("playback-state-change", onPlayback);
   }, [cinemaPlay?.hasEnded]);
 
+  // Videos count as watched by their position; a photo does once it was on screen for a moment.
+  useEffect(() => {
+    if (!cinemaCurrent || cinemaIndex < 0 || !isPhoto(cinemaCurrent.file as any)) return;
+    if (getWatchProgress(cinemaCurrent).status === "watched") return;
+    const timer = setTimeout(
+      () => setWatchedByHand([cinemaCurrent], true),
+      Math.min(1500, pictureDuration * 500),
+    );
+    return () => clearTimeout(timer);
+  }, [cinemaCurrent?.id, cinemaIndex, pictureDuration]);
+
   const getSavedCinemaPlay = (activeVideoId: string | null): SavedCinemaPlay | null => {
     const current = cinemaPlayRef.current;
     const index = current ? current.items.findIndex((item) => item.video.id === activeVideoId) : -1;
@@ -8867,6 +8887,7 @@ export default function App() {
         const file = serializeVideoToCacheEntry(video);
         return file ? [{ file, title, detail }] : [];
       }),
+      tripItemId: current.isTrip ? current.items[index].video.id : null,
       offsetSec: current.items[index].video.id === activeVideoId ? offsetSec : 0,
       wasPlaying: isPlaying,
       hasEnded: current.hasEnded,
@@ -8876,14 +8897,28 @@ export default function App() {
 
   const playCinemaGroup = (
     items: CinemaPlayItem[],
-    { offsetSec, autoPlay, hasEnded, wasWindowFullscreen }: { offsetSec: number; autoPlay: boolean; hasEnded: boolean; wasWindowFullscreen: boolean },
+    {
+      offsetSec,
+      autoPlay,
+      hasEnded,
+      wasWindowFullscreen,
+      tripStart,
+      surprise,
+    }: {
+      offsetSec: number;
+      autoPlay: boolean;
+      hasEnded: boolean;
+      wasWindowFullscreen: boolean;
+      tripStart?: number;
+      surprise?: () => void;
+    },
   ) => {
-    const v = items[0].video;
+    const v = items[tripStart ?? 0].video;
     const timestamp = v.startTime + offsetSec * 1000;
     const range = rangeForItems(items, timestamp, null);
     cinemaGroupStateRef.current = { activeVideoId: v.id, offsetSec, isPlaying: autoPlay };
     setCinemaGroupVideo(v);
-    setCinemaPlay({ items, hasEnded, wasWindowFullscreen });
+    setCinemaPlay({ items, hasEnded, wasWindowFullscreen, isTrip: tripStart !== undefined, surprise });
     setMainGroup({
       isCinema: true,
       title: items[0].title,
@@ -8904,15 +8939,32 @@ export default function App() {
 
   /** After a restart: what Cinema played from an album that was not open. */
   const restoreCinemaGroup = (saved: SavedCinemaGroup, mayPlay: boolean) => {
-    const items = saved.items.flatMap(({ file, title, detail }) => {
-      const video = rehydrateCachedVideo(file);
-      return video ? [{ video, title, detail }] : [];
-    });
+    const read = (list: SavedCinemaGroup["items"]) =>
+      list.flatMap(({ file, title, detail }) => {
+        const video = rehydrateCachedVideo(file);
+        return video ? [{ video, title, detail }] : [];
+      });
+    let items = read(saved.items);
+    let tripStart: number | undefined;
+    if (saved.tripItemId) {
+      tripStart = 0;
+      try {
+        const all = read(JSON.parse(safeLocalStorage.getItem(CINEMA_TRIP_KEY) || "[]"));
+        const at = all.findIndex(({ video }) => video.id === saved.tripItemId);
+        if (at >= 0) {
+          items = all;
+          tripStart = at;
+        }
+      } catch {
+        // The ones around the last place are in the saved state.
+      }
+    }
     if (items.length === 0) return;
-    cinemaPlaysNextRef.current = loadCinemaPrefs().playNextEpisode;
-    ensureLengthHolds(items[0].video, saved.offsetSec);
-    carryOnByHand(items[0].video, saved.offsetSec);
-    playCinemaGroup(items, { ...saved, autoPlay: mayPlay && saved.wasPlaying && !saved.hasEnded });
+    const first = items[tripStart ?? 0].video;
+    cinemaPlaysNextRef.current = tripStart !== undefined || loadCinemaPrefs().playNextEpisode;
+    ensureLengthHolds(first, saved.offsetSec);
+    carryOnByHand(first, saved.offsetSec);
+    playCinemaGroup(items, { ...saved, tripStart, autoPlay: mayPlay && saved.wasPlaying && !saved.hasEnded });
   };
 
   const restoreCinemaItems = (saved: SavedCinemaPlay | null | undefined, pool: VideoFile[]): CinemaPlayItem[] => {
@@ -8941,22 +8993,35 @@ export default function App() {
     return { start, end };
   };
 
-  const playInCinema = (items: CinemaPlayItem[], fromStart: boolean, wasWindowFullscreen: boolean) => {
+  const playInCinema = (
+    items: CinemaPlayItem[],
+    fromStart: boolean,
+    wasWindowFullscreen: boolean,
+    { tripStart, surprise }: Pick<CinemaPlayRequest, "tripStart" | "surprise"> = {},
+  ) => {
     if (items.length === 0) return;
-    const v = items[0].video;
+    const v = items[tripStart ?? 0].video;
     if (fromStart) startOverByHand(v);
     const offsetSec = resumeOffsetFor(v);
     const openIds = new Set(videosRef.current.map((video) => video.id));
-    if (items.some(({ video }) => !openIds.has(video.id))) {
+    // In the album's own timeline, the other files of the album would be between those of a vacation.
+    if (tripStart !== undefined || items.some(({ video }) => !openIds.has(video.id))) {
       setResumeNotice(null);
-      playCinemaGroup(items, { offsetSec, autoPlay: true, hasEnded: false, wasWindowFullscreen });
+      if (tripStart !== undefined && cinemaPlayRef.current?.items !== items) {
+        const all = items.flatMap(({ video, title, detail }) => {
+          const file = serializeVideoToCacheEntry(video);
+          return file ? [{ file, title, detail }] : [];
+        });
+        safeLocalStorage.setItem(CINEMA_TRIP_KEY, JSON.stringify(all));
+      }
+      playCinemaGroup(items, { offsetSec, autoPlay: true, hasEnded: false, wasWindowFullscreen, tripStart, surprise });
       if (!popupsRef.current.player) setViewMode("player");
       return;
     }
     const targetTime = v.startTime + offsetSec * 1000;
     setIsTimelineFiltered(false);
     setTimeRange((prevRange) => rangeForItems(items, targetTime, prevRange));
-    setCinemaPlay({ items, hasEnded: false, wasWindowFullscreen });
+    setCinemaPlay({ items, hasEnded: false, wasWindowFullscreen, surprise });
     setGlobalFocusTime(targetTime);
     setActivePlayingVideo(v);
     setLastViewedVideoId(v.id);
@@ -8977,22 +9042,30 @@ export default function App() {
 
   const cinemaAlbums = useMemo(() => albums.filter((a) => !isYouTubeAlbum(a)), [albums]);
 
-  const handleCinemaPlay = ({ items, fromStart }: CinemaPlayRequest) => {
+  const handleCinemaPlay = ({ items, fromStart, tripStart, surprise }: CinemaPlayRequest) => {
     if (refuseWhileLocked()) return;
     const prefs = loadCinemaPrefs();
-    cinemaPlaysNextRef.current = prefs.playNextEpisode;
-    playInCinema(items, Boolean(fromStart), isAppFullscreen);
+    cinemaPlaysNextRef.current = tripStart !== undefined || prefs.playNextEpisode;
+    playInCinema(items, Boolean(fromStart), isAppFullscreen, { tripStart, surprise });
     if (prefs.playFullScreen && !popupsRef.current.player) setStartFullscreen(true);
+  };
+
+  const playCinemaFrom = (index: number, fromStart: boolean) => {
+    if (!cinemaPlay) return;
+    const { items, isTrip, surprise, wasWindowFullscreen } = cinemaPlay;
+    if (isTrip) playInCinema(items, fromStart, wasWindowFullscreen, { tripStart: index, surprise });
+    else playInCinema(items.slice(index), fromStart, wasWindowFullscreen, { surprise });
   };
 
   const handleCinemaNext = () => {
     if (!cinemaPlay || refuseWhileLocked()) return;
-    playInCinema(cinemaPlay.items.slice(cinemaIndex + 1), false, cinemaPlay.wasWindowFullscreen);
+    playCinemaFrom(cinemaIndex + 1, false);
   };
 
   const handleCinemaReplay = () => {
     if (!cinemaPlay || refuseWhileLocked()) return;
-    playInCinema(cinemaPlay.items.slice(cinemaIndex), true, cinemaPlay.wasWindowFullscreen);
+    // A vacation that is over starts again with its first file.
+    playCinemaFrom(cinemaPlay.isTrip && cinemaPlay.hasEnded ? 0 : cinemaIndex, true);
   };
 
   const handleBackToCinema = () => {
@@ -9003,7 +9076,8 @@ export default function App() {
         }),
       );
     }
-    showFolders();
+    if (isFromMainCinema()) setViewMode("cinema");
+    else showFolders();
   };
 
   /** Goes on with what Cinema played last in this album. False: it was not used there. */
@@ -9034,6 +9108,9 @@ export default function App() {
       onBack={handleBackToCinema}
       onNext={handleCinemaNext}
       onReplay={handleCinemaReplay}
+      backTo={isFromMainCinema() ? "Cinema" : "Album Cinema"}
+      isTrip={Boolean(cinemaPlay.isTrip)}
+      onSurprise={cinemaPlay.surprise}
       isPlayerFullWindow={isPlayerFullWindow && !playerPopup}
     />
   );
@@ -9174,7 +9251,7 @@ export default function App() {
     activePlayingVideo: VideoFile | null;
     activeAlbum: Album | null;
     timeRange: { start: number; end: number } | null;
-    viewMode: "player" | "list" | "thumbnails" | "albums" | "settings" | "sessions" | "map";
+    viewMode: "player" | "list" | "thumbnails" | "albums" | "settings" | "sessions" | "map" | "cinema";
     forceContinuousPlay: boolean;
     resumeTimestampMs: number;
   } | null>(null);
@@ -10233,7 +10310,10 @@ export default function App() {
         .sort((a, b) => a.startTime - b.startTime);
 
       const pool = matchingVids.length > 0 ? matchingVids : [...sourceList].sort((a, b) => a.startTime - b.startTime);
+      const exact = findFlagVideo(flag, pool);
+      const flagMs = exact?.timestampMs ?? flag.startMs;
       const targetVid =
+        exact?.video ||
         pool.find(
           (v) => flag.startMs >= v.startTime && flag.startMs < v.startTime + Math.max((v.duration || 0) * 1000, 1000)
         ) ||
@@ -10245,12 +10325,12 @@ export default function App() {
         setIncludePhotos(true);
       }
 
-      const minTime = pool[0]?.startTime ?? flag.startMs;
+      const minTime = pool[0]?.startTime ?? flagMs;
       const lastV = pool[pool.length - 1];
-      const maxTime = lastV ? lastV.startTime + getMediaDurationMs(lastV, pictureDuration) : flag.startMs + 60000;
+      const maxTime = lastV ? lastV.startTime + getMediaDurationMs(lastV, pictureDuration) : flagMs + 60000;
       const baseRange = hasOpenTargetAlbum && timeRangeRef.current ? timeRangeRef.current : { start: minTime, end: maxTime };
       const nextRange =
-        flag.startMs < baseRange.start || flag.startMs > baseRange.end
+        flagMs < baseRange.start || flagMs > baseRange.end
           ? { start: Math.min(baseRange.start, minTime), end: Math.max(baseRange.end, maxTime) }
           : baseRange;
 
@@ -10264,15 +10344,15 @@ export default function App() {
         setLastPlayedVideoName(targetVid.name);
         setStartPaused(false);
         setJumpToTime({
-          timestamp: flag.startMs,
+          timestamp: flagMs,
           videoId: targetVid.id,
           videoName: targetVid.name,
-          offsetSec: Math.max(0, (flag.startMs - targetVid.startTime) / 1000),
+          offsetSec: Math.max(0, (flagMs - targetVid.startTime) / 1000),
           reqId: Date.now() + Math.random(),
           autoPlay: true,
           fromSearch: false,
         });
-        setGlobalFocusTime(flag.startMs);
+        setGlobalFocusTime(flagMs);
       }
 
       setViewMode("player");
@@ -10309,7 +10389,10 @@ export default function App() {
         .sort((a, b) => a.startTime - b.startTime);
 
       const pool = matchingVids.length > 0 ? matchingVids : [...allScanned].sort((a, b) => a.startTime - b.startTime);
+      const exact = findFlagVideo(flag, pool);
+      const flagMs = exact?.timestampMs ?? flag.startMs;
       const targetVid =
+        exact?.video ||
         (flag.mediaFiles && flag.mediaFiles.length > 0
           ? pool.find((v) =>
               flag.mediaFiles!.some(
@@ -10327,11 +10410,11 @@ export default function App() {
         pool[0];
 
       if (pool.length > 0) {
-        const minTime = Math.min(pool[0].startTime, flag.startMs);
+        const minTime = Math.min(pool[0].startTime, flagMs);
         const lastV = pool[pool.length - 1];
         const maxTime = Math.max(
           lastV.startTime + getMediaDurationMs(lastV, pictureDuration),
-          flag.startMs + 60000
+          flagMs + 60000
         );
         const nextRange = { start: minTime, end: maxTime };
         setFolderFilterContext(null);
@@ -10344,7 +10427,7 @@ export default function App() {
           0,
           Math.min(
             Math.max(0, (targetVid.duration || 0) - 0.05),
-            (flag.startMs - targetVid.startTime) / 1000
+            (flagMs - targetVid.startTime) / 1000
           )
         );
         setActivePlayingVideo(targetVid);
@@ -10352,7 +10435,7 @@ export default function App() {
         setLastPlayedVideoName(targetVid.name);
         setStartPaused(false);
         setJumpToTime({
-          timestamp: flag.startMs,
+          timestamp: flagMs,
           videoId: targetVid.id,
           videoName: targetVid.name,
           offsetSec,
@@ -10360,16 +10443,16 @@ export default function App() {
           autoPlay: true,
           fromSearch: false,
         });
-        setGlobalFocusTime(flag.startMs);
+        setGlobalFocusTime(flagMs);
       } else {
         setStartPaused(false);
         setJumpToTime({
-          timestamp: flag.startMs,
+          timestamp: flagMs,
           reqId: Date.now() + Math.random(),
           autoPlay: true,
           fromSearch: false,
         });
-        setGlobalFocusTime(flag.startMs);
+        setGlobalFocusTime(flagMs);
       }
     }
   }, [
@@ -10647,6 +10730,32 @@ export default function App() {
     if (next) return videosRef.current.find((v) => v.id === next.id) || next;
     return index >= 0 ? "none" : null;
   }, []);
+
+  const openVideoInAlbum = (album: Album, video: VideoFile, startOffsetSec = 0) => {
+    if (refuseWhileLocked()) return;
+    lastOpenedMediaFromMapAtRef.current = Date.now();
+    const isPhotoItem = !video.isYouTube && isPhoto(video.file || video.name);
+    const dur = video.duration || 0;
+    const offsetFraction = !isPhotoItem && dur > 0 ? Math.min(0.995, Math.max(0, startOffsetSec / dur)) : 0;
+    void handlePlayAlbumAtSample(
+      album,
+      {
+        id: video.id,
+        name: video.name,
+        startTime: video.startTime,
+        duration: dur,
+        size: video.size || 0,
+        isPhoto: isPhotoItem,
+        relativePath: video.relativePath || video.file?.webkitRelativePath,
+        absolutePath: video.absolutePath || (video.file as any)?.absolutePath,
+        youtubeVideoId: video.youtubeVideoId,
+        youtubeChannel: video.youtubeChannel,
+      },
+      offsetFraction,
+    );
+  };
+  const openVideoInAlbumRef = useRef(openVideoInAlbum);
+  openVideoInAlbumRef.current = openVideoInAlbum;
 
   const contextMenuHandlersRef = useRef<ContextMenuHandlers | null>(null);
   const contextMenuHandlers = useMemo<ContextMenuHandlers>(
@@ -11120,7 +11229,22 @@ export default function App() {
           });
         }
       },
+      onOpenInAlbum: async (target, album) => {
+        if (refuseWhileLocked()) return;
+        const video =
+          target.video && !target.video.id.startsWith("explorer_")
+            ? target.video
+            : resolveVideosForContextTarget({ ...target, video: undefined })[0] ??
+              target.video ??
+              (await loadFilesForTargetAsync(target))[0];
+        if (!video) {
+          showAppToast({ variant: "error", title: "Open in Album", message: `Could not open "${target.name}".` });
+          return;
+        }
+        openVideoInAlbumRef.current(album, video, target.flagOffsetSec ?? 0);
+      },
       resolveVideosForTarget: resolveVideosForContextTarget,
+      loadVideosForTarget: loadFilesForTargetAsync,
     }),
     [
       albums,
@@ -12147,6 +12271,22 @@ export default function App() {
               >
                 <Library className="w-3.5 h-3.5" />
                 <span>Albums</span>
+              </button>
+              <button
+                onClick={() => {
+                  recordSubsystemActivity("UI", `Switched view -> cinema (from ${viewMode})`);
+                  setViewMode("cinema");
+                  if (isMobileView) setIsMobileMenuOpen(false);
+                }}
+                className={`flex items-center gap-1.5 px-3 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                  viewMode === "cinema"
+                    ? "bg-zinc-850 text-white shadow-sm font-bold border border-zinc-700/60"
+                    : "text-zinc-400 hover:text-white"
+                }`}
+                title="Your TV shows, movies and vacations on a big screen, from the open album or from all albums"
+              >
+                <Popcorn className="w-3.5 h-3.5 text-green-400" />
+                <span>Cinema</span>
               </button>
               <button
                 onClick={() => {
@@ -13229,32 +13369,7 @@ export default function App() {
                       isSystemModalOpen: hasBlockingAppModal,
                       isMobileView,
                     }}
-                    onOpenInAlbum={(album, video, startOffsetSec = 0) => {
-                      if (refuseWhileLocked()) return;
-                      lastOpenedMediaFromMapAtRef.current = Date.now();
-                      const isPhotoItem = !video.isYouTube && isPhoto(video.file || video.name);
-                      const dur = video.duration || 0;
-                      const offsetFraction =
-                        !isPhotoItem && dur > 0
-                          ? Math.min(0.995, Math.max(0, startOffsetSec / dur))
-                          : 0;
-                      void handlePlayAlbumAtSample(
-                        album,
-                        {
-                          id: video.id,
-                          name: video.name,
-                          startTime: video.startTime,
-                          duration: dur,
-                          size: video.size || 0,
-                          isPhoto: isPhotoItem,
-                          relativePath: video.relativePath || video.file?.webkitRelativePath,
-                          absolutePath: video.absolutePath || (video.file as any)?.absolutePath,
-                          youtubeVideoId: video.youtubeVideoId,
-                          youtubeChannel: video.youtubeChannel,
-                        },
-                        offsetFraction
-                      );
-                    }}
+                    onOpenInAlbum={openVideoInAlbum}
                     onOpenInPlayer={(v) => {
                       if (refuseWhileLocked()) return;
                       lastOpenedMediaFromMapAtRef.current = Date.now();
@@ -13586,6 +13701,25 @@ export default function App() {
                 </UndockableView>
               </div>
             )}
+            {viewMode === "cinema" && (
+              <section className="flex flex-col flex-1 h-full min-h-0">
+                <CinemaView
+                  album={activeAlbum || null}
+                  videos={activeAlbum ? allAlbumVideos : videos}
+                  isActive
+                  onPlay={(request) => {
+                    setFromMainCinema(true);
+                    handleCinemaPlay(request);
+                  }}
+                  photoSec={pictureDuration}
+                  onFolderChanges={handleCinemaFolderChanges}
+                  isAlbumLoading={isScanningDirs}
+                  onRescan={handleCinemaRescan}
+                  library={cinemaLibrary}
+                  onExit={() => setViewMode("albums")}
+                />
+              </section>
+            )}
             {(viewMode === "list" || popups.list) && (
               <div className={viewMode === "list" ? "flex flex-col flex-1 h-full min-h-0 font-group-ui font-group-hover-highlight" : "hidden"}>
                 <UndockableView
@@ -13667,7 +13801,11 @@ export default function App() {
                       });
                     }}
                     cinema={{
-                      onPlay: handleCinemaPlay,
+                      onPlay: (request) => {
+                        setFromMainCinema(false);
+                        handleCinemaPlay(request);
+                      },
+                      photoSec: pictureDuration,
                       onFolderChanges: handleCinemaFolderChanges,
                       isAlbumLoading: isScanningDirs,
                       onRescan: handleCinemaRescan,

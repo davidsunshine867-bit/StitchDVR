@@ -1,4 +1,4 @@
-import { VideoFile } from "./types";
+import { Album, VideoFile } from "./types";
 import { SystemDriveInfo } from "./platformFs";
 
 export type ContextMenuTargetType = "drive" | "folder" | "file";
@@ -32,6 +32,8 @@ export interface ContextMenuTarget {
   video?: VideoFile;
   videosInScope?: VideoFile[];
   albumId?: string;
+  /** Albums known to hold this file, also when they hold it at another path. */
+  albumIds?: string[];
   selectedCount?: number;
   selectedVideos?: VideoFile[];
   includeSubfoldersDefault?: boolean;
@@ -43,6 +45,10 @@ export interface ContextMenuTarget {
   onRefreshTarget?: () => void | Promise<void>;
   onAfterRename?: (oldPath: string, newPath: string, newName: string) => void;
   onAfterDelete?: (deletedPath: string) => void;
+  /** Where in the video a flag starts, when it is playing where it was right-clicked. */
+  flagOffsetSec?: number;
+  /** The item is already shown on the map. */
+  isOnMap?: boolean;
   extraActions?: ContextMenuExtraAction[];
   /** When given, the menu shows only these, with everything else behind "More Options". */
   mainActions?: ContextMenuExtraAction[];
@@ -59,6 +65,8 @@ export interface ContextMenuHandlers {
   onPlayNext: (target: ContextMenuTarget) => void;
   onAddToQueue: (target: ContextMenuTarget) => void;
   onOpenOnMap: (target: ContextMenuTarget) => void | Promise<void>;
+  /** Opens the album and plays this file there. */
+  onOpenInAlbum: (target: ContextMenuTarget, album: Album) => void | Promise<void>;
   onOpenRifeExport: (video: VideoFile) => void;
   onRescanDriveOrFolder: (target: ContextMenuTarget) => void | Promise<void>;
   onAddTargetToAlbum: (
@@ -75,6 +83,8 @@ export interface ContextMenuHandlers {
   ) => void;
   onDeleteSuccess: (target: ContextMenuTarget, deletedPath: string) => void;
   resolveVideosForTarget: (target: ContextMenuTarget) => VideoFile[];
+  /** Like resolveVideosForTarget, and reads the file when no list has it. */
+  loadVideosForTarget: (target: ContextMenuTarget) => Promise<VideoFile[]>;
 }
 
 export const normalizeContextPathForDisplay = (raw: string): string => {

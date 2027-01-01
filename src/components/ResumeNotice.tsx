@@ -31,7 +31,7 @@ export const ResumeNotice: React.FC<{
   return (
     <div
       data-resume-notice
-      className={`${isPlayerFullWindow ? "fixed" : "absolute"} ${isLower ? "top-36" : "top-14"} left-1/2 -translate-x-1/2 z-[10001] flex items-center gap-2.5 pl-3.5 pr-2 py-1.5 rounded-full bg-black/85 border border-zinc-600/80 shadow-xl text-xs text-zinc-100 whitespace-nowrap`}
+      className={`${isPlayerFullWindow ? "fixed" : "absolute"} ${isLower ? "top-60" : "top-14"} left-1/2 -translate-x-1/2 z-[10001] flex items-center gap-2.5 pl-3.5 pr-2 py-1.5 rounded-full bg-black/85 border border-zinc-600/80 shadow-xl text-xs text-zinc-100 whitespace-nowrap`}
     >
       <span>Resumed at {formatPosition(notice.seconds)}</span>
       <button
