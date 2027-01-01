@@ -365,6 +365,8 @@ export interface PrewarmMapSessionOptions {
   deadlineMs: number;
   shouldCancel: () => boolean;
   maxThumbnails: number;
+  /** The files of the open album, once it is loaded. */
+  videos?: VideoFile[];
   onStatus: (label: string, progress01: number) => void;
 }
 
@@ -411,11 +413,11 @@ export async function prewarmMapSessionCache(
   albums: Album[],
   albumVideosCache: Record<string, VideoFile[]> | undefined,
   calculatedGpsSettings: CalculatedGpsSettings,
-  { deadlineMs, shouldCancel, maxThumbnails, onStatus }: PrewarmMapSessionOptions,
+  { deadlineMs, shouldCancel, maxThumbnails, videos = [], onStatus }: PrewarmMapSessionOptions,
 ): Promise<PrewarmMapSessionResult> {
   const localAlbums = albums.filter((a) => !isYouTubeAlbum(a));
   const built = await prepareMapData(
-    { albums: localAlbums, videos: [], albumVideos: albumVideosCache, calc: calculatedGpsSettings },
+    { albums: localAlbums, videos, albumVideos: albumVideosCache, calc: calculatedGpsSettings },
     { deadlineMs, shouldCancel, onProgress: (fraction) => onStatus("Reading the map...", fraction * 0.8) },
   );
   let thumbsWarmed = 0;

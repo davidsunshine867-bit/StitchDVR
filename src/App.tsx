@@ -26,6 +26,9 @@ import {
 } from "./services/userStateBackup";
 import { RemixStudioView } from "./components/RemixStudioView";
 import AlbumManager from "./components/AlbumManager";
+import { ReadyView } from "./readyViews/ReadyView";
+import { useReadyViews } from "./readyViews/useReadyViews";
+import { preloadOfflineMap } from "./map/offlineMapData";
 import { DriveAuthBar } from "./components/DriveAuthBar";
 import SettingsManager from "./components/SettingsManager";
 import SessionManager from "./components/SessionManager";
@@ -12001,6 +12004,46 @@ export default function App() {
     calc: calculatedGpsSettings,
     canUseMap: bootMode !== "no-map",
   };
+  // Albums, Cinema and the Map get ready while nothing else happens, so that they open at once.
+  const openAlbumVideos = activeAlbum ? allAlbumVideos : videos;
+  const readyContentKey = useMemo(
+    () =>
+      `${activeAlbum?.id ?? ""}|${openAlbumVideos.length}|${albums
+        .map((a) => `${a.id}:${a.name}:${a.scanStats?.totalFiles ?? 0}`)
+        .join("|")}`,
+    [activeAlbum?.id, openAlbumVideos.length, albums],
+  );
+  const readyViews = useReadyViews({
+    isOn:
+      (bootMode === "normal" || bootMode === "no-map") &&
+      !splashVisible &&
+      !standaloneMediaPath &&
+      !isMobileView &&
+      !isScanningDirs &&
+      !hasBlockingAppModal,
+    viewMode,
+    contentKey: readyContentKey,
+    canPrepareCinema: viewMode !== "list" && !popups.list,
+    prepareMap:
+      bootMode === "no-map" || bootMapDisabled
+        ? null
+        : async (shouldStop) => {
+            preloadOfflineMap();
+            const { pointCount } = await prewarmMapSessionCache(
+              albums,
+              albumVideosCacheRef.current,
+              calculatedGpsSettings,
+              {
+                videos: openAlbumVideos,
+                deadlineMs: Infinity,
+                maxThumbnails: 25,
+                shouldCancel: shouldStop,
+                onStatus: () => {},
+              },
+            );
+            return pointCount > 0;
+          },
+  });
   const mainGroupProps: Partial<React.ComponentProps<typeof UnifiedPlayer>> | null = mainGroup && {
     videos: mainGroup.videos,
     allVideos: mainGroup.videos,
@@ -12954,8 +12997,14 @@ export default function App() {
         {/* Video Player Segment and right panel */}
         <div className={`flex-grow overflow-hidden min-h-0 relative flex flex-col gap-4 mb-2 mx-2 ${(isPlayerFullWindow || (isAppFullscreen && viewMode === "player")) ? "z-[65]" : "z-20"}`}>
           <div className={`flex-grow overflow-hidden min-h-0 bg-zinc-900 relative flex flex-col ${(isAppFullscreen || isPlayerFullWindow) && viewMode === "player" ? "rounded-none border-0" : "border border-zinc-800 rounded-2xl"}`}>
-            {(viewMode === "albums" || popups.albums) && (
-              <div className={viewMode === "albums" ? "flex flex-col flex-1 h-full min-h-0 font-group-ui font-group-hover-highlight" : "hidden"}>
+            {(viewMode === "albums" || popups.albums || readyViews.versions.albums > 0) && (
+              <ReadyView
+                isInUse={viewMode === "albums" || Boolean(popups.albums)}
+                isShown={viewMode === "albums"}
+                isPreparing={readyViews.preparing === "albums"}
+                version={readyViews.versions.albums}
+                className="flex flex-col flex-1 h-full min-h-0 font-group-ui font-group-hover-highlight"
+              >
                 <UndockableView
                   popup={popups.albums ?? null}
                   onShow={() => void handleFocusPanel("albums")}
@@ -13004,7 +13053,7 @@ export default function App() {
                   />
                 </Profiler>
                 </UndockableView>
-              </div>
+              </ReadyView>
             )}
             {(viewMode === "player" || videos.length > 0 || playerPopup || isMainPlayerLocked) && (
               <div
@@ -13706,12 +13755,20 @@ export default function App() {
                 </UndockableView>
               </div>
             )}
-            {viewMode === "cinema" && (
-              <section className="flex flex-col flex-1 h-full min-h-0">
+            {(viewMode === "cinema" || readyViews.versions.cinema > 0) && (
+              <ReadyView
+                isInUse={viewMode === "cinema"}
+                isShown={viewMode === "cinema"}
+                isPreparing={readyViews.preparing === "cinema"}
+                version={readyViews.versions.cinema}
+                className="flex flex-col flex-1 h-full min-h-0"
+              >
                 <CinemaView
                   album={activeAlbum || null}
-                  videos={activeAlbum ? allAlbumVideos : videos}
-                  isActive
+                  videos={openAlbumVideos}
+                  isActive={viewMode === "cinema"}
+                  isPreparing={readyViews.preparing === "cinema"}
+                  onPrepared={readyViews.onCinemaPrepared}
                   onPlay={(request) => {
                     setFromMainCinema(true);
                     handleCinemaPlay(request);
@@ -13723,7 +13780,7 @@ export default function App() {
                   library={cinemaLibrary}
                   onExit={() => setViewMode("albums")}
                 />
-              </section>
+              </ReadyView>
             )}
             {(viewMode === "list" || popups.list) && (
               <div className={viewMode === "list" ? "flex flex-col flex-1 h-full min-h-0 font-group-ui font-group-hover-highlight" : "hidden"}>

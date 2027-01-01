@@ -394,7 +394,8 @@ export default function AlbumManager({
 
   const handleAlbumScroll = useCallback(() => {
     const el = scrollContainerRef.current;
-    if (!el) return;
+    // A hidden view always reports the top
+    if (!el || el.clientHeight === 0) return;
     const mode = activeViewModeRef.current;
     const top = Math.max(0, Math.round(el.scrollTop));
     scrollTopByModeRef.current[mode] = top;
@@ -416,7 +417,7 @@ export default function AlbumManager({
         scrollRestoreCancelRef.current = null;
       }
       const el = scrollContainerRef.current;
-      if (el) {
+      if (el && el.clientHeight > 0) {
         persistScrollTop(activeViewModeRef.current, el.scrollTop);
       }
     };
@@ -1589,17 +1590,17 @@ export default function AlbumManager({
     const activeNow = isViewActive;
     if (activeNow && !prevIsActiveForLoadRef.current) {
       viewLoadStartMsRef.current = typeof performance !== 'undefined' ? performance.now() : 0;
-      hasAutoAdjustedThisLoadRef.current = false;
+      // It was ready in the background: the time it takes to show says nothing about the number of stops
+      hasAutoAdjustedThisLoadRef.current = true;
     } else if (!activeNow && prevIsActiveForLoadRef.current) {
       // Flush scroll position immediately when leaving Album View
       if (scrollSaveTimerRef.current) {
         clearTimeout(scrollSaveTimerRef.current);
         scrollSaveTimerRef.current = null;
       }
-      const el = scrollContainerRef.current;
-      if (el) {
-        persistScrollTop(activeViewModeRef.current, el.scrollTop);
-      }
+      // The view is hidden by now, so its own scroll position is gone
+      const lastTop = scrollTopByModeRef.current[activeViewModeRef.current];
+      if (lastTop !== undefined) persistScrollTop(activeViewModeRef.current, lastTop);
     }
     prevIsActiveForLoadRef.current = activeNow;
   }, [isViewActive, persistScrollTop]);
@@ -1761,7 +1762,8 @@ export default function AlbumManager({
 
   // Kick off gentle background GPS processing across all local albums while in Album View
   useEffect(() => {
-    if (isMobileView || !thumbsHydrated) return;
+    // Hidden, it would hand the scan an outdated list of albums
+    if (isMobileView || !isViewActive || !thumbsHydrated) return;
     for (const a of albums) {
       if (isYouTubeAlbum(a)) continue;
       const totalKnown =
@@ -1789,7 +1791,7 @@ export default function AlbumManager({
       );
     }, 1200);
     return () => clearTimeout(timer);
-  }, [isMobileView, thumbsHydrated, albums, albumMetricsById]);
+  }, [isMobileView, isViewActive, thumbsHydrated, albums, albumMetricsById]);
 
   // Album metrics lookup helper
   const getAlbumMetrics = useCallback((album: Album) => {

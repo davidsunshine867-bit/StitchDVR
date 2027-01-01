@@ -312,8 +312,14 @@ function usePlacesTick(isOn: boolean): number {
 /** Changes when something was watched, but not on every second of playback. */
 function useWatchTick(isOn: boolean): number {
   const [tick, bump] = useReducer((n: number) => n + 1, 0);
+  const hasMissedRef = useRef(false);
   useEffect(() => {
-    if (!isOn) return;
+    if (!isOn) {
+      hasMissedRef.current = true;
+      return;
+    }
+    if (hasMissedRef.current) bump();
+    hasMissedRef.current = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
     const unsubscribe = subscribeWatchProgress(() => {
       timer ??= setTimeout(
@@ -485,6 +491,10 @@ export interface CinemaViewProps {
   album: Album | null;
   videos: VideoFile[];
   isActive: boolean;
+  /** Gets everything ready in the background, before it is opened. */
+  isPreparing?: boolean;
+  /** All of it is there, except for pictures. */
+  onPrepared?: () => void;
   onPlay: (request: CinemaPlayRequest) => void;
   /** How long the player shows a photo, in seconds. */
   photoSec: number;
@@ -502,7 +512,7 @@ export interface CinemaViewProps {
   onExit: () => void;
 }
 
-export const CinemaView: React.FC<CinemaViewProps> = ({ album, videos: openVideos, isActive, onPlay, photoSec, onFolderChanges, isAlbumLoading, onRescan, library: sources, isAlbumOnly = false, onExit }) => {
+export const CinemaView: React.FC<CinemaViewProps> = ({ album, videos: openVideos, isActive, isPreparing = false, onPrepared, onPlay, photoSec, onFolderChanges, isAlbumLoading, onRescan, library: sources, isAlbumOnly = false, onExit }) => {
   const surfaceWin = useSurfaceWindow();
   const { openContextMenu } = useContextMenu();
   const rootRef = useRef<HTMLDivElement>(null);
@@ -518,7 +528,8 @@ export const CinemaView: React.FC<CinemaViewProps> = ({ album, videos: openVideo
   // ----- One album, or all of them -----
   const isAll = prefs.loadEntireAlbum;
   const albumId = isAll ? ALL_ALBUMS : album?.id ?? "";
-  const all = useAllMedia(isAll && isActive, {
+  const isWorking = isActive || isPreparing;
+  const all = useAllMedia(isAll && isWorking, {
     ...sources,
     videos: openVideos,
     openAlbumId: album?.id ?? "",
@@ -558,7 +569,22 @@ export const CinemaView: React.FC<CinemaViewProps> = ({ album, videos: openVideo
   const [rescan, setRescan] = useState<Rescan | null>(null);
   const [isChecking, setIsChecking] = useState(false);
   const [isBig, setIsBigState] = useState(isCinemaBig);
-  const loaded = useCinemaLibrary(albumId, videos, kindsVersion, isActive);
+  // The view stays in the page between two visits. Each visit starts with what is true by then.
+  useLayoutEffect(() => {
+    if (!isActive) return;
+    setPrefs(loadCinemaPrefs());
+    setIsBigState(isCinemaBig());
+    return () => {
+      setIsOptionsOpen(false);
+      setIsPowerOpen(false);
+      setIsSearching(false);
+      setAnnounced(null);
+    };
+  }, [isActive]);
+  useLayoutEffect(() => {
+    if (isActive) setPlace(places.get(albumId) ?? { ...HOME });
+  }, [isActive, albumId]);
+  const loaded = useCinemaLibrary(albumId, videos, kindsVersion, isWorking);
   const library = loaded ?? EMPTY_LIBRARY;
   const watchTick = useWatchTick(isActive);
   // With all albums, the ones with shows and movies are watched for new files too.
@@ -614,7 +640,7 @@ export const CinemaView: React.FC<CinemaViewProps> = ({ album, videos: openVideo
       showPhotos,
     },
     tripsVersion,
-    isActive,
+    isWorking,
   );
   const trips = foundTrips?.trips ?? NO_TRIPS;
   const openTrip = place.tripId ? trips.find((trip) => trip.id === place.tripId) ?? null : null;
@@ -633,8 +659,14 @@ export const CinemaView: React.FC<CinemaViewProps> = ({ album, videos: openVideo
     isAll && !hasShownAll && (sources.albums.length > 0 || openVideos.length > 0) && !(all.media && all.videos.length === 0) &&
     !(loadingStep === 2 && foundTrips !== null && foundTrips.version === tripsVersion);
   useEffect(() => {
-    if (isAll && isActive && isLibraryReady && !isLoadingAll) hasShownAll = true;
-  }, [isAll, isActive, isLibraryReady, isLoadingAll]);
+    if (isAll && isWorking && isLibraryReady && !isLoadingAll) hasShownAll = true;
+  }, [isAll, isWorking, isLibraryReady, isLoadingAll]);
+  const isPrepared = isAll
+    ? !isLoadingAll && (isLibraryReady || (all.media !== null && all.videos.length === 0))
+    : loaded !== null && isComplete && foundTrips !== null;
+  useEffect(() => {
+    if (isPreparing && isPrepared) onPrepared?.();
+  }, [isPreparing, isPrepared, onPrepared]);
   useEffect(() => {
     if (!isLoadingAll || !isActive) return;
     setMapDataAwaited(true);
@@ -653,6 +685,7 @@ export const CinemaView: React.FC<CinemaViewProps> = ({ album, videos: openVideo
   const [announced, setAnnounced] = useState<{ text: string; play: () => void } | null>(null);
   const announcedMsRef = useRef(Date.now());
   useEffect(() => {
+    if (!isActive) return;
     const movie = arrivals.movies.find((m) => m.arrivedMs > announcedMsRef.current);
     const show = arrivals.shows.find((s) => s.arrivedMs > announcedMsRef.current);
     if (!movie && !show) return;
@@ -666,7 +699,7 @@ export const CinemaView: React.FC<CinemaViewProps> = ({ album, videos: openVideo
     } else if (movie) {
       setAnnounced({ text: `New movie: ${movie.movie.title}`, play: () => playMovie(movie.movie) });
     }
-  }, [arrivals]);
+  }, [arrivals, isActive]);
   useEffect(() => {
     if (!announced) return;
     const timer = setTimeout(() => setAnnounced(null), 15000);
@@ -677,7 +710,7 @@ export const CinemaView: React.FC<CinemaViewProps> = ({ album, videos: openVideo
   const isReady = loaded !== null;
   useLayoutEffect(() => {
     if (isReady && scrollRef.current) scrollRef.current.scrollTop = placeRef.current.scrollTop;
-  }, [isReady, isBig, isLoadingAll]);
+  }, [isReady, isBig, isLoadingAll, isActive]);
   const wasActiveRef = useRef(false);
   useEffect(() => {
     if (isActive && isReady && !wasActiveRef.current) rootRef.current?.focus({ preventScroll: true });
@@ -710,7 +743,7 @@ export const CinemaView: React.FC<CinemaViewProps> = ({ album, videos: openVideo
   }, [isActive, surfaceWin]);
   useEffect(() => {
     // Full screen can also end with Escape or F11.
-    if (!isBig) return;
+    if (!isBig || !isActive) return;
     const onChange = async () => {
       if (!(await isFullscreenActive())) setIsBig(false);
     };
@@ -721,7 +754,7 @@ export const CinemaView: React.FC<CinemaViewProps> = ({ album, videos: openVideo
       window.removeEventListener("stitch-fullscreen-change", onChange);
       window.document.removeEventListener("fullscreenchange", onChange);
     };
-  }, [isBig]);
+  }, [isBig, isActive]);
 
   const exitCinema = async () => {
     if (surfaceWin === window && isBig) {
@@ -744,7 +777,7 @@ export const CinemaView: React.FC<CinemaViewProps> = ({ album, videos: openVideo
     const observer = new ResizeObserver(measure);
     observer.observe(el);
     return () => observer.disconnect();
-  }, [isBig, surfaceWin]);
+  }, [isBig, isActive, surfaceWin]);
   /** The other pages scroll, so there the chosen size counts. */
   const pagePx = Math.max(SIZES.s.px, unitPx * SIZES[prefs.size].scale);
 
@@ -1851,7 +1884,7 @@ export const CinemaView: React.FC<CinemaViewProps> = ({ album, videos: openVideo
           "radial-gradient(ellipse at 0% 0%, rgba(20,83,45,0.5), transparent 42%), radial-gradient(ellipse at 100% 100%, rgba(59,7,100,0.45), transparent 48%), #07090f",
       }}
       className={`flex flex-col min-h-0 overflow-hidden text-zinc-100 select-none outline-none ${
-        isBig ? "fixed inset-0 z-[66]" : "relative flex-1 h-full"
+        isBig && isActive ? "fixed inset-0 z-[66]" : "relative flex-1 h-full"
       }`}
     >
       <header className="relative z-20 shrink-0 flex items-center gap-[0.7em] px-[2em] pt-[1em] pb-[0.7em]">
@@ -2058,6 +2091,7 @@ export const CinemaView: React.FC<CinemaViewProps> = ({ album, videos: openVideo
         scrollRef={scrollRef}
         fontSize={`${pagePx}px`}
         onScroll={(scrollTop) => {
+          if (!isActive) return;
           placeRef.current.scrollTop = scrollTop;
           rememberPlace(albumId, placeRef.current);
         }}
@@ -2111,5 +2145,5 @@ export const CinemaView: React.FC<CinemaViewProps> = ({ album, videos: openVideo
     </div>
   );
 
-  return isBig && surfaceWin === window ? createPortal(content, surfacePortalTarget(surfaceWin)) : content;
+  return isBig && isActive && surfaceWin === window ? createPortal(content, surfacePortalTarget(surfaceWin)) : content;
 };
