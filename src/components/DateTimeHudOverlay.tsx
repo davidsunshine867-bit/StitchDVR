@@ -21,6 +21,7 @@ import {
   Film,
 } from "lucide-react";
 import { usePlayerConfigStorage } from "../utils/playerConfigStore";
+import { formatLocation, LOCATION_FORMATS, LOCATION_TOKENS, type LocationFormat, type LocationParts } from "../locationText";
 import {
   ClockStylePreset,
   DecimalPrecision,
@@ -60,6 +61,26 @@ export interface DateTimeHudOverlayProps {
   viewDurationSec?: number;
   timelineSpanElapsedSec?: number;
   timelineSpanDurationSec?: number;
+  /** Shows this place instead of a time, with settings of its own. */
+  location?: LocationParts;
+}
+
+const CLOCK_PREFIX = "stitch_dvr_hud_";
+const LOCATION_PREFIX = "stitch_dvr_hud_loc_";
+
+/** The place text keeps the same settings as the clock under its own names. */
+function useHudStorage(isLocation: boolean) {
+  const storage = usePlayerConfigStorage();
+  return useMemo(() => {
+    const own = (key: string) => (isLocation ? key.replace(CLOCK_PREFIX, LOCATION_PREFIX) : key);
+    const other = (key: string) => (isLocation ? key : key.replace(CLOCK_PREFIX, LOCATION_PREFIX));
+    return {
+      getItem: (key: string) => storage.getItem(own(key)),
+      setItem: (key: string, value: string) => storage.setItem(own(key), value),
+      /** What the clock has set, for the place text, and the other way round. */
+      getOtherItem: (key: string) => storage.getItem(other(key)),
+    };
+  }, [storage, isLocation]);
 }
 
 export type DurationClockFormat =
@@ -450,6 +471,13 @@ export const CLOCK_STYLE_PRESETS: ClockStylePresetItem[] = [
   },
 ];
 
+/** Watch dials only tell the time. */
+const LOCATION_STYLES = CLOCK_STYLE_PRESETS.filter((style) => style.category === "digital").map((style) => ({
+  ...style,
+  label: style.label.replace(/ Clock$/, ""),
+  previewSample: "Kyoto, Japan",
+}));
+
 export const DateTimeHudOverlay: React.FC<DateTimeHudOverlayProps> = ({
   timestamp,
   isOpen,
@@ -466,8 +494,18 @@ export const DateTimeHudOverlay: React.FC<DateTimeHudOverlayProps> = ({
   viewDurationSec = 0,
   timelineSpanElapsedSec = 0,
   timelineSpanDurationSec = 0,
+  location,
 }) => {
-  const cfgStorage = usePlayerConfigStorage();
+  const isLocation = location !== undefined;
+  const cfgStorage = useHudStorage(isLocation);
+  const stylePresets = isLocation ? LOCATION_STYLES : CLOCK_STYLE_PRESETS;
+  const [locationFormat, setLocationFormat] = useState<LocationFormat>(
+    () => (cfgStorage.getItem("stitch_dvr_hud_place_format") as LocationFormat) || "city-country",
+  );
+  const [locationPattern, setLocationPattern] = useState(
+    () => cfgStorage.getItem("stitch_dvr_hud_place_pattern") || "{CITY}, {COUNTRY}",
+  );
+  const [hideUnknown, setHideUnknown] = useState(() => cfgStorage.getItem("stitch_dvr_hud_place_hide_unknown") === "true");
   const didMountPersistRef = useRef(false);
 
   // Sizing state
@@ -630,6 +668,7 @@ export const DateTimeHudOverlay: React.FC<DateTimeHudOverlayProps> = ({
   const [liveNow, setLiveNow] = useState<number>(() => Date.now());
 
   useEffect(() => {
+    if (isLocation) return;
     const updateFreq =
       decimalPrecision === "centiseconds" || decimalPrecision === "milliseconds" || decimalPrecision === "tenths"
         ? 45
@@ -638,7 +677,7 @@ export const DateTimeHudOverlay: React.FC<DateTimeHudOverlayProps> = ({
       setLiveNow(Date.now());
     }, updateFreq);
     return () => clearInterval(interval);
-  }, [decimalPrecision]);
+  }, [decimalPrecision, isLocation]);
 
   // Popovers & Modals
   const [isMenuOpen, setIsMenuOpen] = useState(false);
@@ -658,7 +697,7 @@ export const DateTimeHudOverlay: React.FC<DateTimeHudOverlayProps> = ({
         if (parsed.xPercent !== undefined && parsed.yPercent !== undefined) return parsed;
       }
     } catch {}
-    return { xPercent: 2, yPercent: 6 };
+    return isLocation ? { xPercent: 2, yPercent: 22 } : { xPercent: 2, yPercent: 6 };
   });
 
   // Mouse hover & idle
@@ -707,12 +746,12 @@ export const DateTimeHudOverlay: React.FC<DateTimeHudOverlayProps> = ({
 
   const stepStylePreset = useCallback((delta: 1 | -1) => {
     setStylePreset((prev) => {
-      const currentIndex = CLOCK_STYLE_PRESETS.findIndex((p) => p.id === prev);
+      const currentIndex = stylePresets.findIndex((p) => p.id === prev);
       const safeIndex = currentIndex === -1 ? 0 : currentIndex;
-      const nextIndex = (safeIndex + delta + CLOCK_STYLE_PRESETS.length) % CLOCK_STYLE_PRESETS.length;
-      return CLOCK_STYLE_PRESETS[nextIndex].id;
+      const nextIndex = (safeIndex + delta + stylePresets.length) % stylePresets.length;
+      return stylePresets[nextIndex].id;
     });
-  }, []);
+  }, [stylePresets]);
 
   // Scroll the selected watch style button into view inside the dropdown list
   useEffect(() => {
@@ -939,8 +978,35 @@ export const DateTimeHudOverlay: React.FC<DateTimeHudOverlayProps> = ({
   }, [devianceLabel, cfgStorage]);
 
   useEffect(() => {
+    if (!didMountPersistRef.current || !isLocation) return;
+    cfgStorage.setItem("stitch_dvr_hud_place_format", locationFormat);
+    cfgStorage.setItem("stitch_dvr_hud_place_pattern", locationPattern);
+    cfgStorage.setItem("stitch_dvr_hud_place_hide_unknown", String(hideUnknown));
+  }, [locationFormat, locationPattern, hideUnknown, isLocation, cfgStorage]);
+
+  useEffect(() => {
     didMountPersistRef.current = true;
   }, []);
+
+  /** Takes over the looks of the clock, or the clock those of the place text. */
+  const matchOther = () => {
+    const get = (key: string) => cfgStorage.getOtherItem(`${CLOCK_PREFIX}${key}`);
+    const style = (get("style_preset") as ClockStylePreset) || "digital-clean";
+    setStylePreset(stylePresets.some((p) => p.id === style) ? style : "digital-clean");
+    setDateSize(Number(get("date_size")) || 18);
+    setTimeSize(Number(get("time_size")) || 30);
+    setColorPreset((get("color_preset") as ColorPreset) || "classic-white");
+    setCustomColor(get("custom_color") || "#00E5FF");
+    setFontPreset((get("font_preset") as FontPreset) || "sans");
+    setShowBackground(get("show_background") !== "false");
+    setOpacity(Number(get("opacity")) || 95);
+  };
+
+  const place = useMemo(() => {
+    if (!location) return null;
+    const pattern = locationFormat === "custom" ? locationPattern : LOCATION_FORMATS.find((f) => f.id === locationFormat)?.pattern;
+    return formatLocation(location, pattern || "{CITY}, {COUNTRY}");
+  }, [location, locationFormat, locationPattern]);
 
   // Listen for external HUD settings change events
   useEffect(() => {
@@ -1284,7 +1350,31 @@ export const DateTimeHudOverlay: React.FC<DateTimeHudOverlayProps> = ({
     window.addEventListener("mouseup", onMouseUp);
   };
 
+  // The corner makes the text larger or smaller
+  const handleResizeStart = (e: React.MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const box = containerRef.current?.getBoundingClientRect();
+    if (!box) return;
+    const view = e.view as unknown as Window;
+    const start = { width: box.width, x: e.clientX, y: e.clientY, date: dateSize, time: timeSize, dial: watchDialScale };
+    const onMove = (move: MouseEvent) => {
+      const moved = Math.max(move.clientX - start.x, move.clientY - start.y);
+      const scale = Math.max(0.2, (start.width + moved) / start.width);
+      setDateSize(Math.max(10, Math.min(60, Math.round(start.date * scale))));
+      setTimeSize(Math.max(12, Math.min(84, Math.round(start.time * scale))));
+      if (!isLocation) setWatchDialScale(Math.max(0.6, Math.min(2.5, start.dial * scale)));
+    };
+    const onUp = () => {
+      view.removeEventListener("mousemove", onMove);
+      view.removeEventListener("mouseup", onUp);
+    };
+    view.addEventListener("mousemove", onMove);
+    view.addEventListener("mouseup", onUp);
+  };
+
   if (!isOpen) return null;
+  const isPlaceHidden = isLocation && !place && hideUnknown && !isMenuOpen;
 
   const isAnalogStyle =
     activeStylePreset === "luxury-hand-watch" ||
@@ -1293,9 +1383,9 @@ export const DateTimeHudOverlay: React.FC<DateTimeHudOverlayProps> = ({
     activeStylePreset === "tactical-touch";
 
   const activePresetItem =
-    CLOCK_STYLE_PRESETS.find((p) => p.id === activeStylePreset) ||
-    CLOCK_STYLE_PRESETS.find((p) => p.id === stylePreset) ||
-    CLOCK_STYLE_PRESETS[0];
+    stylePresets.find((p) => p.id === activeStylePreset) ||
+    stylePresets.find((p) => p.id === stylePreset) ||
+    stylePresets[0];
 
   return (
     <>
@@ -1337,7 +1427,7 @@ export const DateTimeHudOverlay: React.FC<DateTimeHudOverlayProps> = ({
         style={{
           left: `${position.xPercent}%`,
           top: `${position.yPercent}%`,
-          opacity: isExpandedMode && !isMousedOver ? 0.8 : opacity / 100,
+          opacity: isPlaceHidden && !isMousedOver ? 0 : isExpandedMode && !isMousedOver ? 0.8 : opacity / 100,
         }}
         className={`absolute ${
           isMenuOpen || isMousedOver ? "z-[1000000]" : "z-[150] hover:z-[1000000]"
@@ -1677,7 +1767,7 @@ export const DateTimeHudOverlay: React.FC<DateTimeHudOverlayProps> = ({
           {displayMode !== "dial_only" && (
             <div className="flex flex-col select-text min-w-0">
               {/* Retro LCD Classic Header Ribbon */}
-              {activeStylePreset === "retro-lcd" && (
+              {activeStylePreset === "retro-lcd" && !isLocation && (
                 <div className="flex items-center justify-between text-[10px] font-mono text-teal-300/90 font-bold border-b border-teal-800/60 pb-1 mb-1 tracking-wider uppercase select-none">
                   <span>CLASSIC INDIGLO</span>
                   <div className="flex items-center gap-2">
@@ -1903,6 +1993,14 @@ export const DateTimeHudOverlay: React.FC<DateTimeHudOverlayProps> = ({
                   </div>
                 );
 
+                if (isLocation) {
+                  return renderClockDigits({
+                    dateStr: place?.small ?? "",
+                    timeMain: place?.large ?? "Location unknown",
+                    timeSub: "",
+                  });
+                }
+
                 return (
                   <>
                     {isBothSelected ? (
@@ -2026,7 +2124,7 @@ export const DateTimeHudOverlay: React.FC<DateTimeHudOverlayProps> = ({
               type="button"
               onClick={() => setIsMenuOpen(!isMenuOpen)}
               className="p-1.5 rounded-md bg-zinc-900 hover:bg-zinc-800 text-zinc-300 hover:text-white border border-zinc-700/80 shadow-md transition-colors cursor-pointer active:scale-95"
-              title="Customize Clock Styles & Watches"
+              title={isLocation ? "Customize the Location Text" : "Customize Clock Styles & Watches"}
             >
               <Sliders className="w-3.5 h-3.5" />
             </button>
@@ -2034,11 +2132,19 @@ export const DateTimeHudOverlay: React.FC<DateTimeHudOverlayProps> = ({
               type="button"
               onClick={onClose}
               className="p-1.5 rounded-md bg-zinc-900 hover:bg-red-950/90 text-zinc-300 hover:text-red-300 border border-zinc-700/80 shadow-md transition-colors cursor-pointer active:scale-95"
-              title="Close Clock Overlay"
+              title={isLocation ? "Close the Location Text" : "Close Clock Overlay"}
             >
               <X className="w-3.5 h-3.5" />
             </button>
           </div>
+
+          <div
+            onMouseDown={handleResizeStart}
+            title="Drag to resize"
+            className={`no-drag-clock absolute -bottom-1 -right-1 w-4 h-4 cursor-nwse-resize rounded-br-lg border-b-2 border-r-2 border-white/80 transition-opacity ${
+              isMousedOver && !isMenuOpen ? "opacity-100" : "opacity-0"
+            }`}
+          />
 
           {/* ========================================================= */}
           {/* SETTINGS POP-OUT DRAWER                                    */}
@@ -2054,7 +2160,7 @@ export const DateTimeHudOverlay: React.FC<DateTimeHudOverlayProps> = ({
                 <div ref={styleDropdownWrapperRef} className="relative">
                   <div className="flex items-center justify-between mb-1">
                     <span className="text-zinc-400 text-[10px] font-bold uppercase tracking-wider">
-                      Watch &amp; Clock Design Style:
+                      {isLocation ? "Text Design Style:" : "Watch & Clock Design Style:"}
                     </span>
                     {isStyleCycleActive && (
                       <span className="text-[9px] font-semibold text-blue-400">
@@ -2116,9 +2222,9 @@ export const DateTimeHudOverlay: React.FC<DateTimeHudOverlayProps> = ({
                     <div className="mt-1.5 w-full bg-zinc-950/98 border border-blue-500/50 rounded-xl p-1.5 shadow-2xl space-y-1 max-h-64 overflow-y-auto clock-menu-scrollbar z-30">
                       <div className="px-2 py-1 text-[9px] text-zinc-400 border-b border-zinc-800/80 font-mono flex items-center justify-between">
                         <span>Click a style, then ↑/↓ keys or Wheel to step</span>
-                        <span>12 Styles</span>
+                        <span>{stylePresets.length} Styles</span>
                       </div>
-                      {CLOCK_STYLE_PRESETS.map((st) => {
+                      {stylePresets.map((st) => {
                         const isSelected = stylePreset === st.id;
                         return (
                           <button
@@ -2180,7 +2286,7 @@ export const DateTimeHudOverlay: React.FC<DateTimeHudOverlayProps> = ({
 
               {/* Background Card Toggle */}
               <div className="flex items-center justify-between p-2 rounded-xl bg-zinc-950 border border-zinc-800">
-                <span className="text-[11px] text-zinc-300 font-medium">Clock Card Background:</span>
+                <span className="text-[11px] text-zinc-300 font-medium">{isLocation ? "Card Background:" : "Clock Card Background:"}</span>
                 <button
                   type="button"
                   onClick={() => setShowBackground((prev) => !prev)}
@@ -2194,6 +2300,70 @@ export const DateTimeHudOverlay: React.FC<DateTimeHudOverlayProps> = ({
                 </button>
               </div>
 
+              <button
+                type="button"
+                onClick={matchOther}
+                className="w-full px-2.5 py-1.5 rounded-lg bg-blue-600/20 hover:bg-blue-600/35 border border-blue-500/40 text-blue-200 text-[11px] font-bold cursor-pointer transition-colors"
+                title="Takes over the style, font, sizes, color and background, so that both look the same side by side"
+              >
+                {isLocation ? "Match Format to Clock" : "Match Format of Location Text"}
+              </button>
+
+              {isLocation && (
+                <div className="p-2.5 rounded-xl bg-zinc-950 border border-zinc-800 space-y-2">
+                  <span className="text-zinc-400 text-[10px] font-bold block uppercase tracking-wider">Text to Show:</span>
+                  <select
+                    value={locationFormat}
+                    onChange={(e) => setLocationFormat(e.target.value as LocationFormat)}
+                    className="w-full bg-zinc-900 border border-zinc-700/80 rounded-lg px-2.5 py-1.5 text-xs text-zinc-200 font-mono focus:outline-none focus:border-blue-400"
+                  >
+                    {LOCATION_FORMATS.map((f) => (
+                      <option key={f.id} value={f.id}>
+                        {f.label}
+                      </option>
+                    ))}
+                  </select>
+                  {locationFormat === "custom" && (
+                    <>
+                      <input
+                        type="text"
+                        value={locationPattern}
+                        onChange={(e) => setLocationPattern(e.target.value)}
+                        onKeyDown={(e) => e.stopPropagation()}
+                        placeholder="{CITY}, {COUNTRY}"
+                        className="w-full bg-zinc-900 border border-zinc-700 rounded px-2 py-1 text-xs text-amber-200 font-mono focus:outline-none focus:border-amber-400"
+                      />
+                      <div className="flex items-center gap-1 flex-wrap">
+                        {LOCATION_TOKENS.map((token) => (
+                          <button
+                            key={token}
+                            type="button"
+                            onClick={() => setLocationPattern((prev) => `${prev} ${token}`.trim())}
+                            className="px-1.5 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 text-[9px] font-mono text-zinc-300 border border-zinc-700 cursor-pointer"
+                          >
+                            {token}
+                          </button>
+                        ))}
+                      </div>
+                      <p className="text-[9.5px] text-zinc-500 leading-tight">
+                        Write any text around the tokens. A | puts what comes before it on a smaller line above.
+                      </p>
+                    </>
+                  )}
+                  <label className="flex items-center gap-2 cursor-pointer text-[11px] text-zinc-300">
+                    <input
+                      type="checkbox"
+                      checked={hideUnknown}
+                      onChange={(e) => setHideUnknown(e.target.checked)}
+                      className="accent-blue-500 w-3.5 h-3.5 rounded"
+                    />
+                    Hide it when the location is unknown
+                  </label>
+                </div>
+              )}
+
+              {!isLocation && (
+                <>
               {/* Clock Display Sources: Recorded Time, Live Time, Current Video, Full View */}
               <div className="p-2.5 rounded-xl bg-zinc-950 border border-zinc-800 space-y-2">
                 <div className="flex items-center justify-between">
@@ -2611,6 +2781,9 @@ export const DateTimeHudOverlay: React.FC<DateTimeHudOverlayProps> = ({
                 </button>
               </div>
 
+                </>
+              )}
+
               {/* Sizing Controls */}
               <div className="space-y-2">
                 {isAnalogStyle && displayMode !== "digital_only" && (
@@ -2634,7 +2807,7 @@ export const DateTimeHudOverlay: React.FC<DateTimeHudOverlayProps> = ({
                   <div className="grid grid-cols-2 gap-2.5">
                     <div>
                       <div className="flex items-center justify-between text-[10px] text-zinc-400 mb-0.5">
-                        <span>Time Font Size:</span>
+                        <span>{isLocation ? "Text Size:" : "Time Font Size:"}</span>
                         <span className="text-white font-bold">{timeSize}px</span>
                       </div>
                       <input
@@ -2649,7 +2822,7 @@ export const DateTimeHudOverlay: React.FC<DateTimeHudOverlayProps> = ({
                     </div>
                     <div>
                       <div className="flex items-center justify-between text-[10px] text-zinc-400 mb-0.5">
-                        <span>Date Font Size:</span>
+                        <span>{isLocation ? "Small Line Size:" : "Date Font Size:"}</span>
                         <span className="text-white font-bold">{dateSize}px</span>
                       </div>
                       <input

@@ -59,6 +59,7 @@ import type {
 } from "../../youtube/types";
 import { formatBytes, formatDuration, safeConfirm } from "../../utils";
 import { showAppToast } from "../../toastUtils";
+import { refuseWhileLocked } from "../../playerLock";
 
 interface YouTubeAlbumManagerModalProps {
   album: YouTubeAlbum;
@@ -623,6 +624,7 @@ export const YouTubeAlbumManagerModal: React.FC<YouTubeAlbumManagerModalProps> =
   };
 
   const handleDeleteCacheSingle = async (item: YouTubeVideoItem) => {
+    if (refuseWhileLocked("any")) return;
     try {
       const deleted = await deleteCachedYouTubeVideo(item.videoId);
       setCacheStatuses((prev) => ({
@@ -725,6 +727,7 @@ export const YouTubeAlbumManagerModal: React.FC<YouTubeAlbumManagerModalProps> =
   };
 
   const handleBulkDeleteCache = async () => {
+    if (refuseWhileLocked("any")) return;
     const ids = selectedCachedItems.map((v) => v.videoId);
     if (ids.length === 0) return;
     if (

@@ -1,5 +1,16 @@
 import { safeLocalStorage } from "../utils";
 import {
+  createChannelMatrix,
+  FULL_CHANNELS,
+  loadChannelProbe,
+  probeChannels,
+  routesForSource,
+  TO_51,
+  TO_STEREO,
+  type ChannelMatrix,
+} from "./channelLayout";
+import { createNightLeveler, loadNightLeveler } from "./nightLeveler";
+import {
   AUDIO_PRESETS,
   DEFAULT_AUDIO_DSP_SETTINGS,
   DEFAULT_WAVEFORM_BOUNDS,
@@ -54,6 +65,9 @@ export function loadAudioDspSettings(): AudioDspSettings {
       warmthAmount: Number.isFinite(parsed.warmthAmount)
         ? Math.max(0, Math.min(100, Number(parsed.warmthAmount)))
         : DEFAULT_AUDIO_DSP_SETTINGS.warmthAmount,
+      nightModeStrength: Number.isFinite(parsed.nightModeStrength)
+        ? Math.max(0, Math.min(100, Number(parsed.nightModeStrength)))
+        : DEFAULT_AUDIO_DSP_SETTINGS.nightModeStrength,
       spatial3DDepth: Number.isFinite(parsed.spatial3DDepth)
         ? Math.max(0, Math.min(100, Number(parsed.spatial3DDepth)))
         : DEFAULT_AUDIO_DSP_SETTINGS.spatial3DDepth,
@@ -210,26 +224,53 @@ export interface KinetiFieldTelemetry {
  * KinetiField™ Real-Time Web Audio DSP & Analyser Engine
  *
  * Audio Signal Graph:
- *   MediaElement(s) -> inputBus ─┬─ [eqEnabled=false] -> bypassGain ----------------──────────┐
- *                                └─ [eqEnabled=true]  -> preampGain -> NR HighPass & Notch     │
- *                                     -> 10-Band Peaking EQ -> Bass Shelf -> Treble Shelf      │
- *                                     -> Voice Presence -> NR LowPass -> Parallel Tube Warmth  │
- *                                     -> Mid/Side 3D Widener -> HRTF 8D Panner -> Convolver    │
- *                                     -> Night Compressor -> Stereo Balance -> Limiter -> dspOut ┤
- *                                                                                                ▼
- *                                                                                Master Analyser (L/R + FFT)
- *                                                                                                ▼
- *                                                                                      AudioContext.destination
+ *   MediaElement(s) -> spread over 8 fixed channels -> inputBus
+ *     -> folded to the speakers Windows has (stereo, 5.1 or 7.1) -> workBus
+ *   workBus ─┬─ [eqEnabled=false] -> bypassGain ──────────────────────────────────────────────┐
+ *            └─ [eqEnabled=true]  -> preamp -> NR -> 10-Band EQ -> Bass -> Treble -> Voice    │
+ *                 -> NR LowPass -> Tube Warmth   (all of these run on every channel)          │
+ *                 -> Night Whisper leveler
+ *                 -> front L/R: 3D Widener -> 8D Panner -> Room -> Night -> Balance -> Limiter ┤
+ *                 -> center, bass and surrounds: own Night -> Balance -> Limiter ─────────────┤
+ *                                                                                             ▼
+ *                                  outBus -> AudioContext.destination, and a stereo mix for the meters
  *
- * Note: Master Analyser sits at the output merge so the Waveform UI ALWAYS receives live
+ * 8D is a headphone effect, so while it is on the movie is folded to stereo first.
+ *
+ * Note: the meters listen at the output merge so the Waveform UI ALWAYS receives live
  * samples whether EQ, 3D, or 8D are enabled or bypassed!
  */
+type SpeakerChannels = 2 | 6 | 8;
+
+/** Center, bass and surround channels after the EQ. Front left and right use the main chain. */
+interface SurroundTail {
+  input: ChannelSplitterNode;
+  frontIn: ChannelSplitterNode;
+  output: ChannelMergerNode;
+}
+
 export class KinetiFieldEngine {
   private ctx: AudioContext | null = null;
   private sourceNodes = new WeakMap<HTMLMediaElement, MediaElementAudioSourceNode>();
   private attachedElements = new Set<HTMLMediaElement>();
 
   private inputBus: GainNode | null = null;
+  private workBus: GainNode | null = null;
+  private outBus: GainNode | null = null;
+  private folds = new Map<SpeakerChannels, AudioNode>();
+  private tails = new Map<SpeakerChannels, SurroundTail>();
+  private tailNightCompressors: DynamicsCompressorNode[] = [];
+  private tailBalancePanners: StereoPannerNode[] = [];
+  private tailDryGains: GainNode[] = [];
+  private speakerChannels: SpeakerChannels = 2;
+  private workChannels: SpeakerChannels | null = null;
+  private channelProbe: Promise<boolean> | null = null;
+  /** After the warmth stage; Night Whisper goes between the two, for all channels at once. */
+  private leveledBus: GainNode | null = null;
+  private nightLeveler: AudioWorkletNode | null = null;
+  private canLevel = false;
+  private isLeveling = false;
+  private deviceChangeTimer: number | null = null;
   private bypassGain: GainNode | null = null;
   private dspOutGain: GainNode | null = null;
 
@@ -309,6 +350,11 @@ export class KinetiFieldEngine {
     this.ctx = ctx;
 
     this.inputBus = ctx.createGain();
+    this.inputBus.channelCount = FULL_CHANNELS;
+    this.inputBus.channelCountMode = "explicit";
+    this.inputBus.channelInterpretation = "discrete";
+    this.workBus = ctx.createGain();
+    this.outBus = ctx.createGain();
     this.bypassGain = ctx.createGain();
     this.dspOutGain = ctx.createGain();
 
@@ -320,9 +366,11 @@ export class KinetiFieldEngine {
     this.nrHighPass.Q.value = 0.707;
 
     this.nrHumNotch60 = ctx.createBiquadFilter();
-    this.nrHumNotch60.type = "notch";
+    // A peaking cut, not a "notch": a notch always cuts, also with Noise Reduction off
+    this.nrHumNotch60.type = "peaking";
     this.nrHumNotch60.frequency.value = 60;
-    this.nrHumNotch60.Q.value = 8;
+    this.nrHumNotch60.Q.value = 6;
+    this.nrHumNotch60.gain.value = 0;
 
     this.eqFilters = EQ_FREQUENCIES.map((b) => {
       const f = ctx.createBiquadFilter();
@@ -402,12 +450,7 @@ export class KinetiFieldEngine {
     // Dynamics + Balance + Brickwall Safety Limiter
     this.nightCompressor = ctx.createDynamicsCompressor();
     this.balancePanner = ctx.createStereoPanner();
-    this.safetyLimiter = ctx.createDynamicsCompressor();
-    this.safetyLimiter.threshold.value = -1.2;
-    this.safetyLimiter.knee.value = 3;
-    this.safetyLimiter.ratio.value = 12;
-    this.safetyLimiter.attack.value = 0.002;
-    this.safetyLimiter.release.value = 0.12;
+    this.safetyLimiter = this.createSafetyLimiter(ctx);
 
     // Master Analyser + L/R Split Meters
     this.masterAnalyser = ctx.createAnalyser();
@@ -427,10 +470,10 @@ export class KinetiFieldEngine {
     this.rightTimeData = new Uint8Array(new ArrayBuffer(this.rightAnalyser.fftSize));
 
     // Wire Bypass branch (always connected for zero-glitch toggle & waveform monitoring)
-    this.inputBus.connect(this.bypassGain);
-    this.bypassGain.connect(this.masterAnalyser);
+    this.workBus.connect(this.bypassGain);
+    this.bypassGain.connect(this.outBus);
 
-    // Wire DSP branch internally; inputBus -> preampGain is gated by eqEnabled in applySettings()
+    // Wire DSP branch internally; workBus -> preampGain is gated by eqEnabled in applySettings()
     this.isDspBranchConnected = false;
     this.preampGain.connect(this.nrHighPass);
     this.nrHighPass.connect(this.nrHumNotch60);
@@ -454,7 +497,9 @@ export class KinetiFieldEngine {
     this.warmthWetGain.connect(this.warmthMerge);
 
     // Mid/Side 3D Matrix -> HRTF Panner
-    this.warmthMerge.connect(this.msSplitter);
+    this.leveledBus = ctx.createGain();
+    this.warmthMerge.connect(this.leveledBus);
+    this.leveledBus.connect(this.msSplitter);
     this.msSplitter.connect(this.msLL, 0);
     this.msSplitter.connect(this.msLR, 1);
     this.msSplitter.connect(this.msRL, 0);
@@ -476,18 +521,206 @@ export class KinetiFieldEngine {
     this.roomMerge.connect(this.nightCompressor);
     this.nightCompressor.connect(this.balancePanner);
     this.balancePanner.connect(this.safetyLimiter);
-    this.safetyLimiter.connect(this.dspOutGain);
-    this.dspOutGain.connect(this.masterAnalyser);
+    // safetyLimiter -> dspOutGain (stereo) or -> surround tail is wired in syncWorkChannels()
+    this.dspOutGain.connect(this.outBus);
 
     // Output & L/R metering
-    this.masterAnalyser.connect(ctx.destination);
+    this.outBus.connect(ctx.destination);
+    const meterMix = createChannelMatrix(ctx, 2, TO_STEREO);
+    this.outBus.connect(meterMix.input);
+    meterMix.output.connect(this.masterAnalyser);
     this.masterAnalyser.connect(this.stereoSplitter);
     this.stereoSplitter.connect(this.leftAnalyser, 0);
     this.stereoSplitter.connect(this.rightAnalyser, 1);
 
+    this.channelProbe = loadChannelProbe(ctx);
+    void loadNightLeveler(ctx).then((ok) => {
+      this.canLevel = ok;
+      if (ok) this.applySettings(this.currentSettings);
+    });
+    this.readSpeakers(ctx);
+    navigator.mediaDevices?.addEventListener?.("devicechange", this.handleDeviceChange);
+
     // Apply current settings immediately
     this.applySettings(this.currentSettings);
     return ctx;
+  }
+
+  private createSafetyLimiter(ctx: AudioContext): DynamicsCompressorNode {
+    const limiter = ctx.createDynamicsCompressor();
+    limiter.threshold.value = -1.2;
+    limiter.knee.value = 3;
+    limiter.ratio.value = 12;
+    limiter.attack.value = 0.002;
+    limiter.release.value = 0.12;
+    return limiter;
+  }
+
+  /** Uses as many speakers as the Windows output is set up for: stereo, 5.1 or 7.1. */
+  private readSpeakers(ctx: AudioContext): void {
+    const max = ctx.destination.maxChannelCount;
+    const wanted: SpeakerChannels = max >= 8 ? 8 : max >= 6 ? 6 : 2;
+    try {
+      // The browser only opens 2 channels unless asked for more
+      const channels = Math.max(1, Math.min(wanted, max));
+      if (ctx.destination.channelCount !== channels) ctx.destination.channelCount = channels;
+      this.speakerChannels = wanted;
+    } catch (err) {
+      console.warn("[KinetiField] Could not open all speakers, using stereo:", err);
+      this.speakerChannels = 2;
+    }
+  }
+
+  /** Headphones plugged in, HDMI switched on...: look again at how many speakers there are. */
+  private handleDeviceChange = (): void => {
+    if (this.deviceChangeTimer !== null) window.clearTimeout(this.deviceChangeTimer);
+    // The browser keeps the old answer for a few seconds
+    this.deviceChangeTimer = window.setTimeout(() => {
+      this.deviceChangeTimer = null;
+      const ctx = this.ctx;
+      if (!ctx) return;
+      try {
+        // A fresh context knows the new output; the playing one is only touched if it differs
+        const fresh = new AudioContext();
+        const max = fresh.destination.maxChannelCount;
+        void fresh.close().catch(() => {});
+        if (max < 1 || max === ctx.destination.maxChannelCount) return;
+        ctx.destination.channelCount = ctx.destination.channelCount === 1 ? 2 : 1;
+      } catch {
+        // keep going with what the context reports
+      }
+      this.readSpeakers(ctx);
+      this.applySettings(this.currentSettings);
+    }, 6000);
+  };
+
+  public getSpeakerChannels(): number | null {
+    return this.ctx ? this.speakerChannels : null;
+  }
+
+  private getFold(ctx: AudioContext, channels: SpeakerChannels): AudioNode {
+    let fold = this.folds.get(channels);
+    if (!fold) {
+      if (channels === 8) {
+        fold = ctx.createGain();
+        this.inputBus!.connect(fold);
+      } else {
+        const matrix = createChannelMatrix(ctx, channels, channels === 6 ? TO_51 : TO_STEREO);
+        this.inputBus!.connect(matrix.input);
+        fold = matrix.output;
+      }
+      this.folds.set(channels, fold);
+    }
+    return fold;
+  }
+
+  /** The stereo-only effects (compressors, balance) in groups, so no channel is dropped. */
+  private getTail(ctx: AudioContext, channels: SpeakerChannels): SurroundTail {
+    const existing = this.tails.get(channels);
+    if (existing) return existing;
+
+    const input = ctx.createChannelSplitter(channels);
+    const frontIn = ctx.createChannelSplitter(2);
+    const output = ctx.createChannelMerger(channels);
+    frontIn.connect(output, 0, 0);
+    frontIn.connect(output, 1, 1);
+
+    const groups = channels === 8 ? [[2], [3], [4, 5], [6, 7]] : [[2], [3], [4, 5]];
+    for (const group of groups) {
+      const join = ctx.createChannelMerger(group.length);
+      group.forEach((ch, i) => input.connect(join, ch, i));
+      const dry = ctx.createGain();
+      const night = ctx.createDynamicsCompressor();
+      night.threshold.value = 0;
+      night.ratio.value = 1;
+      const limiter = this.createSafetyLimiter(ctx);
+      join.connect(dry);
+      dry.connect(night);
+      if (group.length === 2) {
+        const balance = ctx.createStereoPanner();
+        night.connect(balance);
+        balance.connect(limiter);
+        this.tailBalancePanners.push(balance);
+      } else {
+        night.connect(limiter);
+      }
+      const split = ctx.createChannelSplitter(2);
+      limiter.connect(split);
+      group.forEach((ch, i) => split.connect(output, i, ch));
+      this.tailDryGains.push(dry);
+      this.tailNightCompressors.push(night);
+    }
+
+    const tail = { input, frontIn, output };
+    this.tails.set(channels, tail);
+    return tail;
+  }
+
+  /** Rewires the chain for stereo, 5.1 or 7.1. 8D is made for headphones, so it gets stereo. */
+  private syncWorkChannels(ctx: AudioContext): void {
+    const { workBus, leveledBus, safetyLimiter, dspOutGain } = this;
+    if (!workBus || !leveledBus || !safetyLimiter || !dspOutGain) return;
+    const s = this.currentSettings;
+    const wanted: SpeakerChannels = s.eqEnabled && s.audio8DEnabled ? 2 : this.speakerChannels;
+    const previous = this.workChannels;
+    if (wanted === previous) return;
+
+    if (previous !== null) {
+      this.getFold(ctx, previous).disconnect();
+      safetyLimiter.disconnect();
+      if (previous !== 2) {
+        const old = this.getTail(ctx, previous);
+        leveledBus.disconnect(old.input);
+        old.output.disconnect();
+      }
+    }
+    this.getFold(ctx, wanted).connect(workBus);
+    if (wanted === 2) {
+      safetyLimiter.connect(dspOutGain);
+    } else {
+      const tail = this.getTail(ctx, wanted);
+      leveledBus.connect(tail.input);
+      safetyLimiter.connect(tail.frontIn);
+      tail.output.connect(dspOutGain);
+    }
+    this.workChannels = wanted;
+  }
+
+  /** Puts Night Whisper into the chain, or takes it out. False: the browser's compressor has to do it. */
+  private syncNightLeveler(ctx: AudioContext): boolean {
+    const { warmthMerge, leveledBus } = this;
+    if (!this.canLevel || !warmthMerge || !leveledBus) return false;
+    const s = this.currentSettings;
+    const isOn = s.eqEnabled && s.nightModeEnabled;
+    const strength = Math.max(0, Math.min(1, s.nightModeStrength / 100));
+    if (isOn && !this.nightLeveler) this.nightLeveler = createNightLeveler(ctx, strength);
+    this.nightLeveler?.port.postMessage(strength);
+    if (isOn === this.isLeveling || !this.nightLeveler) return true;
+    warmthMerge.disconnect(isOn ? leveledBus : this.nightLeveler);
+    if (isOn) {
+      warmthMerge.connect(this.nightLeveler);
+      this.nightLeveler.connect(leveledBus);
+    } else {
+      this.nightLeveler.disconnect();
+      warmthMerge.connect(leveledBus);
+    }
+    this.isLeveling = isOn;
+    return true;
+  }
+
+  /** Spreads one movie's channels over the fixed order, whatever layout it comes with. */
+  private connectSource(ctx: AudioContext, src: AudioNode, bus: GainNode): void {
+    const spread: ChannelMatrix = createChannelMatrix(ctx, FULL_CHANNELS, routesForSource(0));
+    src.connect(spread.input);
+    spread.output.connect(bus);
+    void this.channelProbe?.then((ok) => {
+      if (!ok) return;
+      try {
+        probeChannels(ctx, src, bus, (n) => spread.setRoutes(routesForSource(n)));
+      } catch (err) {
+        console.warn("[KinetiField] Could not read the channel count:", err);
+      }
+    });
   }
 
   public attachMediaElement(el: HTMLMediaElement | null | undefined): void {
@@ -502,7 +735,7 @@ export class KinetiFieldEngine {
         src = ctx.createMediaElementSource(el);
         this.sourceNodes.set(el, src);
       }
-      src.connect(this.inputBus);
+      this.connectSource(ctx, src, this.inputBus);
       this.attachedElements.add(el);
     } catch (err) {
       // Element may already be attached or restricted; never crash playback
@@ -522,6 +755,7 @@ export class KinetiFieldEngine {
     const ctx = this.ctx;
     if (!ctx) return;
     const now = ctx.currentTime;
+    this.syncWorkChannels(ctx);
 
     // Cross-switch smoothly between true bypass and DSP chain, disconnecting DSP input when idle
     const dspOn = Boolean(settings.eqEnabled);
@@ -530,9 +764,9 @@ export class KinetiFieldEngine {
         window.clearTimeout(this.dspDisconnectTimer);
         this.dspDisconnectTimer = null;
       }
-      if (!this.isDspBranchConnected && this.inputBus && this.preampGain) {
+      if (!this.isDspBranchConnected && this.workBus && this.preampGain) {
         try {
-          this.inputBus.connect(this.preampGain);
+          this.workBus.connect(this.preampGain);
           this.isDspBranchConnected = true;
         } catch {
           // ignore if already connected
@@ -546,9 +780,9 @@ export class KinetiFieldEngine {
       if (this.isDspBranchConnected && this.dspDisconnectTimer === null) {
         this.dspDisconnectTimer = window.setTimeout(() => {
           this.dspDisconnectTimer = null;
-          if (!this.currentSettings.eqEnabled && this.isDspBranchConnected && this.inputBus && this.preampGain) {
+          if (!this.currentSettings.eqEnabled && this.isDspBranchConnected && this.workBus && this.preampGain) {
             try {
-              this.inputBus.disconnect(this.preampGain);
+              this.workBus.disconnect(this.preampGain);
             } catch {
               // ignore if already disconnected
             }
@@ -568,11 +802,10 @@ export class KinetiFieldEngine {
     // Preamp & Balance
     const preampLin = Math.pow(10, (settings.preampDb || 0) / 20);
     this.preampGain?.gain.setTargetAtTime(preampLin, now, 0.02);
-    this.balancePanner?.pan.setTargetAtTime(
-      Math.max(-1, Math.min(1, settings.stereoBalance || 0)),
-      now,
-      0.02,
-    );
+    const balance = Math.max(-1, Math.min(1, settings.stereoBalance || 0));
+    for (const panner of [this.balancePanner, ...this.tailBalancePanners]) {
+      panner?.pan.setTargetAtTime(balance, now, 0.02);
+    }
 
     // 10-Band EQ
     this.eqFilters.forEach((f, idx) => {
@@ -607,7 +840,6 @@ export class KinetiFieldEngine {
       ? Math.max(0, Math.min(1, settings.noiseReductionAmount / 100))
       : 0;
     this.nrHighPass?.frequency.setTargetAtTime(18 + nrAmt * 82, now, 0.025);
-    this.nrHumNotch60?.Q.setTargetAtTime(nrAmt > 0.05 ? 6 : 0.1, now, 0.025);
     this.nrHumNotch60?.gain.setTargetAtTime(nrAmt > 0.05 ? -24 * nrAmt : 0, now, 0.025);
     this.nrLowPass?.frequency.setTargetAtTime(
       nrAmt > 0.05 ? 20000 - nrAmt * 11500 : 20000,
@@ -701,20 +933,24 @@ export class KinetiFieldEngine {
         }
       }, 180);
     }
-    this.roomDryGain?.gain.setTargetAtTime(1 - finalWet * 0.25, now, 0.03);
+    for (const dry of [this.roomDryGain, ...this.tailDryGains]) {
+      dry?.gain.setTargetAtTime(1 - finalWet * 0.25, now, 0.03);
+    }
     this.roomWetGain?.gain.setTargetAtTime(finalWet, now, 0.03);
 
-    // Night Mode Dynamics Compressor
-    if (this.nightCompressor) {
-      if (settings.nightModeEnabled) {
-        this.nightCompressor.threshold.setTargetAtTime(-26, now, 0.02);
-        this.nightCompressor.knee.setTargetAtTime(18, now, 0.02);
-        this.nightCompressor.ratio.setTargetAtTime(5.5, now, 0.02);
-        this.nightCompressor.attack.setTargetAtTime(0.008, now, 0.02);
-        this.nightCompressor.release.setTargetAtTime(0.22, now, 0.02);
+    // Night Whisper, with the browser's compressors as a stand-in
+    const isLeveled = this.syncNightLeveler(ctx);
+    for (const night of [this.nightCompressor, ...this.tailNightCompressors]) {
+      if (!night) continue;
+      if (settings.nightModeEnabled && !isLeveled) {
+        night.threshold.setTargetAtTime(-26, now, 0.02);
+        night.knee.setTargetAtTime(18, now, 0.02);
+        night.ratio.setTargetAtTime(5.5, now, 0.02);
+        night.attack.setTargetAtTime(0.008, now, 0.02);
+        night.release.setTargetAtTime(0.22, now, 0.02);
       } else {
-        this.nightCompressor.threshold.setTargetAtTime(0, now, 0.02);
-        this.nightCompressor.ratio.setTargetAtTime(1, now, 0.02);
+        night.threshold.setTargetAtTime(0, now, 0.02);
+        night.ratio.setTargetAtTime(1, now, 0.02);
       }
     }
 

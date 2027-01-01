@@ -455,6 +455,33 @@ export function resolveFlagParentAlbum(flag: SavedFlag, albums: Album[]): Album 
 }
 
 /**
+ * Finds the file a flag was made on, and the time of the flag on this list's timeline.
+ * By time alone, a file recorded at the same moment by another camera could be opened instead,
+ * and a file flagged in a folder view can have another start time than in its album.
+ */
+export function findFlagVideo(
+  flag: SavedFlag,
+  pool: VideoFile[],
+): { video: VideoFile; timestampMs: number } | null {
+  const media = flag.mediaFiles?.[0];
+  if (!media) return null;
+  const norm = (p?: string) => (p || '').replace(/\\/g, '/').toLowerCase();
+  const path = norm(media.absolutePath);
+  const name = media.name.toLowerCase();
+  const video =
+    (path && pool.find((v) => norm(v.absolutePath) === path)) ||
+    pool.find((v) => v.id === media.id) ||
+    (media.size ? pool.find((v) => v.size === media.size && v.name.toLowerCase() === name) : undefined);
+  if (!video) return null;
+  const endMs = video.startTime + Math.max((video.duration || 0) * 1000, 1000);
+  const isOnTimeline = flag.startMs >= video.startTime && flag.startMs < endMs;
+  return {
+    video,
+    timestampMs: isOnTimeline ? flag.startMs : video.startTime + (media.startOffsetSec || 0) * 1000,
+  };
+}
+
+/**
  * Builds a seamless stitched playlist from one or multiple selected flags (even across albums).
  * Each flag segment is mapped chronologically into consecutive virtual VideoFile items so
  * Footage Scrub and playback transition smoothly from segment to segment.

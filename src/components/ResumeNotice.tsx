@@ -14,7 +14,13 @@ const formatPosition = (seconds: number) => {
 };
 
 /** Says where a video picked up, with a way back to its beginning. */
-export const ResumeNotice: React.FC<{ onStartOver: (video: VideoFile) => void }> = ({ onStartOver }) => {
+export const ResumeNotice: React.FC<{
+  onStartOver: (video: VideoFile) => void;
+  /** The player covers the whole window, not only its place in the page. */
+  isPlayerFullWindow?: boolean;
+  /** Leaves room for the Cinema bar above it. */
+  isLower?: boolean;
+}> = ({ onStartOver, isPlayerFullWindow = false, isLower = false }) => {
   const notice = useResumeNotice();
   useEffect(() => {
     if (!notice) return;
@@ -25,7 +31,7 @@ export const ResumeNotice: React.FC<{ onStartOver: (video: VideoFile) => void }>
   return (
     <div
       data-resume-notice
-      className="absolute top-14 left-1/2 -translate-x-1/2 z-[140] flex items-center gap-2.5 pl-3.5 pr-2 py-1.5 rounded-full bg-black/85 border border-zinc-600/80 shadow-xl text-xs text-zinc-100 whitespace-nowrap"
+      className={`${isPlayerFullWindow ? "fixed" : "absolute"} ${isLower ? "top-60" : "top-14"} left-1/2 -translate-x-1/2 z-[10001] flex items-center gap-2.5 pl-3.5 pr-2 py-1.5 rounded-full bg-black/85 border border-zinc-600/80 shadow-xl text-xs text-zinc-100 whitespace-nowrap`}
     >
       <span>Resumed at {formatPosition(notice.seconds)}</span>
       <button

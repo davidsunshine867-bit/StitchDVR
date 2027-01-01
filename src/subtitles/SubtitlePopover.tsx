@@ -1,4 +1,4 @@
-import React, { useRef, useState } from "react";
+import React, { useLayoutEffect, useRef, useState } from "react";
 import {
   Check,
   ExternalLink,
@@ -18,17 +18,21 @@ import {
   X,
 } from "lucide-react";
 import {
+  clampDurationBias,
+  clampSubtitleDelayMs,
+  durationBiasToMultiplier,
   formatDurationBiasLabel,
   formatMpcAudioLabel,
   formatMpcSubtitleLabel,
 } from "./cueStore";
 import { DirectionButtons } from "./DirectionButtons";
+import { Stepper } from "./SubtitleStylePanel";
 import type {
   AudioTrackInfo,
   EmbeddedSubtitleMeta,
   SubtitleDisplayMode,
-  SubtitleHoldMode,
   SubtitleOverlayScrollDirection,
+  SubtitleStyleConfig,
   SubtitleTrack,
 } from "./types";
 
@@ -41,13 +45,14 @@ interface SubtitlePopoverProps {
   activeTrackId: string | null;
   enabled: boolean;
   displayMode: SubtitleDisplayMode;
-  holdMode: SubtitleHoldMode;
   subtitleDelayMs: number;
   audioDelayMs: number;
   durationSpeedBias?: number;
-  overlayScrollDirection?: SubtitleOverlayScrollDirection;
-  overlayKeepCount?: number;
-  chatScrollDirection?: SubtitleOverlayScrollDirection;
+  chatScrollDirection: SubtitleOverlayScrollDirection;
+  historyLines: number;
+  futureLines: number;
+  /** Lines stay until the next one, so there is no display time to set */
+  keepUntilNext: boolean;
   audioTracks?: AudioTrackInfo[];
   activeAudioTrackId?: string | null;
   isAudioExtracting?: boolean;
@@ -66,10 +71,10 @@ interface SubtitlePopoverProps {
   onChangeAudioDelayMs: (ms: number) => void;
   onChangeDurationSpeedBias?: (bias: number) => void;
   onChangeDisplayMode: (mode: SubtitleDisplayMode) => void;
-  onChangeHoldMode: (mode: SubtitleHoldMode) => void;
-  onChangeOverlayScrollDirection?: (dir: SubtitleOverlayScrollDirection) => void;
-  onChangeChatScrollDirection?: (dir: SubtitleOverlayScrollDirection) => void;
-  onChangeOverlayKeepCount?: (count: number) => void;
+  onChangeChatScrollDirection: (dir: SubtitleOverlayScrollDirection) => void;
+  onChangeLines: (
+    partial: Partial<Pick<SubtitleStyleConfig, "chatHistoryLines" | "chatFutureLines" | "chatAutoHide">>,
+  ) => void;
   onImportLocalFiles: (files: FileList) => void;
   onRescanLocalSidecars: () => void;
   onRunOfflineWhisper: () => void;
@@ -78,14 +83,6 @@ interface SubtitlePopoverProps {
   onResetPosition: () => void;
   onSelectLanguage: (lang: string) => void;
 }
-
-const HOLD_OPTIONS: Array<{ id: SubtitleHoldMode; label: string }> = [
-  { id: "off", label: "1.0x" },
-  { id: "1.5x", label: "1.5x" },
-  { id: "2.0x", label: "2.0x" },
-  { id: "3.0x", label: "3.0x" },
-  { id: "until-next", label: "Hold Next" },
-];
 
 const SOURCE_BADGE: Record<SubtitleTrack["source"], string> = {
   sidecar: "LOCAL FILE",
@@ -105,13 +102,13 @@ export const SubtitlePopover: React.FC<SubtitlePopoverProps> = ({
   activeTrackId,
   enabled,
   displayMode,
-  holdMode,
   subtitleDelayMs,
   audioDelayMs,
   durationSpeedBias = 2,
-  overlayScrollDirection = "scroll-down",
-  overlayKeepCount = 1,
-  chatScrollDirection = "scroll-up",
+  chatScrollDirection,
+  historyLines,
+  futureLines,
+  keepUntilNext,
   audioTracks = [],
   activeAudioTrackId = null,
   isAudioExtracting = false,
@@ -130,10 +127,8 @@ export const SubtitlePopover: React.FC<SubtitlePopoverProps> = ({
   onChangeAudioDelayMs,
   onChangeDurationSpeedBias,
   onChangeDisplayMode,
-  onChangeHoldMode,
-  onChangeOverlayScrollDirection,
   onChangeChatScrollDirection,
-  onChangeOverlayKeepCount,
+  onChangeLines,
   onImportLocalFiles,
   onRescanLocalSidecars,
   onRunOfflineWhisper,
@@ -144,6 +139,45 @@ export const SubtitlePopover: React.FC<SubtitlePopoverProps> = ({
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [activeTab, setActiveTab] = useState<MenuTab>("subtitles");
+  const [confirmReset, setConfirmReset] = useState(false);
+  const [delayDraft, setDelayDraft] = useState<string | null>(null);
+  const [displayTimeDraft, setDisplayTimeDraft] = useState<string | null>(null);
+
+  const commitDelayDraft = () => {
+    if (delayDraft !== null) {
+      const cleaned = delayDraft.trim().replace(/ms$/i, "").replace(/^\+/, "").trim();
+      const parsed = parseFloat(cleaned);
+      if (Number.isFinite(parsed)) {
+        onChangeSubtitleDelayMs(clampSubtitleDelayMs(parsed));
+      }
+      setDelayDraft(null);
+    }
+  };
+
+  const commitDisplayTimeDraft = () => {
+    if (displayTimeDraft !== null) {
+      const cleaned = displayTimeDraft.trim().replace(/x$/i, "").replace(/^\+/, "").trim();
+      const parsed = parseFloat(cleaned);
+      if (Number.isFinite(parsed)) {
+        onChangeDurationSpeedBias?.(clampDurationBias(parsed));
+      }
+      setDisplayTimeDraft(null);
+    }
+  };
+
+  // The menu opens upwards from its button. On a low window it scrolls instead of running off the top.
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  useLayoutEffect(() => {
+    const el = menuRef.current;
+    const win = el?.ownerDocument.defaultView;
+    if (!isOpen || !el || !win) return;
+    const fit = () => {
+      el.style.maxHeight = `${Math.max(180, el.getBoundingClientRect().bottom - 8)}px`;
+    };
+    fit();
+    win.addEventListener("resize", fit);
+    return () => win.removeEventListener("resize", fit);
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
@@ -164,7 +198,8 @@ export const SubtitlePopover: React.FC<SubtitlePopoverProps> = ({
 
   return (
     <div
-      className="fixed bottom-[98px] left-3 sm:left-0 sm:translate-x-0 sm:absolute sm:bottom-full sm:mb-2.5 w-[calc(100vw-24px)] sm:w-[560px] max-w-[94vw] rounded-2xl bg-zinc-950/97 border border-zinc-700/80 shadow-[0_20px_60px_rgba(0,0,0,0.85)] backdrop-blur-xl text-zinc-100 z-[250] overflow-hidden select-none"
+      ref={menuRef}
+      className="flex flex-col fixed bottom-[98px] left-3 sm:left-0 sm:translate-x-0 sm:absolute sm:bottom-full sm:mb-2.5 w-[calc(100vw-24px)] sm:w-[560px] max-w-[94vw] rounded-2xl bg-zinc-950/97 border border-zinc-700/80 shadow-[0_20px_60px_rgba(0,0,0,0.85)] backdrop-blur-xl text-zinc-100 z-[250] overflow-hidden select-none"
       onClick={(e) => e.stopPropagation()}
       onMouseDown={(e) => e.stopPropagation()}
       onWheel={(e) => e.stopPropagation()}
@@ -185,7 +220,7 @@ export const SubtitlePopover: React.FC<SubtitlePopoverProps> = ({
       />
 
       {/* Header */}
-      <div className="flex items-center justify-between px-3.5 py-2.5 border-b border-zinc-800/80 bg-zinc-900/80">
+      <div className="shrink-0 flex items-center justify-between px-3.5 py-2.5 border-b border-zinc-800/80 bg-zinc-900/80">
         <div className="flex items-center gap-2 min-w-0">
           <Subtitles className="w-4 h-4 text-cyan-400 shrink-0" />
           <span className="text-xs font-semibold tracking-wide text-white truncate">
@@ -217,7 +252,7 @@ export const SubtitlePopover: React.FC<SubtitlePopoverProps> = ({
       </div>
 
       {/* MPC-Style Quick Action Bar: Options... | Styles... | Enable | Default Style */}
-      <div className="grid grid-cols-4 border-b border-zinc-800/80 bg-zinc-900/40 text-[11px]">
+      <div className="shrink-0 grid grid-cols-4 border-b border-zinc-800/80 bg-zinc-900/40 text-[11px]">
         <button
           type="button"
           onClick={() => setActiveTab((t) => (t === "options" ? "subtitles" : "options"))}
@@ -226,7 +261,7 @@ export const SubtitlePopover: React.FC<SubtitlePopoverProps> = ({
               ? "bg-zinc-800/90 text-cyan-300 font-semibold"
               : "text-zinc-300 hover:bg-zinc-800/60 hover:text-white"
           }`}
-          title="Audio & Subtitle timing, display mode, and hold options"
+          title="Where subtitles appear, how many lines, and their direction"
         >
           <SlidersHorizontal className="w-3 h-3" />
           <span>Options…</span>
@@ -235,7 +270,7 @@ export const SubtitlePopover: React.FC<SubtitlePopoverProps> = ({
           type="button"
           onClick={onOpenStyleEditor}
           className="flex items-center justify-center gap-1 py-1.5 border-r border-zinc-800/70 text-zinc-300 hover:bg-zinc-800/60 hover:text-white transition-colors cursor-pointer"
-          title="Open Advanced Subtitle Style Editor"
+          title="Size, colors, 99 styles and your own"
         >
           <Palette className="w-3 h-3 text-purple-400" />
           <span>Styles…</span>
@@ -255,17 +290,25 @@ export const SubtitlePopover: React.FC<SubtitlePopoverProps> = ({
         </button>
         <button
           type="button"
-          onClick={onResetDefaultStyle}
-          className="flex items-center justify-center gap-1 py-1.5 text-zinc-300 hover:bg-zinc-800/60 hover:text-white transition-colors cursor-pointer"
-          title="Reset subtitle style & position to Default Style"
+          onClick={() => {
+            if (confirmReset) onResetDefaultStyle();
+            setConfirmReset(!confirmReset);
+          }}
+          onBlur={() => setConfirmReset(false)}
+          className={`flex items-center justify-center gap-1 py-1.5 transition-colors cursor-pointer ${
+            confirmReset
+              ? "bg-red-900/60 text-white"
+              : "text-zinc-300 hover:bg-zinc-800/60 hover:text-white"
+          }`}
+          title="Back to the standard look, size and place. Your saved styles stay."
         >
           <RotateCcw className="w-3 h-3" />
-          <span>Default</span>
+          <span>{confirmReset ? "Reset? Click again" : "Default"}</span>
         </button>
       </div>
 
       {/* Underline Section Tabs: Subtitle Track | Audio Track | Options */}
-      <div className="flex border-b border-zinc-800/80 bg-zinc-950 text-[11px] font-medium">
+      <div className="shrink-0 flex border-b border-zinc-800/80 bg-zinc-950 text-[11px] font-medium">
         <button
           type="button"
           onClick={() => setActiveTab("subtitles")}
@@ -296,7 +339,7 @@ export const SubtitlePopover: React.FC<SubtitlePopoverProps> = ({
         </button>
       </div>
 
-      <div className="p-3 space-y-3 max-h-[60vh] overflow-y-auto">
+      <div className="p-3 space-y-3 flex-1 min-h-0 overflow-y-auto">
         {activeTab === "subtitles" && (
           <>
             {/* Active Audio Summary Quick Link */}
@@ -493,9 +536,35 @@ export const SubtitlePopover: React.FC<SubtitlePopoverProps> = ({
                     <span className="text-cyan-300">i.e. -500 ms</span> makes the text appear <b>0.5 s earlier</b>.
                   </span>
                 </span>
-                <span className={subtitleDelayMs !== 0 ? "text-cyan-300 tabular-nums" : "text-zinc-500 tabular-nums"}>
-                  {subtitleDelayMs > 0 ? `+${subtitleDelayMs} ms` : `${subtitleDelayMs} ms`}
-                </span>
+                <div className="flex items-center gap-1 shrink-0">
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    aria-label="Subtitle Sync Delay in milliseconds"
+                    title="Type any exact delay in ms (e.g. -2500, 0, 750, 12000). Press Enter to apply."
+                    value={delayDraft ?? String(subtitleDelayMs)}
+                    onFocus={(e) => {
+                      setDelayDraft(String(subtitleDelayMs));
+                      e.currentTarget.select();
+                    }}
+                    onChange={(e) => setDelayDraft(e.target.value)}
+                    onBlur={commitDelayDraft}
+                    onKeyDown={(e) => {
+                      e.stopPropagation();
+                      if (e.key === "Enter") {
+                        commitDelayDraft();
+                        e.currentTarget.blur();
+                      } else if (e.key === "Escape") {
+                        setDelayDraft(null);
+                        e.currentTarget.blur();
+                      }
+                    }}
+                    className={`w-20 px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-700 focus:border-cyan-400 focus:outline-none text-right tabular-nums text-[10px] font-mono select-text ${
+                      subtitleDelayMs !== 0 ? "text-cyan-300" : "text-zinc-200"
+                    }`}
+                  />
+                  <span className="text-zinc-500 text-[10px] font-mono">ms</span>
+                </div>
               </div>
               <div className="flex items-center gap-2 px-1">
                 <span className="text-[9px] font-mono text-zinc-500 shrink-0">-5s</span>
@@ -525,7 +594,7 @@ export const SubtitlePopover: React.FC<SubtitlePopoverProps> = ({
                           : `Advance captions by ${(Math.abs(delta) / 1000).toFixed(1)} s (text appears earlier)`
                     }
                     onClick={() =>
-                      onChangeSubtitleDelayMs(delta === 0 ? 0 : Math.max(-30000, Math.min(30000, subtitleDelayMs + delta)))
+                      onChangeSubtitleDelayMs(delta === 0 ? 0 : clampSubtitleDelayMs(subtitleDelayMs + delta))
                     }
                     className="py-1 rounded bg-zinc-900/70 hover:bg-zinc-800 border border-zinc-800 text-zinc-300 cursor-pointer"
                   >
@@ -536,7 +605,7 @@ export const SubtitlePopover: React.FC<SubtitlePopoverProps> = ({
             </div>
 
             {/* Caption Display Time (-3x to +3x) */}
-            {onChangeDurationSpeedBias && (
+            {onChangeDurationSpeedBias && !keepUntilNext && (
               <div className="space-y-1.5 pt-1.5 border-t border-zinc-800/70">
                 <div className="flex items-center justify-between px-1 text-[10px] font-mono">
                   <span
@@ -553,9 +622,38 @@ export const SubtitlePopover: React.FC<SubtitlePopoverProps> = ({
                       <span className="text-amber-300">i.e. -2.0x</span> displays captions <b>half as long</b> (0.50x time).
                     </span>
                   </span>
-                  <span className={Math.abs(durationSpeedBias) >= 0.01 ? "text-amber-300 tabular-nums" : "text-zinc-500 tabular-nums"}>
-                    {formatDurationBiasLabel(durationSpeedBias)}
-                  </span>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <span className="text-[10px] font-mono text-zinc-500 tabular-nums">
+                      ({durationBiasToMultiplier(durationSpeedBias).toFixed(2)}x time)
+                    </span>
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      aria-label="Display Time value"
+                      title="Type any exact Display Time value (e.g. -2, 0, 2, 5, 10). Press Enter to apply."
+                      value={displayTimeDraft ?? String(durationSpeedBias)}
+                      onFocus={(e) => {
+                        setDisplayTimeDraft(String(durationSpeedBias));
+                        e.currentTarget.select();
+                      }}
+                      onChange={(e) => setDisplayTimeDraft(e.target.value)}
+                      onBlur={commitDisplayTimeDraft}
+                      onKeyDown={(e) => {
+                        e.stopPropagation();
+                        if (e.key === "Enter") {
+                          commitDisplayTimeDraft();
+                          e.currentTarget.blur();
+                        } else if (e.key === "Escape") {
+                          setDisplayTimeDraft(null);
+                          e.currentTarget.blur();
+                        }
+                      }}
+                      className={`w-16 px-1.5 py-0.5 rounded bg-zinc-900 border border-zinc-700 focus:border-amber-400 focus:outline-none text-right tabular-nums text-[10px] font-mono select-text ${
+                        Math.abs(durationSpeedBias) >= 0.01 ? "text-amber-300" : "text-zinc-200"
+                      }`}
+                    />
+                    <span className="text-zinc-500 text-[10px] font-mono">x</span>
+                  </div>
                 </div>
                 <div className="flex items-center gap-2 px-1">
                   <span className="text-[9px] font-mono text-zinc-500 shrink-0">-3x</span>
@@ -821,281 +919,71 @@ export const SubtitlePopover: React.FC<SubtitlePopoverProps> = ({
 
         {activeTab === "options" && (
           <>
-            {/* Display Mode */}
             <div className="space-y-1.5">
-              <div className="flex items-center gap-1.5 px-1 text-[10px] font-mono uppercase tracking-wider text-zinc-400">
+              <div className="flex items-center gap-1.5 px-1 text-[11px] text-zinc-300">
                 <Layers className="w-3 h-3" />
-                <span>Subtitle Display Mode</span>
+                <span>Show subtitles</span>
               </div>
-              <div className="grid grid-cols-3 gap-1">
+              <div className="grid grid-cols-2 gap-1">
                 {(
                   [
-                    { id: "overlay", label: "Overlay" },
-                    { id: "chatlog", label: "Chat Log" },
-                    { id: "detached", label: "Detached" },
+                    { id: "chatlog", label: "On the video" },
+                    { id: "detached", label: "In their own window" },
                   ] as Array<{ id: SubtitleDisplayMode; label: string }>
-                ).map((opt) => {
-                  const active = displayMode === opt.id;
-                  return (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => onChangeDisplayMode(opt.id)}
-                      className={`flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-medium border transition-colors cursor-pointer ${
-                        active
-                          ? "bg-blue-950/50 border-blue-500/70 text-blue-200"
-                          : "bg-zinc-900/70 border-zinc-800 text-zinc-400 hover:text-zinc-200"
-                      }`}
-                    >
-                      {opt.id === "detached" && <ExternalLink className="w-3 h-3" />}
-                      <span>{opt.label}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Overlay Mode Settings (Scroll Direction & Keep Old Messages) */}
-            {(onChangeOverlayScrollDirection || onChangeOverlayKeepCount) && (
-              <div className="space-y-2 pt-2 border-t border-zinc-800/80">
-                <div className="flex items-center justify-between px-1">
-                  <span className="text-[10px] font-mono uppercase tracking-wider text-zinc-400">
-                    Overlay Mode Settings
-                  </span>
-                </div>
-
-                {onChangeOverlayScrollDirection && (
-                  <DirectionButtons value={overlayScrollDirection} onChange={onChangeOverlayScrollDirection} />
-                )}
-
-                {onChangeOverlayKeepCount && (
-                  <div className="space-y-1">
-                    <div className="flex items-center justify-between px-1 text-[10px] font-mono">
-                      <span
-                        className="group relative inline-flex items-center gap-1 uppercase tracking-wider text-zinc-400 cursor-help"
-                        title="How many older closed caption history lines to keep visible in Overlay Mode when a newer caption arrives. Setting 0 force-clears old text immediately even if Hold or Display Time is extended."
-                      >
-                        <span>History Lines (Keep Old)</span>
-                        <Info className="w-3 h-3 text-zinc-500 group-hover:text-cyan-400 transition-colors" />
-                        <span className="pointer-events-none hidden group-hover:block absolute left-0 bottom-full mb-1.5 w-72 rounded-lg bg-zinc-900 border border-zinc-700 px-2.5 py-2 text-[10px] font-sans normal-case tracking-normal text-zinc-200 shadow-2xl z-[300] leading-snug">
-                          Sets how many older caption history lines stay on screen in Overlay Mode.
-                          <br />
-                          <span className="text-cyan-300">0</span> = force-clear old text immediately when a newer caption arrives, even if display time is extended.
-                          <br />
-                          <span className="text-cyan-300">1 to 5</span> = keep that many older history lines (default: 1 line).
-                        </span>
-                      </span>
-                      <span className="text-cyan-300 tabular-nums">
-                        {overlayKeepCount === 0
-                          ? "0 (Force clear)"
-                          : `${overlayKeepCount} ${overlayKeepCount === 1 ? "line" : "lines"}`}
-                      </span>
-                    </div>
-                    <div className="grid grid-cols-6 gap-1 text-[10px] font-mono">
-                      {[0, 1, 2, 3, 4, 5].map((count) => {
-                        const active = overlayKeepCount === count;
-                        return (
-                          <button
-                            key={count}
-                            type="button"
-                            onClick={() => onChangeOverlayKeepCount(count)}
-                            title={
-                              count === 0
-                                ? "Force-clear old caption text when a newer message arrives (even if extended)"
-                                : `Keep up to ${count} older history ${count === 1 ? "line" : "lines"} visible`
-                            }
-                            className={`py-1 rounded border cursor-pointer transition-colors ${
-                              active
-                                ? "bg-cyan-950/50 border-cyan-500/70 text-cyan-200"
-                                : "bg-zinc-900/70 hover:bg-zinc-800 border-zinc-800 text-zinc-300"
-                            }`}
-                          >
-                            {count}
-                          </button>
-                        );
-                      })}
-                    </div>
-                    {overlayKeepCount === 0 && (
-                      <p className="text-[10px] text-zinc-500 px-1 leading-snug">
-                        Force-clears old text when new captions arrive, even if time is extended.
-                      </p>
-                    )}
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* Chat Log Mode Settings (Direction; the line counts sit next to it in the style editor) */}
-            {onChangeChatScrollDirection && (
-              <div className="space-y-2 pt-2 border-t border-zinc-800/80">
-                <div className="flex items-center justify-between px-1">
-                  <span className="text-[10px] font-mono uppercase tracking-wider text-zinc-400">
-                    Chat Log Mode Settings
-                  </span>
+                ).map((opt) => (
                   <button
+                    key={opt.id}
                     type="button"
-                    onClick={onOpenStyleEditor}
-                    className="text-[10px] font-mono text-cyan-400 hover:text-cyan-200 cursor-pointer"
-                    title="Open the style editor to set how many Chat Log lines appear"
+                    aria-pressed={displayMode === opt.id}
+                    onClick={() => onChangeDisplayMode(opt.id)}
+                    className={`flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-medium border transition-colors cursor-pointer ${
+                      displayMode === opt.id
+                        ? "bg-cyan-950/50 border-cyan-500/70 text-cyan-200"
+                        : "bg-zinc-900/70 border-zinc-800 text-zinc-400 hover:text-zinc-200"
+                    }`}
                   >
-                    Line counts...
+                    {opt.id === "detached" && <ExternalLink className="w-3 h-3" />}
+                    <span>{opt.label}</span>
                   </button>
-                </div>
-                <DirectionButtons value={chatScrollDirection} onChange={onChangeChatScrollDirection} />
-              </div>
-            )}
-
-            {/* Hold / Extend Display Time */}
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between px-1">
-                <span className="text-[10px] font-mono uppercase tracking-wider text-zinc-400">
-                  Hold / Extend Display Time
-                </span>
-                <span className="text-[10px] font-mono text-cyan-400">
-                  {holdMode === "off" ? "Normal" : holdMode === "until-next" ? "Until Next Cue" : holdMode}
-                </span>
-              </div>
-              <div className="grid grid-cols-5 gap-1">
-                {HOLD_OPTIONS.map((opt) => {
-                  const active = holdMode === opt.id;
-                  return (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => onChangeHoldMode(opt.id)}
-                      className={`px-1 py-1.5 rounded-lg text-[10px] font-mono border transition-colors cursor-pointer ${
-                        active
-                          ? "bg-amber-950/40 border-amber-500/60 text-amber-200"
-                          : "bg-zinc-900/70 border-zinc-800 text-zinc-400 hover:text-zinc-200"
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  );
-                })}
+                ))}
               </div>
             </div>
 
-            {/* Subtitle & Audio Timing Sliders */}
-            <div className="space-y-2.5 pt-2 border-t border-zinc-800/80">
-              <div className="space-y-1">
-                <div className="flex items-center justify-between px-1 text-[10px] font-mono">
-                  <span
-                    className="group relative inline-flex items-center gap-1 uppercase tracking-wider text-zinc-400 cursor-help"
-                    title="Shifts when subtitles appear relative to the video. i.e. +500 ms makes text come up 0.5 s later; -500 ms makes text come up 0.5 s earlier."
-                  >
-                    <span>Subtitle Sync</span>
-                    <Info className="w-3 h-3 text-zinc-500 group-hover:text-cyan-400 transition-colors" />
-                    <span className="pointer-events-none hidden group-hover:block absolute left-0 bottom-full mb-1.5 w-72 rounded-lg bg-zinc-900 border border-zinc-700 px-2.5 py-2 text-[10px] font-sans normal-case tracking-normal text-zinc-200 shadow-2xl z-[300] leading-snug">
-                      Shifts when subtitles appear relative to the video.
-                      <br />
-                      <span className="text-cyan-300">i.e. +500 ms</span> makes text come up <b>0.5 s later</b>.
-                      <br />
-                      <span className="text-cyan-300">i.e. -500 ms</span> makes text come up <b>0.5 s earlier</b>.
-                    </span>
-                  </span>
-                  <span className="text-cyan-300 tabular-nums">
-                    {subtitleDelayMs > 0 ? `+${subtitleDelayMs} ms` : `${subtitleDelayMs} ms`}
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min="-5000"
-                  max="5000"
-                  step="50"
-                  value={Math.max(-5000, Math.min(5000, subtitleDelayMs))}
-                  onChange={(e) => onChangeSubtitleDelayMs(Number(e.target.value))}
-                  className="w-full accent-cyan-400 bg-zinc-800 rounded appearance-none h-1.5 cursor-pointer"
-                />
-              </div>
-
-              {onChangeDurationSpeedBias && (
-                <div className="space-y-1">
-                  <div className="flex items-center justify-between px-1 text-[10px] font-mono">
-                    <span
-                      className="group relative inline-flex items-center gap-1 uppercase tracking-wider text-zinc-400 cursor-help"
-                      title="Controls how long captions stay on screen (Display Time). i.e. +2x displays twice as long (2.00x time); -2x displays half as long (0.50x time)."
-                    >
-                      <span>Display Time (-3x to +3x)</span>
-                      <Info className="w-3 h-3 text-zinc-500 group-hover:text-amber-400 transition-colors" />
-                      <span className="pointer-events-none hidden group-hover:block absolute left-0 bottom-full mb-1.5 w-72 rounded-lg bg-zinc-900 border border-zinc-700 px-2.5 py-2 text-[10px] font-sans normal-case tracking-normal text-zinc-200 shadow-2xl z-[300] leading-snug">
-                        Controls how long captions stay on screen.
-                        <br />
-                        <span className="text-amber-300">i.e. +2.0x</span> displays captions <b>twice as long</b> (2.00x time).
-                        <br />
-                        <span className="text-amber-300">i.e. -2.0x</span> displays captions <b>half as long</b> (0.50x time).
-                      </span>
-                    </span>
-                    <span className="text-amber-300 tabular-nums">
-                      {formatDurationBiasLabel(durationSpeedBias)}
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    min="-3"
-                    max="3"
-                    step="0.1"
-                    value={Math.max(-3, Math.min(3, durationSpeedBias))}
-                    onChange={(e) => onChangeDurationSpeedBias(Number(e.target.value))}
-                    aria-label="Display Time"
-                    className="w-full accent-amber-400 bg-zinc-800 rounded appearance-none h-1.5 cursor-pointer"
+            <div className="space-y-2.5 pt-2 border-t border-zinc-800/80 text-[11px] text-zinc-300">
+              <div className="grid grid-cols-2 gap-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span>Past lines</span>
+                  <Stepper
+                    label="Past lines"
+                    value={historyLines}
+                    max={10}
+                    onChange={(v) => onChangeLines({ chatHistoryLines: v })}
                   />
                 </div>
-              )}
-
-              <div className="space-y-1">
-                <div className="flex items-center justify-between px-1 text-[10px] font-mono">
-                  <span
-                    className="group relative inline-flex items-center gap-1 uppercase tracking-wider text-zinc-400 cursor-help"
-                    title="Shifts switched embedded audio relative to the video. i.e. +500 ms plays audio 0.5 s later."
-                  >
-                    <span>Audio Sync</span>
-                    <Info className="w-3 h-3 text-zinc-500 group-hover:text-emerald-400 transition-colors" />
-                    <span className="pointer-events-none hidden group-hover:block absolute left-0 bottom-full mb-1.5 w-72 rounded-lg bg-zinc-900 border border-zinc-700 px-2.5 py-2 text-[10px] font-sans normal-case tracking-normal text-zinc-200 shadow-2xl z-[300] leading-snug">
-                      Shifts switched embedded audio relative to the video.
-                      <br />
-                      <span className="text-emerald-300">i.e. +500 ms</span> plays audio <b>0.5 s later</b>.
-                      <br />
-                      <span className="text-emerald-300">i.e. -500 ms</span> plays audio <b>0.5 s earlier</b>.
-                    </span>
-                  </span>
-                  <span className="text-emerald-300 tabular-nums">
-                    {audioDelayMs > 0 ? `+${audioDelayMs} ms` : `${audioDelayMs} ms`}
-                  </span>
+                <div className="flex items-center justify-between gap-2">
+                  <span>Next lines</span>
+                  <Stepper
+                    label="Next lines"
+                    value={futureLines}
+                    max={10}
+                    onChange={(v) => onChangeLines({ chatFutureLines: v })}
+                  />
                 </div>
-                <input
-                  type="range"
-                  min="-5000"
-                  max="5000"
-                  step="25"
-                  value={Math.max(-5000, Math.min(5000, audioDelayMs))}
-                  onChange={(e) => onChangeAudioDelayMs(Number(e.target.value))}
-                  className="w-full accent-emerald-400 bg-zinc-800 rounded appearance-none h-1.5 cursor-pointer"
-                />
               </div>
+              <DirectionButtons value={chatScrollDirection} onChange={onChangeChatScrollDirection} />
+              <label className="flex items-center justify-between gap-2 cursor-pointer">
+                <span>Keep each line until the next one</span>
+                <input
+                  type="checkbox"
+                  checked={keepUntilNext}
+                  onChange={(e) => onChangeLines({ chatAutoHide: !e.target.checked })}
+                  className="w-4 h-4 accent-cyan-400 cursor-pointer"
+                />
+              </label>
             </div>
 
-            {/* Style / Position Reset + Offline Whisper */}
+            {/* Offline Whisper */}
             <div className="space-y-1.5 pt-2 border-t border-zinc-800/80">
-              <div className="grid grid-cols-2 gap-1.5">
-                <button
-                  type="button"
-                  onClick={onResetDefaultStyle}
-                  className="flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-[11px] font-medium text-zinc-200 cursor-pointer"
-                >
-                  <RotateCcw className="w-3 h-3" />
-                  <span>Default Style</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  className="flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-[11px] font-medium text-zinc-200 cursor-pointer"
-                >
-                  <Upload className="w-3 h-3 text-cyan-400" />
-                  <span>Import Sub…</span>
-                </button>
-              </div>
-
               <button
                 type="button"
                 disabled={isWhisperRunning}

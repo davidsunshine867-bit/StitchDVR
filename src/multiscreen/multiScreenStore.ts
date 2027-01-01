@@ -3,6 +3,7 @@ import { safeLocalStorage } from "../utils";
 import {
   DOCKABLE_PANELS,
   DockablePanelId,
+  ToolWindowId,
   MonitorInfo,
   MonitorSnapPreset,
   MultiScreenPreferences,
@@ -396,7 +397,7 @@ export async function listAvailableMonitors(): Promise<MonitorInfo[]> {
   }
 }
 
-export async function nativeCloseDetachedPanel(panelId: DockablePanelId): Promise<void> {
+export async function nativeCloseDetachedPanel(panelId: DockablePanelId | ToolWindowId): Promise<void> {
   if (!isTauriDesktop()) return;
   try {
     const invoke = await getInvoke();
@@ -404,7 +405,7 @@ export async function nativeCloseDetachedPanel(panelId: DockablePanelId): Promis
   } catch {}
 }
 
-export async function nativeFocusDetachedPanel(panelId: DockablePanelId): Promise<boolean> {
+export async function nativeFocusDetachedPanel(panelId: DockablePanelId | ToolWindowId): Promise<boolean> {
   if (!isTauriDesktop()) return false;
   try {
     const invoke = await getInvoke();
@@ -415,7 +416,7 @@ export async function nativeFocusDetachedPanel(panelId: DockablePanelId): Promis
 }
 
 export async function nativeSetDetachedPanelGeometry(
-  panelId: DockablePanelId,
+  panelId: DockablePanelId | ToolWindowId,
   opts: {
     x?: number;
     y?: number;
@@ -501,6 +502,37 @@ export async function nativeSetMainWindowGeometry(opts: {
       maximized: opts.maximized ?? null,
     });
   } catch {}
+}
+
+/** The separate captions window, when it is open. */
+export async function nativeGetCaptionsWindow(): Promise<PanelWindowGeometry | null> {
+  if (!isTauriDesktop()) return null;
+  try {
+    const invoke = await getInvoke();
+    return await invoke<PanelWindowGeometry | null>("get_captions_window");
+  } catch {
+    return null;
+  }
+}
+
+/** Opens the separate captions window where it was. */
+export async function nativeRestoreCaptionsWindow(place: {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  alwaysOnTop: boolean;
+}): Promise<void> {
+  if (!isTauriDesktop()) return;
+  try {
+    const invoke = await getInvoke();
+    await invoke("open_detached_captions_window");
+    if (isOnSomeMonitor(await listAvailableMonitors(), place)) {
+      await invoke("set_captions_window_place", { ...place });
+    }
+  } catch (err) {
+    console.warn("Could not bring back the captions window:", err);
+  }
 }
 
 export async function nativeRedockAllPanels(): Promise<number> {

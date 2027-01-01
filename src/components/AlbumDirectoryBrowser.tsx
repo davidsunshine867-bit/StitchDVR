@@ -24,8 +24,16 @@ import {
   thumbnailCache,
   ThumbnailPrioritization,
 } from "../utils";
-import { createResumeRecorder, openByHand, useSavedPosition } from "../resumePlayback";
+import {
+  createResumeRecorder,
+  openByHand,
+  startOverByHand,
+  useSavedPosition,
+  useWatchStatus,
+} from "../resumePlayback";
 import { SavedPositionMarker } from "./SavedPositionMarker";
+import { WatchedMark, watchedMenuActions } from "./WatchedMark";
+import { CinemaView, type CinemaViewProps } from "../cinema/CinemaView";
 import { requestQueuedThumbnail } from "./ThumbnailGridView";
 import { useContextMenu } from "../context/ContextMenuContext";
 import { normalizeContextPathForDisplay } from "../contextMenuTypes";
@@ -54,6 +62,7 @@ import {
   FilterX,
   ChevronRight,
   ChevronDown,
+  Clapperboard,
   Film,
   Image as ImageIcon,
   Play,
@@ -87,6 +96,7 @@ import {
   Target,
   Gauge,
   ListChecks,
+  RotateCcw,
 } from "lucide-react";
 
 export interface AlbumDirectoryBrowserProps {
@@ -94,7 +104,6 @@ export interface AlbumDirectoryBrowserProps {
   videos: VideoFile[];
   activePlayingVideo?: VideoFile | null;
   onSelectMedia: (video: VideoFile, offsetSec?: number) => void;
-  onSwitchToPlayback?: () => void;
   variant?: "sidebar" | "player";
   explorerMode?: boolean;
   includePhotos?: boolean;
@@ -118,6 +127,8 @@ export interface AlbumDirectoryBrowserProps {
   minScrubThumbnailSize?: number;
   onChangeMinScrubThumbnailSize?: (value: number) => void;
   authorizedDrives?: string[];
+  /** Set where the Cinema view is offered. */
+  cinema?: Pick<CinemaViewProps, "onPlay" | "photoSec" | "onFolderChanges" | "isAlbumLoading" | "onRescan" | "library" | "onExit">;
 }
 
 interface FolderTreeNode {
@@ -132,7 +143,7 @@ interface FolderTreeNode {
   children: FolderTreeNode[];
 }
 
-export type BrowserViewMode = "thumbnails" | "detailed" | "filmstrip";
+export type BrowserViewMode = "thumbnails" | "detailed" | "filmstrip" | "cinema";
 export type SortBy =
   | "name"
   | "date"
@@ -194,9 +205,11 @@ const LS_BROWSER_GRID_SIZE = "stitch_dvr_dir_browser_grid_size";
 const LS_BROWSER_LIST_SIZE = "stitch_dvr_dir_browser_list_size";
 const LS_BROWSER_FILMSTRIP_HEIGHT = "stitch_dvr_dir_browser_filmstrip_height";
 
+const NO_MEDIA: VideoFile[] = [];
+
 function getSavedViewMode(variant: "sidebar" | "player"): BrowserViewMode {
   const saved = safeLocalStorage.getItem(`${LS_BROWSER_VIEW_MODE}_${variant}`);
-  if (saved === "thumbnails" || saved === "detailed" || saved === "filmstrip") {
+  if (saved === "thumbnails" || saved === "detailed" || saved === "filmstrip" || saved === "cinema") {
     return saved;
   }
   if (saved === "grid") return "thumbnails";
@@ -482,6 +495,7 @@ interface AlbumFilmstripBarProps {
   previewDuration?: number;
   onSeekClick: (video: VideoFile, frac: number) => void;
   onResume: (video: VideoFile) => void;
+  onRewatch: (video: VideoFile) => void;
 }
 
 const AlbumFilmstripBar: React.FC<AlbumFilmstripBarProps> = React.memo(
@@ -495,6 +509,7 @@ const AlbumFilmstripBar: React.FC<AlbumFilmstripBarProps> = React.memo(
     previewDuration = 0,
     onSeekClick,
     onResume,
+    onRewatch,
   }) => {
     const isPic = isPhoto(video.file as any) || isPhoto(video.name);
     const containerRef = useRef<HTMLDivElement>(null);
@@ -707,6 +722,7 @@ const AlbumFilmstripBar: React.FC<AlbumFilmstripBarProps> = React.memo(
     ]);
 
     const savedSec = useSavedPosition(video);
+    const isWatched = useWatchStatus(video) === "watched";
     const totalDur = video.duration || 0;
     const playheadDur = previewDuration > 0 ? previewDuration : totalDur;
     const playheadPct =
@@ -751,7 +767,11 @@ const AlbumFilmstripBar: React.FC<AlbumFilmstripBarProps> = React.memo(
             isSingleFrame={isPic}
             preferredTileWidth={preferredTileWidth}
             alt={`${video.name} filmstrip`}
-            className="opacity-90 group-hover/strip:opacity-100 transition-opacity pointer-events-none"
+            className={`transition-opacity pointer-events-none ${
+              isWatched
+                ? "grayscale opacity-35 group-hover/strip:opacity-60"
+                : "opacity-90 group-hover/strip:opacity-100"
+            }`}
           />
         ) : stripUrl === "error" ? (
           <div className="w-full h-full flex items-center justify-center gap-2 text-[11px] font-mono text-zinc-400 bg-zinc-900/90">
@@ -771,6 +791,12 @@ const AlbumFilmstripBar: React.FC<AlbumFilmstripBarProps> = React.memo(
           onEnter={() => setHoverFrac(null)}
           onResume={() => onResume(video)}
         />
+
+        {isWatched && (
+          <div className="absolute inset-0 z-[21] flex items-center justify-center pointer-events-none">
+            <WatchedMark size="strip" onEnter={() => setHoverFrac(null)} onRewatch={() => onRewatch(video)} />
+          </div>
+        )}
 
         {/* Active playback position line */}
         {playheadPct !== null && (
@@ -849,6 +875,11 @@ const ThumbnailGridCard: React.FC<{
     const isPic = isPhoto(video.file as any) || isPhoto(video.name);
     const dateTakenMs = getEffectiveDateTakenMs(video, details);
     const isIncluded = !video.excluded;
+    const watchStatus = useWatchStatus(video);
+    const handleRewatch = () => {
+      startOverByHand(video);
+      onSelect(video);
+    };
 
     const handleCardClick = (e: React.MouseEvent) => {
       if (actionCtx.explorerMode && actionCtx.onExplorerClick) {
@@ -929,6 +960,8 @@ const ThumbnailGridCard: React.FC<{
         });
       }
 
+      extraActions.push(...watchedMenuActions(targetVids));
+
       openContextMenu(e, {
         type: "file",
         path: normalizeContextPathForDisplay(getMediaFullNormalizedPath(video)),
@@ -978,7 +1011,10 @@ const ThumbnailGridCard: React.FC<{
         }
       >
         <div className="relative aspect-video w-full overflow-hidden border-b border-zinc-800/70 shrink-0">
-          <MediaThumbnail video={video} className="w-full h-full" />
+          <MediaThumbnail
+            video={video}
+            className={`w-full h-full ${watchStatus === "watched" ? "grayscale opacity-45" : ""}`}
+          />
 
           {actionCtx.showCheckboxes && (
             <button
@@ -1041,6 +1077,12 @@ const ThumbnailGridCard: React.FC<{
               <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
             </button>
           </div>
+
+          {watchStatus === "watched" && (
+            <span className="absolute bottom-1 left-1 z-10 flex">
+              <WatchedMark size="small" onRewatch={handleRewatch} />
+            </span>
+          )}
 
           <span className="absolute bottom-1 right-1 px-1.5 py-0.5 rounded bg-black/80 text-[10px] font-mono text-zinc-200 tabular-nums pointer-events-none">
             {isPic ? "PHOTO" : formatDuration(video.duration || 0)}
@@ -1108,6 +1150,11 @@ const DetailedMediaRow: React.FC<{
     // Maintain natural 16:9 aspect ratio on preview thumbnails (never stretch!)
     const thumbH = Math.max(28, Math.round(thumbWidth * (9 / 16)));
     const isIncluded = !video.excluded;
+    const watchStatus = useWatchStatus(video);
+    const handleRewatch = () => {
+      startOverByHand(video);
+      onSelect(video);
+    };
 
     const handleRowClick = (e: React.MouseEvent) => {
       if (actionCtx.explorerMode && actionCtx.onExplorerClick) {
@@ -1188,6 +1235,8 @@ const DetailedMediaRow: React.FC<{
         });
       }
 
+      extraActions.push(...watchedMenuActions(targetVids));
+
       openContextMenu(e, {
         type: "file",
         path: normalizeContextPathForDisplay(getMediaFullNormalizedPath(video)),
@@ -1250,13 +1299,18 @@ const DetailedMediaRow: React.FC<{
             style={{ width: `${thumbWidth}px`, height: `${thumbH}px` }}
             className="shrink-0 rounded overflow-hidden border border-zinc-800 mt-0.5"
           >
-            <MediaThumbnail video={video} className="w-full h-full" compact />
+            <MediaThumbnail
+              video={video}
+              className={`w-full h-full ${watchStatus === "watched" ? "grayscale opacity-45" : ""}`}
+              compact
+            />
           </div>
           <div className="flex-1 min-w-0 space-y-1">
             <div className="flex items-start justify-between gap-2">
               <div className="text-xs font-medium text-zinc-100 group-hover:text-white whitespace-normal break-words [overflow-wrap:anywhere] leading-snug">
                 {video.name}
               </div>
+              {watchStatus === "watched" && <WatchedMark size="small" onRewatch={handleRewatch} />}
               {isSelected && (
                 <span className="shrink-0 px-1.5 py-0.5 rounded bg-amber-500 text-black text-[9px] font-mono font-bold uppercase">
                   {isCurrentlyPlaying ? "Playing" : "Selected"}
@@ -1372,7 +1426,11 @@ const DetailedMediaRow: React.FC<{
           style={{ width: `${thumbWidth}px`, height: `${thumbH}px` }}
           className="shrink-0 rounded overflow-hidden border border-zinc-800"
         >
-          <MediaThumbnail video={video} className="w-full h-full" compact />
+          <MediaThumbnail
+              video={video}
+              className={`w-full h-full ${watchStatus === "watched" ? "grayscale opacity-45" : ""}`}
+              compact
+            />
         </div>
 
         <div className="min-w-0 space-y-1">
@@ -1386,6 +1444,7 @@ const DetailedMediaRow: React.FC<{
                 <span>LAST VIEWED</span>
               </span>
             )}
+            {watchStatus === "watched" && <WatchedMark size="small" onRewatch={handleRewatch} />}
             {!isIncluded && (
               <span className="shrink-0 px-1.5 py-0.5 rounded bg-red-950/75 border border-red-800/60 text-red-300 text-[9px] font-mono font-bold uppercase">
                 Excluded
@@ -1517,6 +1576,11 @@ const FilmstripMediaRow: React.FC<{
     const gpsText = getEffectiveLocationText(video, details);
     const folderPath = formatWindowsPath(getMediaFolderPath(video));
     const isIncluded = !video.excluded;
+    const watchStatus = useWatchStatus(video);
+    const handleRewatch = () => {
+      startOverByHand(video);
+      onSelect(video);
+    };
 
     const handleCardClick = (e: React.MouseEvent) => {
       if (actionCtx.explorerMode && actionCtx.onExplorerClick) {
@@ -1595,6 +1659,8 @@ const FilmstripMediaRow: React.FC<{
         });
       }
 
+      extraActions.push(...watchedMenuActions(targetVids));
+
       openContextMenu(e, {
         type: "file",
         path: normalizeContextPathForDisplay(getMediaFullNormalizedPath(video)),
@@ -1669,7 +1735,11 @@ const FilmstripMediaRow: React.FC<{
             }
           >
             <div className="flex items-start gap-2 flex-wrap">
-              <span className="text-xs font-semibold text-zinc-100 hover:text-white whitespace-normal break-words [overflow-wrap:anywhere] leading-snug">
+              <span
+                className={`text-xs font-semibold hover:text-white whitespace-normal break-words [overflow-wrap:anywhere] leading-snug ${
+                  watchStatus === "watched" ? "text-zinc-500" : "text-zinc-100"
+                }`}
+              >
                 {video.name}
               </span>
               {isLastViewed && (
@@ -1738,10 +1808,18 @@ const FilmstripMediaRow: React.FC<{
                 onSelect(video, 0);
               }}
               className="flex items-center gap-1 px-2.5 py-1 rounded-md bg-blue-600/85 hover:bg-blue-500 text-white text-[11px] font-medium cursor-pointer transition-colors"
-              title="Play, from where you left off if there is a saved position"
+              title={
+                watchStatus === "rerun"
+                  ? "You have finished this one and are watching it again. Plays from where you left off."
+                  : "Play, from where you left off if there is a saved position"
+              }
             >
-              <Play className="w-3 h-3 fill-current" />
-              <span>Play</span>
+              {watchStatus === "rerun" ? (
+                <RotateCcw className="w-3 h-3" />
+              ) : (
+                <Play className="w-3 h-3 fill-current" />
+              )}
+              <span>{watchStatus === "rerun" ? "Rerun" : "Play"}</span>
             </button>
           </div>
         </div>
@@ -1756,6 +1834,7 @@ const FilmstripMediaRow: React.FC<{
           previewCurrentTime={previewCurrentTime}
           previewDuration={previewDuration}
           onResume={(vid) => onSelect(vid, 0)}
+          onRewatch={handleRewatch}
           onSeekClick={(vid, frac) => {
             if (actionCtx.explorerMode && actionCtx.onPreviewVideo) {
               actionCtx.onPreviewVideo(vid, frac);
@@ -1781,7 +1860,6 @@ export default function AlbumDirectoryBrowser({
   videos,
   activePlayingVideo,
   onSelectMedia,
-  onSwitchToPlayback,
   variant = "player",
   explorerMode = false,
   includePhotos = false,
@@ -1804,6 +1882,7 @@ export default function AlbumDirectoryBrowser({
   minScrubThumbnailSize = 30,
   onChangeMinScrubThumbnailSize,
   authorizedDrives,
+  cinema,
 }: AlbumDirectoryBrowserProps) {
   const surfaceWin = useSurfaceWindow();
   const effectiveVisible = isActive !== undefined ? isActive : isVisible;
@@ -1816,6 +1895,7 @@ export default function AlbumDirectoryBrowser({
   const [viewMode, setViewMode] = useState<BrowserViewMode>(
     () => initialSnap?.viewMode ?? getSavedViewMode(variant),
   );
+  const isCinema = viewMode === "cinema" && cinema !== undefined;
 
   const [gridThumbSize, setGridThumbSize] = useState<number>(() => {
     const fallback = isSidebar ? 124 : 210;
@@ -2320,6 +2400,7 @@ export default function AlbumDirectoryBrowser({
 
   // Filtered + Sorted media list
   const visibleMedia = useMemo(() => {
+    if (isCinema) return NO_MEDIA;
     let list = [...scopedBaseMedia];
 
     // Media type filter
@@ -2492,7 +2573,7 @@ export default function AlbumDirectoryBrowser({
     });
 
     return list;
-  }, [scopedBaseMedia, filters, searchValue, sortBy, sortAsc, detailsTick]);
+  }, [isCinema, scopedBaseMedia, filters, searchValue, sortBy, sortAsc, detailsTick]);
 
   const handleSortHeaderClick = useCallback(
     (field: SortBy) => {
@@ -3309,9 +3390,13 @@ export default function AlbumDirectoryBrowser({
             </div>
             <div className="text-[10px] font-mono text-zinc-400 flex items-center gap-1.5 flex-wrap">
               <span>{explorerMode ? "Folders Explorer" : "Unstitched Library"}</span>
-              <span aria-hidden="true">·</span>
-              <span className="tabular-nums">{visibleMedia.length} shown</span>
-              {showIncludeControls && (
+              {!isCinema && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="tabular-nums">{visibleMedia.length} shown</span>
+                </>
+              )}
+              {showIncludeControls && !isCinema && (
                 <>
                   <span aria-hidden="true">·</span>
                   <span className="text-emerald-400 tabular-nums">
@@ -3319,7 +3404,7 @@ export default function AlbumDirectoryBrowser({
                   </span>
                 </>
               )}
-              {visibleMedia.length !== scopedBaseMedia.length && (
+              {!isCinema && visibleMedia.length !== scopedBaseMedia.length && (
                 <span className="text-zinc-500 tabular-nums">
                   (of {scopedBaseMedia.length})
                 </span>
@@ -3354,17 +3439,6 @@ export default function AlbumDirectoryBrowser({
             >
               <ListChecks className="w-3 h-3 text-blue-400" />
               <span>Queue ({exportQueueSnapshot.items.length})</span>
-            </button>
-          )}
-          {!isSidebar && onSwitchToPlayback && activePlayingVideo && (
-            <button
-              type="button"
-              onClick={onSwitchToPlayback}
-              className="flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-blue-600 hover:bg-blue-500 text-white text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors"
-              title="Return to active media playback"
-            >
-              <Play className="w-3 h-3 fill-current" />
-              <span>Now Playing</span>
             </button>
           )}
           {onTogglePhotos && (
@@ -3427,12 +3501,33 @@ export default function AlbumDirectoryBrowser({
               <Film className="w-3.5 h-3.5 shrink-0" />
               {!isSidebar && <span>Filmstrip</span>}
             </button>
+            {cinema && (
+              <button
+                type="button"
+                onClick={() => setViewMode("cinema")}
+                className={`flex items-center gap-1 px-2 py-1 rounded text-[11px] font-mono cursor-pointer transition-colors ${
+                  viewMode === "cinema"
+                    ? "bg-zinc-800 text-white font-semibold"
+                    : "text-zinc-500 hover:text-zinc-300"
+                }`}
+                title="Album Cinema: the TV shows, movies and vacations of this album on a big screen"
+              >
+                <Clapperboard className="w-3.5 h-3.5 shrink-0" />
+                <span>Album Cinema</span>
+              </button>
+            )}
           </div>
         </div>
       </div>
 
+      {isCinema && (
+        <CinemaView isAlbumOnly album={album} videos={videos} isActive={effectiveVisible} {...cinema} />
+      )}
+
       {/* Multi-Drive Selector Pills + Search + Sort + Filters */}
-      <div className="px-3 py-2 border-b border-zinc-800/70 bg-zinc-950 flex flex-col gap-2 shrink-0">
+      <div className={`px-3 py-2 border-b border-zinc-800/70 bg-zinc-950 flex-col gap-2 shrink-0 ${
+          isCinema ? "hidden" : "flex"
+        }`}>
         {driveKeys.length > 0 && (
           <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
             <button
@@ -3826,7 +3921,7 @@ export default function AlbumDirectoryBrowser({
 
       {/* Main Split: Folder Tree + Media Content */}
       <div
-        className={`flex-1 min-h-0 flex ${
+        className={`flex-1 min-h-0 ${isCinema ? "hidden" : "flex"} ${
           isSidebar ? "flex-col" : "flex-row"
         } overflow-hidden`}
       >
@@ -4314,6 +4409,18 @@ export default function AlbumDirectoryBrowser({
               >
                 <div
                   className="flex-1 bg-black flex items-center justify-center overflow-hidden relative min-h-0 cursor-pointer"
+                  onContextMenu={(e) =>
+                    openContextMenu(e, {
+                      type: "file",
+                      path: normalizeContextPathForDisplay(getMediaFullNormalizedPath(activePreviewVideo)),
+                      name: activePreviewVideo.name,
+                      mediaType: isPhoto(activePreviewVideo.file as any) ? "photo" : "video",
+                      video: activePreviewVideo,
+                      albumId: album?.id,
+                      flagOffsetSec: previewVideoRef.current?.currentTime,
+                      sourceView: "album-browser-preview",
+                    })
+                  }
                   onClick={() => {
                     if (!isPhoto(activePreviewVideo.file as any) && previewVideoRef.current) {
                       if (previewVideoRef.current.paused) previewVideoRef.current.play().catch(() => {});

@@ -3,6 +3,7 @@ import { AlertTriangle, ExternalLink, Pause, Play, Volume2, VolumeX, X } from "l
 import { formatDuration } from "../utils";
 import { usePlayerAudioSync } from "../utils/playerAudioSync";
 import { useSurfaceWindow } from "../multiscreen/surfaceContext";
+import { usePlayerLocked } from "../playerLock";
 import { MediaMirrorCanvas } from "./MediaMirrorCanvas";
 import {
   getMapPreviewVideo,
@@ -102,7 +103,8 @@ export const MapPreviewVideo: React.FC = () => {
 export const MapPreviewOverlay: React.FC<{ player: PreviewPlayer }> = ({ player }) => {
   const isFullscreen = useIsWindowFullscreen(useSurfaceWindow());
   const { video, isPhoto, stillUrl, players, hasFrame, failed } = useMapPreview();
-  if (!video || !players[player]) return null;
+  const isLocked = usePlayerLocked(player);
+  if (!video || !players[player] || isLocked) return null;
   const isClip = !isPhoto && !failed;
   return (
     <div

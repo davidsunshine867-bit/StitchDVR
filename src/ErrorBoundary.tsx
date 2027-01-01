@@ -1,6 +1,7 @@
 import React, { ErrorInfo, ReactNode } from 'react';
 import { AlertTriangle, Copy } from 'lucide-react';
 import { safeCopyToClipboard } from './utils';
+import { reportDiagnostic } from './diagnostics';
 
 interface Props {
   children: ReactNode;
@@ -29,6 +30,11 @@ export class ErrorBoundary extends React.Component<Props, State> {
     // @ts-ignore
     this.setState({ errorInfo });
     console.error('Uncaught error:', error, errorInfo);
+    // Without this the log ends with "Reload Application" and does not say what went wrong
+    reportDiagnostic('ERROR', 'GLOBAL', `[APP-CRASH] ${error?.message}`, {
+      stack: String(error?.stack || '').slice(0, 3000),
+      componentStack: String(errorInfo?.componentStack || '').slice(0, 2000),
+    });
   }
 
   public render() {

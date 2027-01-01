@@ -187,8 +187,43 @@ function parseGenericTimestamp(raw: string): number | null {
   return null;
 }
 
+/**
+ * Some files repeat a line: the same cue twice, or (YouTube's automatic captions) each cue starting with the
+ * line that is already on screen. Shown together with the older lines, that looks like double captions.
+ */
+function removeRepeatedLines(cues: SubtitleCue[]): SubtitleCue[] {
+  const out: SubtitleCue[] = [];
+  // Last line of the text as it was in the file, before repeats were taken out
+  let prevLastLine = "";
+  for (const cue of cues) {
+    const prev = out[out.length - 1];
+    const lastLine = cue.lines[cue.lines.length - 1] ?? "";
+    if (prev && cue.startSec <= prev.endSec + 0.06) {
+      const samePlace = JSON.stringify(cue.position) === JSON.stringify(prev.position);
+      if (samePlace && cue.text === prev.text) {
+        prev.endSec = Math.max(prev.endSec, cue.endSec);
+        prevLastLine = lastLine;
+        continue;
+      }
+      if (cue.id.startsWith("vtt-") && samePlace && cue.lines[0] === prevLastLine) {
+        const rest = cue.lines.slice(1);
+        prevLastLine = lastLine;
+        if (rest.length === 0) {
+          prev.endSec = Math.max(prev.endSec, cue.endSec);
+          continue;
+        }
+        out.push({ ...cue, lines: rest, text: rest.join("\n") });
+        continue;
+      }
+    }
+    prevLastLine = lastLine;
+    out.push({ ...cue });
+  }
+  return out;
+}
+
 function finalizeCueList(cues: SubtitleCue[]): SubtitleCue[] {
-  return cues
+  const sorted = cues
     .filter((c) => c.text.length > 0 && Number.isFinite(c.startSec) && Number.isFinite(c.endSec))
     .map((c) => ({
       ...c,
@@ -196,6 +231,7 @@ function finalizeCueList(cues: SubtitleCue[]): SubtitleCue[] {
       endSec: Math.max(c.startSec + 0.15, c.endSec),
     }))
     .sort((a, b) => a.startSec - b.startSec || a.rawIndex - b.rawIndex);
+  return removeRepeatedLines(sorted);
 }
 
 export function detectSubtitleFormat(fileName: string, content: string): SubtitleFormat {

@@ -242,6 +242,9 @@ export function parseAdvancedInfoSize(saved: string | null): AdvancedInfoSize {
   return { w: ADVANCED_INFO_DEFAULT_WIDTH, h: null, v: 2 };
 }
 
+/** Files whose camera was looked for since the start of the program. */
+const cameraReadFor = new Set<string>();
+
 export interface AdvancedInfoPanelProps {
   video: VideoFile | null;
   mode: "hud" | "modal";
@@ -336,12 +339,21 @@ export const AdvancedInfoPanel: React.FC<AdvancedInfoPanelProps> = ({
     [video],
   );
 
+  const [isReadingCamera, setIsReadingCamera] = useState(false);
+
   // Request media details (resolution, codec, bitrate, fps, camera) when panel opens
   useEffect(() => {
     if (!video) return;
     const cached = getCachedMediaDetails(video);
-    if (!cached || (!cached.width && !cached.height)) {
-      void requestMediaFileDetails(video, true)
+    // Details saved by an earlier version can be without the camera, so those are read once more.
+    const key = `${video.name}|${video.size || 0}`;
+    const isCameraMissing = !cached?.cameraModel && !video.cameraModel && !cameraReadFor.has(key);
+    if (isCameraMissing) cameraReadFor.add(key);
+    setIsReadingCamera(isCameraMissing);
+    let isOld = false;
+    if (!cached || (!cached.width && !cached.height) || isCameraMissing) {
+      void requestMediaFileDetails(video, true, isCameraMissing)
+        .finally(() => !isOld && setIsReadingCamera(false))
         .then(() => setDetailsTick((n) => n + 1))
         .catch(() => undefined);
     }
@@ -359,6 +371,7 @@ export const AdvancedInfoPanel: React.FC<AdvancedInfoPanelProps> = ({
     window.addEventListener(RERUN_GPS_INFERENCE_EVENT, onOverrideOrRerun);
     setEditingTimeField(null);
     return () => {
+      isOld = true;
       window.removeEventListener(MEDIA_DETAILS_UPDATED_EVENT, onUpdated);
       window.removeEventListener(MANUAL_GPS_OVERRIDES_UPDATED_EVENT, onOverrideOrRerun);
       window.removeEventListener(RERUN_GPS_INFERENCE_EVENT, onOverrideOrRerun);
@@ -1060,7 +1073,7 @@ export const AdvancedInfoPanel: React.FC<AdvancedInfoPanelProps> = ({
                 </div>
               </div>
 
-              {cameraInfo && (cameraInfo.model || cameraInfo.type !== "Unknown") && (
+              {cameraInfo && (
                 <div className="space-y-1">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[9.5px] uppercase tracking-wide text-zinc-500 font-semibold">
@@ -1074,16 +1087,14 @@ export const AdvancedInfoPanel: React.FC<AdvancedInfoPanelProps> = ({
                       {cameraInfo.type}
                     </span>
                   </div>
-                  {cameraInfo.model && (
-                    <div>
-                      <span className="text-[9.5px] uppercase tracking-wide text-zinc-500 font-semibold block">
-                        Camera / Device
-                      </span>
-                      <span className="text-[11px] font-mono text-zinc-200 break-words">
-                        {cameraInfo.model}
-                      </span>
-                    </div>
-                  )}
+                  <div>
+                    <span className="text-[9.5px] uppercase tracking-wide text-zinc-500 font-semibold block">
+                      Camera
+                    </span>
+                    <span className={`text-[11px] font-mono break-words ${cameraInfo.model ? "text-zinc-200" : "text-zinc-500"}`}>
+                      {cameraInfo.model || (isReadingCamera ? "Reading..." : "Not saved in this file")}
+                    </span>
+                  </div>
                 </div>
               )}
 

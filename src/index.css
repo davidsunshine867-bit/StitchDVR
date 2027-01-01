@@ -1490,3 +1490,24 @@ html.stitch-modal-cursor-visible .stitch-force-cursor *,
 
 
 
+/* A blur over the video takes it off its own graphics card layer, and with that ends RTX VSR.
+   See cleanVideoLayer.ts */
+.clean-video-layer [data-player-surface],
+.clean-video-layer [data-player-surface] * {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+/* A screen that gets ready in the background. See readyViews/ReadyView.tsx */
+.ready-view-preparing {
+  position: absolute;
+  inset: 0;
+  z-index: -10;
+  overflow: hidden;
+  pointer-events: none;
+}
+.ready-view-preparing,
+.ready-view-preparing * {
+  visibility: hidden !important;
+  animation-play-state: paused !important;
+}

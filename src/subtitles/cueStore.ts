@@ -8,6 +8,7 @@ import {
   guessSubtitleLanguage,
   parseSubtitleFile,
 } from "./parsers";
+import { CLEAN_LOOKS, COVER_LOOKS } from "./stylePresets";
 import { decodeSubtitleBytes } from "./textDecoding";
 import type {
   AudioTrackInfo,
@@ -17,7 +18,6 @@ import type {
   DetachedCaptionsSyncPayload,
   EmbeddedSubtitleMeta,
   SubtitleCue,
-  SubtitleDisplayMode,
   SubtitleHoldMode,
   SubtitlePositionOverride,
   SubtitleStyleConfig,
@@ -34,13 +34,8 @@ export const SUBTITLE_SETTINGS_EVENT = "stitch-subtitle-settings-changed";
 export const DEFAULT_SUBTITLE_STYLE: SubtitleStyleConfig = {
   fontFamily: '"Inter", "Segoe UI", system-ui, sans-serif',
   fontSizePx: 28,
-  fontWeight: 700,
   fauxStrokePx: 0.25,
-  italic: false,
   textTransform: "none",
-  textColor: "#FFFFFF",
-  textOpacity: 1,
-  overlayHistoryOpacity: 0.8,
   shadowEnabled: true,
   shadowLayers: 3,
   shadowOffsetX: 0,
@@ -54,16 +49,9 @@ export const DEFAULT_SUBTITLE_STYLE: SubtitleStyleConfig = {
   strokeEnabled: true,
   strokeWidth: 1.4,
   strokeColor: "#000000",
-  bgEnabled: false,
-  bgColor: "#09090B",
-  bgOpacity: 0.68,
-  bgPaddingX: 16,
-  bgPaddingY: 7,
-  bgBorderRadius: 10,
   lineHeight: 1.32,
-  maxWidthPct: 82,
+  maxWidthPct: 68,
   edgeFadeMs: 140,
-  chatMaxLines: 4,
   chatHistoryLines: 2,
   chatFutureLines: 1,
   chatBgEnabled: true,
@@ -92,32 +80,107 @@ export const DEFAULT_SUBTITLE_STYLE: SubtitleStyleConfig = {
   chatFutureItalic: true,
   chatShowTimestamps: true,
   chatShowSpeakers: true,
-  chatAutoScroll: true,
+  chatAlign: "center",
+  chatFitWidth: false,
+  chatAutoHide: false,
+  chatSpeakerColor: "",
+  coverEnabled: false,
+  coverShape: "soft",
+  coverColor: "#000000",
+  coverOpacity: 0.3,
+  coverBlurPx: 26,
+  coverFeatherPx: 26,
+  coverPadX: 40,
+  coverPadY: 18,
+  coverMinWidthPct: 50,
 };
 
-export const BUILT_IN_STYLE_PRESETS: SubtitleStylePreset[] = [
-  {
-    id: "cinema-clean",
-    name: "Cinema Clean",
-    builtIn: true,
-    style: { ...DEFAULT_SUBTITLE_STYLE },
-  },
+export const MIN_CAPTION_SCALE = 0.1;
+export const MAX_CAPTION_SCALE = 100;
+export const MIN_SUBTITLE_DELAY_MS = -3600000;
+export const MAX_SUBTITLE_DELAY_MS = 3600000;
+export const MIN_DURATION_BIAS = -50;
+export const MAX_DURATION_BIAS = 100;
+
+export function clampCaptionScale(scale: number): number {
+  if (!Number.isFinite(scale)) return 1;
+  return Math.round(Math.max(MIN_CAPTION_SCALE, Math.min(MAX_CAPTION_SCALE, scale)) * 100) / 100;
+}
+
+export function clampSubtitleDelayMs(ms: number): number {
+  if (!Number.isFinite(ms)) return 0;
+  return Math.round(Math.max(MIN_SUBTITLE_DELAY_MS, Math.min(MAX_SUBTITLE_DELAY_MS, ms)));
+}
+
+export function clampDurationBias(bias: number): number {
+  if (!Number.isFinite(bias)) return 0;
+  return Math.round(Math.max(MIN_DURATION_BIAS, Math.min(MAX_DURATION_BIAS, bias)) * 100) / 100;
+}
+
+/** Outlines, shadows and margins grow with the text, but slower, so huge captions stay crisp. */
+function effectScale(scale: number): number {
+  return scale > 1 ? Math.min(6, Math.sqrt(scale)) : 1;
+}
+
+/** Layer behind the caption box that hides captions which are part of the picture. */
+export function buildCoverStyle(style: SubtitleStyleConfig, scale = 1): React.CSSProperties | null {
+  if (!style.coverEnabled) return null;
+  const k = effectScale(scale);
+  const shape = style.coverShape ?? "soft";
+  const blur = Math.max(0, Math.min(80, style.coverBlurPx ?? 26));
+  const feather = Math.round(Math.max(0, style.coverFeatherPx ?? 26));
+  const padX = Math.round((style.coverPadX ?? 40) * k);
+  const padY = Math.round((style.coverPadY ?? 18) * k);
+  const minWidth = Math.max(0, Math.min(100, style.coverMinWidthPct ?? 50));
+  const filter = blur > 0 ? `blur(${blur}px)` : undefined;
+  const down = `linear-gradient(to bottom, transparent, #000 ${feather}px, #000 calc(100% - ${feather}px), transparent)`;
+  const across = `linear-gradient(to right, transparent, #000 ${feather * 2}px, #000 calc(100% - ${feather * 2}px), transparent)`;
+  const mask = shape === "pill" || feather === 0 ? undefined : shape === "band" ? down : `${across}, ${down}`;
+  // The faded edge must lie outside the text
+  const edgeY = mask ? Math.max(padY, feather) : padY;
+  const edgeX = mask && shape === "soft" ? Math.max(padX, feather * 2) : padX;
+  return {
+    position: "absolute",
+    top: `-${edgeY}px`,
+    bottom: `-${edgeY}px`,
+    left: "50%",
+    // cqw = 1% of the video area, see the container on the stage
+    width: shape === "band" ? "250cqw" : `max(calc(100% + ${edgeX * 2}px), ${minWidth}cqw)`,
+    transform: "translateX(-50%)",
+    pointerEvents: "none",
+    backgroundColor: hexToRgba(style.coverColor ?? "#000000", style.coverOpacity ?? 0.3),
+    backdropFilter: filter,
+    WebkitBackdropFilter: filter,
+    borderRadius: shape === "pill" ? "999px" : undefined,
+    maskImage: mask,
+    WebkitMaskImage: mask,
+    maskComposite: "intersect",
+  };
+}
+
+const PLAIN_LINES: Partial<SubtitleStyleConfig> = {
+  chatHistoryColor: "#E4E4E7",
+  chatFutureColor: "#A1A1AA",
+  chatFutureItalic: false,
+  chatBgEnabled: false,
+};
+
+const ORIGINAL_PRESETS: SubtitleStylePreset[] = [
+  { id: "cinema-clean", name: "Classic", builtIn: true, style: { ...DEFAULT_SUBTITLE_STYLE } },
   {
     id: "broadcast-box",
     name: "Broadcast Box",
     builtIn: true,
     style: {
       ...DEFAULT_SUBTITLE_STYLE,
+      ...PLAIN_LINES,
       fontFamily: '"JetBrains Mono", "Consolas", ui-monospace, monospace',
-      fontSizePx: 22,
-      fontWeight: 600,
-      bgColor: "#000000",
-      bgOpacity: 0.88,
-      bgBorderRadius: 2,
-      bgPaddingX: 14,
-      bgPaddingY: 6,
+      chatCurrentFontWeight: 600,
+      chatBgEnabled: true,
+      chatBgColor: "#000000",
+      chatBgOpacity: 0.88,
+      chatBorderRadius: 2,
       shadowEnabled: false,
-      glowEnabled: false,
     },
   },
   {
@@ -126,16 +189,10 @@ export const BUILT_IN_STYLE_PRESETS: SubtitleStylePreset[] = [
     builtIn: true,
     style: {
       ...DEFAULT_SUBTITLE_STYLE,
-      bgEnabled: false,
-      fontSizePx: 30,
-      fontWeight: 700,
-      strokeEnabled: true,
+      ...PLAIN_LINES,
       strokeWidth: 2.2,
-      strokeColor: "#000000",
       fauxStrokePx: 0.8,
-      shadowEnabled: true,
       shadowLayers: 2,
-      shadowOffsetY: 2,
       shadowBlur: 5,
     },
   },
@@ -145,48 +202,150 @@ export const BUILT_IN_STYLE_PRESETS: SubtitleStylePreset[] = [
     builtIn: true,
     style: {
       ...DEFAULT_SUBTITLE_STYLE,
-      bgColor: "#020617",
-      bgOpacity: 0.48,
-      bgBorderRadius: 16,
-      textColor: "#E0F2FE",
+      ...PLAIN_LINES,
+      chatCurrentColor: "#E0F2FE",
+      chatHistoryColor: "#7DD3FC",
+      chatFutureColor: "#38BDF8",
       glowEnabled: true,
       glowRadius: 16,
       glowColor: "#0EA5E9",
       glowIntensity: 0.85,
-      shadowEnabled: true,
       shadowLayers: 1,
       shadowBlur: 4,
     },
   },
   {
     id: "high-contrast-pill",
-    name: "High-Contrast Amber Pill",
+    name: "High-Contrast Amber",
     builtIn: true,
     style: {
       ...DEFAULT_SUBTITLE_STYLE,
-      fontWeight: 800,
-      fontSizePx: 27,
-      textColor: "#FDE047",
-      bgEnabled: true,
-      bgColor: "#000000",
-      bgOpacity: 0.86,
-      bgPaddingX: 22,
-      bgPaddingY: 9,
-      bgBorderRadius: 36,
-      shadowEnabled: true,
+      ...PLAIN_LINES,
+      chatCurrentColor: "#FDE047",
+      chatHistoryColor: "#EAB308",
+      chatCurrentFontWeight: 800,
+      chatBgEnabled: true,
+      chatBgColor: "#000000",
+      chatBgOpacity: 0.86,
+      chatPaddingX: 22,
+      chatPaddingY: 9,
+      chatBorderRadius: 36,
       shadowLayers: 2,
-      strokeEnabled: true,
       strokeWidth: 1,
-      strokeColor: "#000000",
     },
   },
 ];
 
-const CURRENT_DEFAULTS_REVISION = 2;
+/** All 99 looks: the five original ones, then the rest of the clean ones, then those that cover captions. */
+export const BUILT_IN_STYLE_PRESETS: SubtitleStylePreset[] = [
+  ...ORIGINAL_PRESETS.map((p) => ({ ...p, group: "clean" as const })),
+  ...[...CLEAN_LOOKS, ...COVER_LOOKS].map(({ id, name, group, look }) => ({
+    id,
+    name,
+    group,
+    builtIn: true,
+    style: { ...DEFAULT_SUBTITLE_STYLE, ...look },
+  })),
+];
+
+const STYLE_KEYS = Object.keys(DEFAULT_SUBTITLE_STYLE) as Array<keyof SubtitleStyleConfig>;
+
+export function findStylePreset(
+  settings: Pick<SubtitleWorkstationSettings, "customPresets">,
+  id: string | null,
+): SubtitleStylePreset | null {
+  if (!id) return null;
+  return [...settings.customPresets, ...BUILT_IN_STYLE_PRESETS].find((p) => p.id === id) || null;
+}
+
+/** True when something was changed since this preset was chosen. */
+export function isPresetAdjusted(
+  current: SubtitleStyleConfig,
+  scale: number,
+  preset: SubtitleStylePreset,
+): boolean {
+  if (preset.scale !== undefined && Math.abs(preset.scale - scale) > 0.005) return true;
+  const plain = applyStylePreset(current, preset);
+  return STYLE_KEYS.some((key) => current[key] !== plain[key]);
+}
+
+/** A look changes colors, font and effects. How many lines there are, and where, stays as the user set it. */
+export function applyStylePreset(
+  current: SubtitleStyleConfig,
+  preset: SubtitleStylePreset,
+): SubtitleStyleConfig {
+  if (!preset.builtIn) return { ...DEFAULT_SUBTITLE_STYLE, ...preset.style };
+  const { chatHistoryLines, chatFutureLines, chatShowTimestamps, chatShowSpeakers } = current;
+  const { chatFadeOlderHistory, chatAlign, chatFitWidth, chatAutoHide } = current;
+  const { fontSizePx, maxWidthPct, lineHeight, edgeFadeMs, chatLineGapPx } = current;
+  const { chatHistorySizeScale, chatCurrentSizeScale, chatFutureSizeScale } = current;
+  return {
+    ...preset.style,
+    chatHistoryLines, chatFutureLines, chatShowTimestamps, chatShowSpeakers,
+    chatFadeOlderHistory, chatAlign, chatFitWidth, chatAutoHide,
+    fontSizePx, maxWidthPct, lineHeight, edgeFadeMs, chatLineGapPx,
+    chatHistorySizeScale, chatCurrentSizeScale, chatFutureSizeScale,
+  };
+}
+
+const CURRENT_DEFAULTS_REVISION = 3;
+
+/** Style fields that only the former Overlay mode had. */
+interface FormerOverlayStyle {
+  textColor?: string;
+  textOpacity?: number;
+  overlayHistoryOpacity?: number;
+  fontWeight?: number;
+  italic?: boolean;
+  bgEnabled?: boolean;
+  bgColor?: string;
+  bgOpacity?: number;
+  bgPaddingX?: number;
+  bgPaddingY?: number;
+  bgBorderRadius?: number;
+}
+
+/** Until 1.1.56 there were two modes with separate settings. Whoever used Overlay keeps the look they had. */
+function fromOverlayStyle(
+  style: Partial<SubtitleStyleConfig> & FormerOverlayStyle,
+  keepCount: number,
+): SubtitleStyleConfig {
+  const color = style.textColor ?? "#FFFFFF";
+  const weight = style.fontWeight ?? 700;
+  const italic = Boolean(style.italic);
+  return {
+    ...DEFAULT_SUBTITLE_STYLE,
+    ...style,
+    maxWidthPct: style.maxWidthPct ?? 82,
+    chatHistoryLines: keepCount,
+    chatFutureLines: 0,
+    chatAutoHide: true,
+    chatFitWidth: true,
+    chatShowTimestamps: false,
+    chatShowSpeakers: true,
+    chatSpeakerColor: "#FCD34D",
+    chatCurrentColor: color,
+    chatCurrentOpacity: style.textOpacity ?? 1,
+    chatCurrentSizeScale: 1,
+    chatCurrentFontWeight: weight,
+    chatCurrentItalic: italic,
+    chatHistoryColor: color,
+    chatHistoryOpacity: style.overlayHistoryOpacity ?? 0.8,
+    chatHistorySizeScale: 0.88,
+    chatHistoryFontWeight: weight,
+    chatHistoryItalic: italic,
+    chatBgEnabled: Boolean(style.bgEnabled),
+    chatBgColor: style.bgColor ?? "#09090B",
+    chatBgOpacity: style.bgOpacity ?? 0.68,
+    chatPaddingX: style.bgPaddingX ?? 16,
+    chatPaddingY: style.bgPaddingY ?? 7,
+    chatBorderRadius: style.bgBorderRadius ?? 10,
+  };
+}
 
 export const DEFAULT_WORKSTATION_SETTINGS: SubtitleWorkstationSettings = {
   enabled: true,
-  displayMode: "overlay",
+  displayMode: "chatlog",
   holdMode: "off",
   preferredLanguage: "en",
   autoDiscoverLocal: true,
@@ -194,13 +353,12 @@ export const DEFAULT_WORKSTATION_SETTINGS: SubtitleWorkstationSettings = {
   subtitleDelayMs: 0,
   audioDelayMs: 0,
   subtitleDurationScaleBias: 2,
-  overlayScrollDirection: "scroll-down",
-  overlayKeepCount: 1,
   chatScrollDirection: "scroll-up",
   defaultsRevision: CURRENT_DEFAULTS_REVISION,
   activeStyle: { ...DEFAULT_SUBTITLE_STYLE },
   activePresetId: "cinema-clean",
   customPresets: [],
+  recentPresetIds: [],
   positionOverrides: {},
 };
 
@@ -208,58 +366,58 @@ export function loadSubtitleSettings(): SubtitleWorkstationSettings {
   try {
     const raw = safeLocalStorage.getItem(STORAGE_KEY);
     if (!raw) return { ...DEFAULT_WORKSTATION_SETTINGS, activeStyle: { ...DEFAULT_SUBTITLE_STYLE } };
-    const parsed = JSON.parse(raw) as Partial<SubtitleWorkstationSettings>;
-    const needsRevisionUpgrade =
-      !Number.isFinite(parsed.defaultsRevision) ||
-      Number(parsed.defaultsRevision) < CURRENT_DEFAULTS_REVISION;
+    const parsed = JSON.parse(raw);
+    const revision = Number.isFinite(parsed.defaultsRevision) ? Number(parsed.defaultsRevision) : 0;
+    const customPresets: SubtitleStylePreset[] = Array.isArray(parsed.customPresets) ? parsed.customPresets : [];
+    let style = { ...DEFAULT_SUBTITLE_STYLE, ...(parsed.activeStyle || {}) } as SubtitleStyleConfig;
+    let bias = Number.isFinite(parsed.subtitleDurationScaleBias)
+      ? clampDurationBias(Number(parsed.subtitleDurationScaleBias))
+      : 2;
+    let direction = parsed.chatScrollDirection === "scroll-down" ? "scroll-down" : "scroll-up";
+    let presets = customPresets;
+    let activePresetId: string | null = parsed.activePresetId ?? null;
 
-    const mergedStyle: SubtitleStyleConfig = {
-      ...DEFAULT_SUBTITLE_STYLE,
-      ...(parsed.activeStyle || {}),
-    };
-
-    if (needsRevisionUpgrade) {
-      mergedStyle.bgEnabled = false;
-      if (!parsed.activePresetId || parsed.activePresetId === "cinema-clean") {
-        mergedStyle.fontSizePx = DEFAULT_SUBTITLE_STYLE.fontSizePx;
-        mergedStyle.fontWeight = DEFAULT_SUBTITLE_STYLE.fontWeight;
-        mergedStyle.fauxStrokePx = DEFAULT_SUBTITLE_STYLE.fauxStrokePx;
-        mergedStyle.strokeEnabled = DEFAULT_SUBTITLE_STYLE.strokeEnabled;
-        mergedStyle.strokeWidth = DEFAULT_SUBTITLE_STYLE.strokeWidth;
-        mergedStyle.strokeColor = DEFAULT_SUBTITLE_STYLE.strokeColor;
-        mergedStyle.shadowEnabled = DEFAULT_SUBTITLE_STYLE.shadowEnabled;
-        mergedStyle.shadowLayers = DEFAULT_SUBTITLE_STYLE.shadowLayers;
-        mergedStyle.shadowBlur = DEFAULT_SUBTITLE_STYLE.shadowBlur;
+    if (revision < 3) {
+      // Very old installs were put in Overlay without a background box
+      const usedOverlay = revision < 2 || parsed.displayMode === "overlay" || !parsed.displayMode;
+      const keep = Number.isFinite(parsed.overlayKeepCount)
+        ? Math.max(0, Math.min(5, Math.round(Number(parsed.overlayKeepCount))))
+        : 1;
+      const convert = (old: Partial<SubtitleStyleConfig>): SubtitleStyleConfig =>
+        usedOverlay
+          ? fromOverlayStyle(old, keep)
+          : // These lines were never wider than 68% whatever the setting said
+            { ...DEFAULT_SUBTITLE_STYLE, ...old, maxWidthPct: Math.min(68, old.maxWidthPct ?? 68) };
+      style = convert(
+        revision < 2 ? { ...(parsed.activeStyle || {}), bgEnabled: false } : parsed.activeStyle || {},
+      );
+      presets = customPresets.map((p) => ({ ...p, style: convert(p.style || {}) })).reverse();
+      if (usedOverlay) direction = parsed.overlayScrollDirection === "scroll-up" ? "scroll-up" : "scroll-down";
+      if (usedOverlay) activePresetId = null;
+      if (revision < 2) bias = 2;
+      // "Hold" and "Display Time" did the same thing twice; one setting is left
+      if (parsed.holdMode === "until-next") {
+        style = { ...style, chatAutoHide: false };
+      } else if (parsed.holdMode && parsed.holdMode !== "off") {
+        const factor = parseFloat(parsed.holdMode) * durationBiasToMultiplier(bias);
+        bias = Math.max(-3, Math.min(3, factor >= 1 ? (factor - 1) * 2 : (1 - 1 / factor) * 2));
       }
     }
 
     return {
       ...DEFAULT_WORKSTATION_SETTINGS,
       ...parsed,
-      displayMode: needsRevisionUpgrade
-        ? "overlay"
-        : parsed.displayMode || DEFAULT_WORKSTATION_SETTINGS.displayMode,
+      displayMode: parsed.displayMode === "detached" && revision >= 2 ? "detached" : "chatlog",
+      holdMode: "off",
       subtitleDelayMs: Number.isFinite(parsed.subtitleDelayMs) ? Number(parsed.subtitleDelayMs) : 0,
       audioDelayMs: Number.isFinite(parsed.audioDelayMs) ? Number(parsed.audioDelayMs) : 0,
-      subtitleDurationScaleBias: needsRevisionUpgrade
-        ? 2
-        : Number.isFinite(parsed.subtitleDurationScaleBias)
-          ? Math.max(-3, Math.min(3, Number(parsed.subtitleDurationScaleBias)))
-          : 2,
-      overlayScrollDirection: needsRevisionUpgrade
-        ? "scroll-down"
-        : parsed.overlayScrollDirection === "scroll-up"
-          ? "scroll-up"
-          : "scroll-down",
-      overlayKeepCount: needsRevisionUpgrade
-        ? 1
-        : Number.isFinite(parsed.overlayKeepCount)
-          ? Math.max(0, Math.min(5, Math.round(Number(parsed.overlayKeepCount))))
-          : 1,
-      chatScrollDirection: parsed.chatScrollDirection === "scroll-down" ? "scroll-down" : "scroll-up",
+      subtitleDurationScaleBias: bias,
+      chatScrollDirection: direction as SubtitleWorkstationSettings["chatScrollDirection"],
       defaultsRevision: CURRENT_DEFAULTS_REVISION,
-      activeStyle: mergedStyle,
-      customPresets: Array.isArray(parsed.customPresets) ? parsed.customPresets : [],
+      activeStyle: style,
+      activePresetId,
+      customPresets: presets,
+      recentPresetIds: Array.isArray(parsed.recentPresetIds) ? parsed.recentPresetIds : [],
       positionOverrides:
         parsed.positionOverrides && typeof parsed.positionOverrides === "object"
           ? parsed.positionOverrides
@@ -330,25 +488,25 @@ export function hexToRgba(hex: string, opacity: number): string {
   return `rgba(${r}, ${g}, ${b}, ${a.toFixed(3)})`;
 }
 
-export function buildCaptionTextShadow(style: SubtitleStyleConfig): string {
+function buildCaptionTextShadow(style: SubtitleStyleConfig, color: string, k: number): string {
   const shadows: string[] = [];
 
   if (style.shadowEnabled) {
     const layers = Math.max(1, Math.min(3, Math.round(style.shadowLayers || 1)));
     for (let i = 1; i <= layers; i++) {
       const mult = i === 1 ? 1 : i === 2 ? 1.6 : 2.3;
-      const ox = (style.shadowOffsetX * mult).toFixed(1);
-      const oy = (style.shadowOffsetY * mult).toFixed(1);
-      const bl = (style.shadowBlur * mult).toFixed(1);
+      const ox = (style.shadowOffsetX * mult * k).toFixed(1);
+      const oy = (style.shadowOffsetY * mult * k).toFixed(1);
+      const bl = (style.shadowBlur * mult * k).toFixed(1);
       const op = i === 1 ? 0.92 : i === 2 ? 0.65 : 0.4;
       shadows.push(`${ox}px ${oy}px ${bl}px ${hexToRgba(style.shadowColor, op)}`);
     }
   }
 
   if (style.glowEnabled && style.glowRadius > 0 && style.glowIntensity > 0) {
-    const r1 = Math.max(1, style.glowRadius * 0.5).toFixed(1);
-    const r2 = Math.max(2, style.glowRadius).toFixed(1);
-    const r3 = Math.max(3, style.glowRadius * 1.6).toFixed(1);
+    const r1 = Math.max(1, style.glowRadius * k * 0.5).toFixed(1);
+    const r2 = Math.max(2, style.glowRadius * k).toFixed(1);
+    const r3 = Math.max(3, style.glowRadius * k * 1.6).toFixed(1);
     const i1 = Math.min(1, style.glowIntensity);
     const i2 = Math.min(1, style.glowIntensity * 0.72);
     const i3 = Math.min(1, style.glowIntensity * 0.45);
@@ -359,60 +517,12 @@ export function buildCaptionTextShadow(style: SubtitleStyleConfig): string {
 
   // Faux thickness micro-halo so users can thicken any font even without variable font weights
   if (style.fauxStrokePx > 0.05) {
-    const f = Math.min(3, style.fauxStrokePx * 0.38).toFixed(2);
-    const c = hexToRgba(style.textColor, 0.9);
+    const f = (Math.min(3, style.fauxStrokePx * 0.38) * k).toFixed(2);
+    const c = hexToRgba(color, 0.9);
     shadows.push(`${f}px 0 0 ${c}`, `-${f}px 0 0 ${c}`, `0 ${f}px 0 ${c}`, `0 -${f}px 0 ${c}`);
   }
 
   return shadows.length > 0 ? shadows.join(", ") : "none";
-}
-
-export function buildCaptionStyleProps(
-  style: SubtitleStyleConfig,
-  scaleOverride = 1,
-): {
-  boxStyle: React.CSSProperties;
-  textStyle: React.CSSProperties;
-} {
-  const effectiveFontPx = Math.max(10, Math.min(120, style.fontSizePx * scaleOverride));
-  const strokeWidth = style.strokeEnabled ? style.strokeWidth : 0;
-
-  const boxStyle: React.CSSProperties = {
-    backgroundColor: style.bgEnabled ? hexToRgba(style.bgColor, style.bgOpacity) : "transparent",
-    padding: style.bgEnabled
-      ? `${Math.round(style.bgPaddingY * Math.min(1.5, Math.max(0.7, scaleOverride)))}px ${Math.round(style.bgPaddingX * Math.min(1.5, Math.max(0.7, scaleOverride)))}px`
-      : "2px 6px",
-    borderRadius: `${style.bgBorderRadius}px`,
-    maxWidth: `${style.maxWidthPct}%`,
-    transition:
-      style.edgeFadeMs > 0
-        ? `opacity ${style.edgeFadeMs}ms ease, transform ${style.edgeFadeMs}ms ease`
-        : "none",
-    backdropFilter: style.bgEnabled && style.bgOpacity > 0.08 && style.bgOpacity < 0.92 ? "blur(6px)" : undefined,
-  };
-
-  const textStyle: React.CSSProperties = {
-    fontFamily: style.fontFamily,
-    fontSize: `${effectiveFontPx.toFixed(1)}px`,
-    fontWeight: style.fontWeight,
-    fontStyle: style.italic ? "italic" : "normal",
-    textTransform: style.textTransform,
-    color: style.textColor,
-    // On the whole line, so its outline and shadow fade together with the letters
-    opacity: Math.max(0, Math.min(1, style.textOpacity)),
-    lineHeight: style.lineHeight,
-    letterSpacing: "0.01em",
-    textShadow: buildCaptionTextShadow(style),
-    WebkitTextStroke:
-      strokeWidth > 0 ? `${strokeWidth.toFixed(2)}px ${style.strokeColor}` : undefined,
-    paintOrder: strokeWidth > 0 ? ("stroke fill" as any) : undefined,
-    WebkitFontSmoothing: "antialiased",
-    textRendering: "optimizeLegibility",
-    whiteSpace: "pre-wrap",
-    overflowWrap: "anywhere",
-  };
-
-  return { boxStyle, textStyle };
 }
 
 export function buildChatLogBoxStyle(
@@ -420,12 +530,12 @@ export function buildChatLogBoxStyle(
   scaleOverride = 1,
 ): React.CSSProperties {
   const scaleClamped = Math.min(1.5, Math.max(0.7, scaleOverride));
-  const bgEnabled = style.chatBgEnabled ?? style.bgEnabled;
-  const bgColor = style.chatBgColor ?? style.bgColor;
-  const bgOpacity = Math.max(0, Math.min(1, style.chatBgOpacity ?? style.bgOpacity));
-  const radius = style.chatBorderRadius ?? style.bgBorderRadius;
-  const padX = Math.round((style.chatPaddingX ?? style.bgPaddingX) * scaleClamped);
-  const padY = Math.round((style.chatPaddingY ?? style.bgPaddingY) * scaleClamped);
+  const bgEnabled = style.chatBgEnabled;
+  const bgColor = style.chatBgColor;
+  const bgOpacity = Math.max(0, Math.min(1, style.chatBgOpacity));
+  const radius = style.chatBorderRadius;
+  const padX = Math.round(style.chatPaddingX * scaleClamped);
+  const padY = Math.round(style.chatPaddingY * scaleClamped);
   const blur = style.chatBlurEnabled ?? true;
 
   return {
@@ -455,7 +565,7 @@ export function buildChatLogLineStyle(
       ? style.chatHistoryColor ?? "#FB923C"
       : role === "future"
         ? style.chatFutureColor ?? "#60A5FA"
-        : style.chatCurrentColor ?? style.textColor ?? "#FFFFFF";
+        : style.chatCurrentColor ?? "#FFFFFF";
   const sizeScale =
     role === "history"
       ? style.chatHistorySizeScale ?? 0.86
@@ -479,15 +589,15 @@ export function buildChatLogLineStyle(
       ? Boolean(style.chatHistoryItalic)
       : role === "future"
         ? Boolean(style.chatFutureItalic)
-        : Boolean(style.chatCurrentItalic ?? style.italic);
+        : Boolean(style.chatCurrentItalic);
 
   const fadeFactor =
     role === "history" && style.chatFadeOlderHistory && distance > 0
       ? Math.max(0.35, 1 - distance * 0.16)
       : 1;
   const finalOpacity = Math.max(0, Math.min(1, baseOpacity * fadeFactor));
-  const strokeWidth = style.strokeEnabled ? style.strokeWidth : 0;
-  const fontPx = Math.max(9, Math.min(120, style.fontSizePx * scaleOverride * sizeScale));
+  const strokeWidth = style.strokeEnabled ? style.strokeWidth * effectScale(scaleOverride) : 0;
+  const fontPx = Math.max(4, style.fontSizePx * scaleOverride * sizeScale);
 
   return {
     fontFamily: style.fontFamily,
@@ -499,7 +609,7 @@ export function buildChatLogLineStyle(
     // On the whole line, so its outline and shadow fade together with the letters
     opacity: finalOpacity,
     lineHeight: style.lineHeight,
-    textShadow: buildCaptionTextShadow(style),
+    textShadow: buildCaptionTextShadow(style, color, effectScale(scaleOverride)),
     WebkitTextStroke:
       strokeWidth > 0 ? `${strokeWidth.toFixed(2)}px ${style.strokeColor}` : undefined,
     paintOrder: strokeWidth > 0 ? ("stroke fill" as any) : undefined,
@@ -513,25 +623,27 @@ export function buildChatLogLineStyle(
 }
 
 /**
- * Converts a user-facing bias (-3..+3) into a cue duration multiplier:
- *   -3 -> 0.4x duration (2.5x faster)
- *   -2 -> 0.5x duration (2.0x faster)
- *    0 -> 1.0x duration (normal)
- *   +2 -> 2.0x duration (stays 2.0x longer)
- *   +3 -> 2.5x duration (stays 2.5x longer)
+ * Converts a user-facing bias into a cue duration multiplier:
+ *   -3 -> 0.40x duration (2.5x faster)
+ *   -2 -> 0.50x duration (2.0x faster)
+ *    0 -> 1.00x duration (normal)
+ *   +2 -> 2.00x duration (stays 2.0x longer)
+ *   +3 -> 2.50x duration (stays 2.5x longer)
+ *   +10 -> 6.00x duration (stays 6.0x longer)
  */
 export function durationBiasToMultiplier(bias: number): number {
-  const clamped = Math.max(-3, Math.min(3, Number.isFinite(bias) ? bias : 0));
+  const clamped = clampDurationBias(bias);
   if (clamped === 0) return 1;
   if (clamped > 0) return 1 + clamped * 0.5;
   return 1 / (1 + Math.abs(clamped) * 0.5);
 }
 
 export function formatDurationBiasLabel(bias: number): string {
-  const clamped = Math.max(-3, Math.min(3, Number.isFinite(bias) ? bias : 0));
+  const clamped = clampDurationBias(bias);
   if (Math.abs(clamped) < 0.01) return "Normal (1.0x)";
   const mult = durationBiasToMultiplier(clamped);
-  const sign = clamped > 0 ? `+${clamped.toFixed(1)}x` : `${clamped.toFixed(1)}x`;
+  const formatted = Number.isInteger(clamped) ? String(clamped) : clamped.toFixed(Math.abs(clamped * 10 % 1) > 0.01 ? 2 : 1);
+  const sign = clamped > 0 ? `+${formatted}x` : `${formatted}x`;
   return `${sign} (${mult.toFixed(2)}x time)`;
 }
 
@@ -576,9 +688,7 @@ export function getActiveCuesForTime(
   cues: SubtitleCue[],
   mediaTimeSec: number,
   holdMode: SubtitleHoldMode,
-  displayMode: SubtitleDisplayMode,
   durationSpeedBias = 0,
-  overlayKeepCount?: number,
 ): SubtitleCue[] {
   if (!cues || cues.length === 0) return [];
   const lastIdx = findLastCueAtOrBefore(cues, mediaTimeSec);
@@ -591,18 +701,6 @@ export function getActiveCuesForTime(
     const effEnd = getEffectiveCueEndSec(cues, i, holdMode, durationSpeedBias);
     if (mediaTimeSec >= cues[i].startSec && mediaTimeSec <= effEnd) {
       active.push(cues[i]);
-    } else if (holdMode === "until-next" && displayMode === "chatlog") {
-      // Keep handled below by getChatLogCues
-    }
-  }
-
-  // In Overlay Mode, honor overlayKeepCount (0..5):
-  // If set to 0, force-clear any older text the instant a newer cue is active even when hold/duration time is extended.
-  if (displayMode === "overlay" && overlayKeepCount !== undefined && active.length > 0) {
-    const keep = Math.max(0, Math.min(5, Math.round(overlayKeepCount)));
-    const maxVisible = 1 + keep;
-    if (active.length > maxVisible) {
-      return active.slice(active.length - maxVisible);
     }
   }
 
@@ -664,6 +762,47 @@ export function getChatLogEntriesForTime(
     out.push({ cue: cues[i], role: "future", distance: i - (lastIdx + 1) });
   }
 
+  return out;
+}
+
+/** Chat Log lines that are still within their display time, plus the upcoming ones while something is said. */
+export function hideExpiredChatEntries(
+  entries: ChatLogLineEntry[],
+  cues: SubtitleCue[],
+  mediaTimeSec: number,
+  holdMode: SubtitleHoldMode,
+  durationSpeedBias: number,
+): ChatLogLineEntry[] {
+  const onScreen = new Set(
+    getActiveCuesForTime(cues, mediaTimeSec, holdMode, durationSpeedBias).map((c) => c.id),
+  );
+  if (onScreen.size === 0) return [];
+  return entries.filter((e) => e.role === "future" || onScreen.has(e.cue.id));
+}
+
+const SAMPLE_LINES = [
+  "These are the earlier lines.",
+  "先前的字幕會顯示在這裡。",
+  "This is the current line. 這是目前的字幕。",
+  "And this line comes next.",
+  "接下來的字幕會顯示在這裡。",
+];
+
+/** Lines shown on the video for a moment while styling, when there is no real caption to look at. */
+export function buildSampleEntries(historyLines: number, futureLines: number): ChatLogLineEntry[] {
+  const entry = (role: ChatLogCueRole, distance: number, step: number): ChatLogLineEntry => {
+    const text = SAMPLE_LINES[(((2 + step) % 5) + 5) % 5];
+    const startSec = Math.max(0, 60 + step * 4);
+    return {
+      role,
+      distance,
+      cue: { id: `sample-${step}`, rawIndex: step, startSec, endSec: startSec + 3, text, lines: [text], speaker: "Anna" },
+    };
+  };
+  const out: ChatLogLineEntry[] = [];
+  for (let i = Math.min(12, Math.round(historyLines)); i > 0; i--) out.push(entry("history", i - 1, -i));
+  out.push(entry("current", 0, 0));
+  for (let i = 1; i <= Math.min(12, Math.round(futureLines)); i++) out.push(entry("future", i - 1, i));
   return out;
 }
 

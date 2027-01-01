@@ -26,6 +26,9 @@ import {
 } from "./services/userStateBackup";
 import { RemixStudioView } from "./components/RemixStudioView";
 import AlbumManager from "./components/AlbumManager";
+import { ReadyView } from "./readyViews/ReadyView";
+import { useReadyViews } from "./readyViews/useReadyViews";
+import { preloadOfflineMap } from "./map/offlineMapData";
 import { DriveAuthBar } from "./components/DriveAuthBar";
 import SettingsManager from "./components/SettingsManager";
 import SessionManager from "./components/SessionManager";
@@ -37,6 +40,8 @@ import {
   useSystemDrives,
   scanNativePaths,
   createNativeFileProxy,
+  type AlbumFolderChanges,
+  type NativeMediaEntry,
 } from "./platformFs";
 import { VideoFile, Album, AlbumScanStats, PlayerUiStateSnapshot, isYouTubeAlbum, YouTubeAlbum } from "./types";
 import {
@@ -85,11 +90,14 @@ import {
   setPlayerAudioVolume,
   syncPlayerAudioFromExternal,
 } from "./utils/playerAudioSync";
-import { SavedFlag, getSavedFlags, verifyFlagInCurrentAlbum, buildStitchedPlaylistForFlags, resolveFlagParentAlbum } from "./flagsUtils";
+import { SavedFlag, getSavedFlags, verifyFlagInCurrentAlbum, findFlagVideo, buildStitchedPlaylistForFlags, resolveFlagParentAlbum } from "./flagsUtils";
 import { isVideoMatchingSearch, getSearchEngineConfig, SearchScope, WatchHistoryItem, resolveHistoryItemAlbum } from "./searchUtils";
 import {
   AlbumLastWatchedState,
   LastStateSnapshot,
+  SavedCinemaGroup,
+  SavedCinemaPlay,
+  SavedWindowLayout,
   getAlbumLastWatchedState,
   getLastStateConfig,
   getLastStateSnapshot,
@@ -271,6 +279,7 @@ const yieldToEventLoop = (): Promise<void> =>
 import {
   Loader2,
   Clapperboard,
+  Popcorn,
   LayoutGrid,
   Library,
   Play,
@@ -317,6 +326,7 @@ import {
 } from "./appearanceUtils";
 import {
   toggleFullscreenNative,
+  enterFullscreenNative,
   exitFullscreenNative,
   isFullscreenActive,
   isStitchPlayerLocked,
@@ -326,9 +336,11 @@ import { get, set, keys, del } from "idb-keyval";
 import {
   CachedAlbumMediaRecord,
   loadAlbumMediaCache,
+  rehydrateCachedVideo,
   rehydrateCachedVideos,
   saveAlbumMediaCacheNow,
   scheduleAlbumMediaCacheSave,
+  serializeVideoToCacheEntry,
 } from "./albumMediaCache";
 import {
   BG_IDLE_SETTINGS_EVENT,
@@ -413,12 +425,14 @@ import {
   loadMultiScreenPrefs,
   loadSavedLayouts,
   nativeFocusDetachedPanel,
+  nativeGetCaptionsWindow,
   nativeGetDetachedPanelWindows,
   nativeGetMainWindowGeometry,
   nativeMovePanelToMonitor,
   nativeRedockAllPanels,
   nativeSetDetachedPanelGeometry,
   nativeSetMainWindowGeometry,
+  nativeRestoreCaptionsWindow,
   overwriteLayoutPreset,
   renameLayoutPreset,
   saveLastSessionLayoutSnapshot,
@@ -434,7 +448,29 @@ import { MapPreviewOverlay } from "./components/MapPreviewSurfaces";
 import { MapGroupBanner, MapGroupMirrorOverlay } from "./components/MapGroupSurfaces";
 import { dismissGroupMirror, setGroupLoop, useGroupLoop, type MapGroup } from "./components/mapGroupPlayback";
 import { ResumeNotice } from "./components/ResumeNotice";
-import { openByHand, setResumeNotice, startOverByHand } from "./resumePlayback";
+import { LockNotice } from "./components/LockNotice";
+import {
+  refuseWhileLocked,
+  showLockNotice,
+  unlessLocked,
+  useFrozenWhile,
+  usePlayerLocked,
+} from "./playerLock";
+import { carryOnByHand, getWatchProgress, openByHand, setResumeNotice, setWatchedByHand, startOverByHand } from "./resumePlayback";
+import { saveResumeFile, setStateSaver, waitForDrivesAfterBoot } from "./startup";
+import { rescanClosedAlbum, saveRescan } from "./cinema/rescanAlbum";
+import { CinemaView } from "./cinema/CinemaView";
+import { CinemaPlayerBar } from "./cinema/CinemaPlayerBar";
+import {
+  isCinemaBig,
+  isFromMainCinema,
+  setFromMainCinema,
+  LEAVE_FULLSCREEN_EVENT,
+  loadCinemaPrefs,
+  restoreCinemaBig,
+  type CinemaPlayItem,
+  type CinemaPlayRequest,
+} from "./cinema/cinemaSession";
 import { openPanelPopup, type PanelPopupHandle } from "./multiscreen/panelPopup";
 import { setPanelWindowFullscreen } from "./multiscreen/panelWindowControls";
 import { LayoutManagerModal } from "./components/multiscreen/LayoutManagerModal";
@@ -452,9 +488,16 @@ interface UndockPanelOptions {
   monitorIndex?: number | null;
   preset?: MonitorSnapPreset;
   skipMainSwitch?: boolean;
+  /** Says nothing when the window can't be opened. */
+  isQuiet?: boolean;
 }
 
 /** Start screen row for the update check: "Snoozed" right away while the user has update checks snoozed. */
+/** Enough to go on with a show after a restart, without saving a thousand episodes every second. */
+const MAX_SAVED_CINEMA_ITEMS = 60;
+/** All files of the vacation that plays, written once when it starts because there can be thousands. */
+const CINEMA_TRIP_KEY = "stitch_dvr_cinema_trip";
+
 const getInitialUpdateStage = (): BootStageItem =>
   isTauriRuntime() && isSnoozed()
     ? { id: "updates", label: "Check for updates", status: "skipped", detail: "Snoozed" }
@@ -798,6 +841,7 @@ export default function App() {
 
   const handleToggleFullscreen = useCallback(async () => {
     if (isStitchPlayerLocked()) {
+      showLockNotice();
       return;
     }
     const nextState = await toggleFullscreenNative();
@@ -903,7 +947,7 @@ export default function App() {
     safeLocalStorage.setItem("stitch_dvr_is_mobile", isMobileView.toString());
   }, [isMobileView]);
 
-  type AppViewMode = "player" | "list" | "thumbnails" | "albums" | "settings" | "sessions" | "map" | "remix";
+  type AppViewMode = "player" | "list" | "thumbnails" | "albums" | "settings" | "sessions" | "map" | "remix" | "cinema";
   const [viewMode, setViewModeRaw] = useState<AppViewMode>(() => {
     if (bootInspection.shouldPromptSafeMode) {
       return "albums";
@@ -935,6 +979,7 @@ export default function App() {
   } | null>(null);
   const isWritingDatesRef = useRef(false);
   const openDateTakenWindow = useCallback((files: VideoFile[], win: Window) => {
+    if (refuseWhileLocked("any")) return;
     if (isWritingDatesRef.current) {
       showAppToast({
         variant: "info",
@@ -1229,6 +1274,7 @@ export default function App() {
     video?: VideoFile | string,
     options?: { autoPlay?: boolean; fromSearch?: boolean; offsetSec?: number }
   ) => {
+    if (refuseWhileLocked()) return;
     const videoId = typeof video === "string" ? video : video?.id;
     const vName = typeof video === "object" && video !== null ? video.name : undefined;
     reportDiagnostic("INFO", "SEARCH", `User selected search item: "${vName || videoId || 'timestamp'}" at ${new Date(timestamp).toLocaleTimeString()}`, {
@@ -1880,8 +1926,10 @@ export default function App() {
   }, [activeAlbum]);
 
   // Keep activeAlbum synchronized when Stitch / Photos / Videos toggles change in AlbumManager
+  const isMainPlayerLocked = usePlayerLocked("main");
+  const isMapPlayerLocked = usePlayerLocked("map");
   useEffect(() => {
-    if (!activeAlbum) return;
+    if (!activeAlbum || isMainPlayerLocked) return;
     const updated = albums.find((a) => a.id === activeAlbum.id);
     if (!updated) return;
     if (
@@ -1898,27 +1946,13 @@ export default function App() {
         setIncludeVideos(updated.includeVideos);
       }
     }
-  }, [albums, activeAlbum]);
+  }, [albums, activeAlbum, isMainPlayerLocked]);
 
   const isNonStitchedMode = Boolean(
     activeAlbum &&
       activeAlbum.includeVideos !== false &&
       activeAlbum.stitch === false
   );
-
-  const [nonStitchedBrowserOpen, setNonStitchedBrowserOpen] = useState<boolean>(false);
-  const suppressAutoNonStitchedBrowserRef = useRef<boolean>(false);
-  useEffect(() => {
-    if (suppressAutoNonStitchedBrowserRef.current) {
-      suppressAutoNonStitchedBrowserRef.current = false;
-      return;
-    }
-    if (isNonStitchedMode) {
-      setNonStitchedBrowserOpen(true);
-    } else {
-      setNonStitchedBrowserOpen(false);
-    }
-  }, [activeAlbum?.id, isNonStitchedMode]);
 
   const [unloadingAlbumInfo, setUnloadingAlbumInfo] = useState<{
     currentAlbumName: string;
@@ -2151,6 +2185,7 @@ export default function App() {
   const [isVisualDragging, setIsVisualDragging] = useState(false);
 
   const handleAddFolderToAlbums = async (handle: FileSystemDirectoryHandle) => {
+    if (refuseWhileLocked("any")) return;
     try {
       const name = handle.name;
       const dbKey = `session_${name.toLowerCase()}`;
@@ -2563,6 +2598,7 @@ export default function App() {
   };
 
   const handleScanOrLinkFolder = async (dirName: string) => {
+    if (refuseWhileLocked("any")) return;
     const driveMatch = dirName.trim().match(/^([A-Za-z]):/);
     if (driveMatch) {
       const success = await scanDriveFolder(dirName);
@@ -3729,7 +3765,12 @@ export default function App() {
       let hasScrubbed = false;
       const corruptIds = new Set<string>();
 
-      const isLargeRefinerLibrary = currentVideos.length > 5000;
+      // Files may have been added to or removed from the album during the work above. The results go
+      // into the list as it is now, or those changes would be undone.
+      const latestVideos = videosRef.current;
+      const latestIndexes =
+        latestVideos === currentVideos ? null : new Map(latestVideos.map((v, i) => [v.id, i] as const));
+      const isLargeRefinerLibrary = latestVideos.length > 5000;
       for (const res of results) {
         if (res === null) {
           hasScrubbed = true;
@@ -3745,12 +3786,14 @@ export default function App() {
           stateUpdated = true;
         } else if ((res as any).updatedVid && !corruptIds.has((res as any).updatedVid.id)) {
           const ur = res as any;
+          const index = latestIndexes ? latestIndexes.get(ur.updatedVid.id) : ur.index;
+          if (index === undefined) continue;
           if (isLargeRefinerLibrary) {
             // Mutate in place on 5k+ libraries so we never clone 114k+ arrays or rebuild Maps/memos every batch!
-            currentVideos[ur.index] = ur.updatedVid;
+            latestVideos[index] = ur.updatedVid;
           } else {
-            if (!newVideos) newVideos = [...currentVideos];
-            newVideos[ur.index] = ur.updatedVid;
+            if (!newVideos) newVideos = [...latestVideos];
+            newVideos[index] = ur.updatedVid;
           }
           stateUpdated = true;
           cachedCompletedTasks++;
@@ -3758,7 +3801,7 @@ export default function App() {
       }
 
       if (corruptIds.size > 0) {
-        if (!newVideos) newVideos = [...currentVideos];
+        if (!newVideos) newVideos = [...latestVideos];
         newVideos = newVideos.filter(v => !corruptIds.has(v.id));
       }
 
@@ -3782,7 +3825,7 @@ export default function App() {
           hasDeferredVideoStateFlush = true;
         } else if (nowFlush - lastVideoStateUpdateTime > flushIntervalMs) {
           hasDeferredVideoStateFlush = false;
-          const payload = newVideos || currentVideos.slice();
+          const payload = newVideos || latestVideos.slice();
           videosRef.current = payload;
           if (activeAlbumIdRef.current) {
             albumVideosCacheRef.current[activeAlbumIdRef.current] = payload;
@@ -3937,6 +3980,7 @@ export default function App() {
       activeVideoName,
       offsetSec: rawOffset,
       savedAt: Date.now(),
+      cinema: getSavedCinemaPlay(activeVideoId),
     };
     saveAlbumLastWatchedState(stateToSave);
   };
@@ -3972,7 +4016,8 @@ export default function App() {
         : saved.timestampMs > 0
           ? Math.max(0, (saved.timestampMs - targetVid.startTime) / 1000)
           : 0;
-    const maxOffset = durSec > 0.1 ? durSec - 0.05 : durSec;
+    // A length that was not read yet is a guess, often too short.
+    const maxOffset = !targetVid.refined ? rawOffset : durSec > 0.1 ? durSec - 0.05 : durSec;
     const offsetSec = isPic ? 0 : Math.min(rawOffset, Math.max(0, maxOffset));
     const resolvedTs = targetVid.startTime + offsetSec * 1000;
     return { targetVid, resolvedTs, offsetSec };
@@ -3986,13 +4031,12 @@ export default function App() {
   ): boolean => {
     const resume = resolveAlbumResumeTarget(albumId, pool);
     if (!resume) return false;
+    ensureLengthHolds(resume.targetVid, resume.offsetSec);
+    carryOnByHand(resume.targetVid, resume.offsetSec);
     setActivePlayingVideo(resume.targetVid);
     setLastViewedVideoId(resume.targetVid.id);
     setLastPlayedVideoName(resume.targetVid.name);
     setGlobalFocusTime(resume.resolvedTs);
-    if (targetAlbum && !isYouTubeAlbum(targetAlbum) && targetAlbum.stitch === false && targetAlbum.includeVideos !== false) {
-      setNonStitchedBrowserOpen(false);
-    }
     setJumpToTime({
       timestamp: resume.resolvedTs,
       videoId: resume.targetVid.id,
@@ -4007,6 +4051,7 @@ export default function App() {
 
   // Cleanly unload currently active album and media state
   const handleUnloadCurrentAlbum = async (nextAlbumName?: string) => {
+    if (refuseWhileLocked()) return;
     resetBackgroundProcessingPaused();
     setIsBackgroundPaused(false);
     if (!activeAlbumIdRef.current && videosRef.current.length === 0) return;
@@ -4113,6 +4158,8 @@ export default function App() {
     targetAlbum: Album,
     rescanIncludePhotos: boolean,
     rescanIncludeVideos: boolean,
+    // From the Cinema folder check: only add these files, or leave out the ones still being copied.
+    only: { added?: NativeMediaEntry[]; busyPaths?: string[] } = {},
   ): Promise<void> => {
     if (!targetAlbum || isYouTubeAlbum(targetAlbum)) return;
     const dirs = Array.from(new Set(targetAlbum.directories || [])).sort((a, b) => b.localeCompare(a));
@@ -4167,14 +4214,18 @@ export default function App() {
 
     try {
       if (native) {
-        const nativeEntries = await scanNativePaths(
-          dirs,
-          rescanIncludePhotos,
-          rescanIncludeVideos,
-          targetAlbum.includeSubfolders !== false,
-        );
+        const busyKeys = new Set((only.busyPaths ?? []).map((path) => getNormalizedFileKey(path)));
+        const nativeEntries =
+          only.added ??
+          (await scanNativePaths(
+            dirs,
+            rescanIncludePhotos,
+            rescanIncludeVideos,
+            targetAlbum.includeSubfolders !== false,
+          ));
         if (isStale()) return;
-        verifiedFolders = dirs.length;
+        // Without a look at every folder nothing may be taken out of the album.
+        verifiedFolders = only.added ? 0 : dirs.length;
         for (let i = 0; i < nativeEntries.length; i++) {
           const entry = nativeEntries[i];
           totalCheckedFiles += 1;
@@ -4187,7 +4238,7 @@ export default function App() {
           const relKey = `${getNormalizedFileKey(entry.relativePath || entry.name)}_${entry.size || 0}_${entry.modifiedMs || 0}`;
           diskRelKeys.add(relKey);
 
-          if (!existingAbsKeys.has(absKey) && !existingRelKeys.has(relKey)) {
+          if (!existingAbsKeys.has(absKey) && !existingRelKeys.has(relKey) && !busyKeys.has(absKey)) {
             newFiles.push(createNativeFileProxy(entry));
           }
           if ((i + 1) % 2000 === 0) {
@@ -4404,12 +4455,13 @@ export default function App() {
           if (latestTs === undefined || mv.startTime > latestTs) latestTs = mv.startTime;
         }
       }
+      const before = only.added ? targetAlbum.scanStats : undefined;
       const updatedStats: AlbumScanStats = {
-        totalFiles: totalCheckedFiles || merged.length,
-        totalVideos: totalCheckedVideos,
-        totalPhotos: totalCheckedPhotos,
-        totalFolders: verifiedFolders || dirs.length,
-        totalBytes: totalCheckedBytes,
+        totalFiles: only.added ? merged.length : totalCheckedFiles || merged.length,
+        totalVideos: (before?.totalVideos ?? 0) + totalCheckedVideos,
+        totalPhotos: (before?.totalPhotos ?? 0) + totalCheckedPhotos,
+        totalFolders: before?.totalFolders ?? (verifiedFolders || dirs.length),
+        totalBytes: (before?.totalBytes ?? 0) + totalCheckedBytes,
         totalDurationSec: Math.round(totalDurationSec),
         earliestTimestamp: earliestTs,
         latestTimestamp: latestTs,
@@ -4479,8 +4531,97 @@ export default function App() {
     }
   };
 
+  // What the Cinema view noticed in the album's folders. One at a time, because a rescan calls off
+  // the one before it.
+  const rescanQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const lastFullRescanRef = useRef(new Map<string, number>());
+  /** An album that Cinema shows but that is not open: brings its saved list up to date. */
+  const rescanOtherAlbum = async (
+    album: Album,
+    only?: { added?: NativeMediaEntry[]; busyPaths?: string[] },
+  ): Promise<number> => {
+    const result = await rescanClosedAlbum(album, albumVideosCacheRef.current[album.id], pictureDuration, only);
+    // Opened in the meantime: then it is scanned the usual way.
+    if (!result || activeAlbumIdRef.current === album.id) return 0;
+    await saveRescan(album, result);
+    albumVideosCacheRef.current[album.id] = result.videos;
+    cacheAlbumLru(album.id, result.videos);
+    setAlbums((prev) => prev.map((a) => (a.id === album.id ? { ...a, scanStats: result.stats } : a)));
+    notifyMapAlbumFilesAdded(album.id);
+    return result.added;
+  };
+  const handleCinemaRescan = (list: Album[]): Promise<number> => {
+    const run = rescanQueueRef.current.then(async () => {
+      let added = 0;
+      for (const album of list) {
+        lastFullRescanRef.current.set(album.id, Date.now());
+        if (activeAlbumIdRef.current === album.id) {
+          const before = videosRef.current.length;
+          await runBackgroundAlbumRescan(album, includePhotos, includeVideos);
+          if (activeAlbumIdRef.current === album.id) added += Math.max(0, videosRef.current.length - before);
+        } else {
+          added += await rescanOtherAlbum(album).catch((err) => {
+            console.warn(`Re-scan of "${album.name}" failed:`, err);
+            return 0;
+          });
+        }
+      }
+      return added;
+    });
+    rescanQueueRef.current = run.then(
+      () => {},
+      () => {},
+    );
+    return run;
+  };
+  const handleCinemaFolderChanges = (album: Album, changes: AlbumFolderChanges): Promise<void> => {
+    const run = rescanQueueRef.current.then(async () => {
+      const isOpen = activeAlbumIdRef.current === album.id;
+      const added = changes.added.length > 0 ? changes.added : null;
+      const lastAt = lastFullRescanRef.current.get(album.id) ?? 0;
+      // The first check only learned what is there now; the album may be from before that.
+      const isDue = changes.isFirst && Date.now() - lastAt > 60000;
+      const canScan = changes.missingRoots === 0;
+      if (canScan && (changes.hasRemoved || isDue)) {
+        lastFullRescanRef.current.set(album.id, Date.now());
+        if (isOpen) await runBackgroundAlbumRescan(album, includePhotos, includeVideos, { busyPaths: changes.busy });
+        else await rescanOtherAlbum(album, { busyPaths: changes.busy });
+      } else if (added && !isOpen) {
+        await rescanOtherAlbum(album, { added });
+      } else if (added) {
+        await runBackgroundAlbumRescan(album, false, true, { added });
+      }
+    });
+    rescanQueueRef.current = run.catch((err) => console.warn("Cinema rescan failed:", err));
+    return rescanQueueRef.current;
+  };
+
   // Direct Playback / Open of an Album's timeline (stays paused on Open Album unless options.autoPlay is true)
-  const handleOpenAlbum = async (album: Album, preservePos?: number | null, options?: { autoPlay?: boolean; deferJump?: boolean }): Promise<boolean> => {
+  interface OpenAlbumOptions {
+    autoPlay?: boolean;
+    deferJump?: boolean;
+    /** Unless given: Folders for an unstitched album that doesn't start playing, otherwise the player. */
+    view?: "player" | "list" | "keep";
+  }
+
+  const showFolders = () => {
+    if (popupsRef.current.list) void handleFocusPanel("list");
+    else setViewMode("list");
+  };
+
+  const showOpenedAlbum = (album: Album, options?: OpenAlbumOptions) => {
+    const isUnstitched = album.stitch === false && album.includeVideos !== false && !isYouTubeAlbum(album);
+    const view = options?.view ?? (isUnstitched && !options?.autoPlay && !isMobileView ? "list" : "player");
+    if (view === "list") showFolders();
+    else if (view === "player") setViewMode("player");
+  };
+
+  /** The scan window must not stay in front of something that plays by itself, or of a restored screen. */
+  const closeScanWhenDoneRef = useRef(false);
+
+  const handleOpenAlbum = async (album: Album, preservePos?: number | null, options?: OpenAlbumOptions): Promise<boolean> => {
+    if (refuseWhileLocked()) return false;
+    closeScanWhenDoneRef.current = Boolean(options?.autoPlay || options?.view === "keep");
     const wasInAlbumsTab = viewMode === "albums";
     const requestedAutoPlay = Boolean(options?.autoPlay);
     if (!requestedAutoPlay && !options?.deferJump) {
@@ -4930,7 +5071,7 @@ export default function App() {
         const openToken = beginOpeningAlbum();
         setActiveAlbum(album);
         activeAlbumIdRef.current = album.id;
-        setViewMode("player");
+        showOpenedAlbum(album, options);
 
         if (newVideoData.length > 0) {
           const sorted = [...newVideoData].sort((a, b) => a.startTime - b.startTime);
@@ -4945,11 +5086,6 @@ export default function App() {
                 ? (activePlayingVideo?.startTime ?? getGlobalFocusTime())
                 : null;
           const shouldAutoPlay = Boolean(options?.autoPlay);
-          const isAlbumNonStitched = cleanAlbum.includeVideos !== false && cleanAlbum.stitch === false;
-          if (!shouldAutoPlay) {
-            suppressAutoNonStitchedBrowserRef.current = false;
-            setNonStitchedBrowserOpen(isAlbumNonStitched);
-          }
           if (!options?.deferJump) {
             if (preservePos !== undefined && preservePos !== null) {
               setJumpToTime({
@@ -4979,10 +5115,6 @@ export default function App() {
           setForceContinuousPlay(false);
           setStartPaused(!shouldAutoPlay);
         } else {
-          const isAlbumNonStitched = cleanAlbum.includeVideos !== false && cleanAlbum.stitch === false;
-          if (!Boolean(options?.autoPlay)) {
-            setNonStitchedBrowserOpen(isAlbumNonStitched);
-          }
           setStartPaused(!Boolean(options?.autoPlay));
         }
         endOpeningAlbum(openToken, 500);
@@ -5104,17 +5236,12 @@ export default function App() {
       setAlbums(prev => prev.map(a => a.id === album.id ? cleanAlbum : a));
     }
     
-    const isAlbumNonStitched = cleanAlbum.includeVideos !== false && cleanAlbum.stitch === false;
-    if (!requestedAutoPlay) {
-      suppressAutoNonStitchedBrowserRef.current = false;
-      setNonStitchedBrowserOpen(isAlbumNonStitched);
-      setStartPaused(true);
-    }
+    if (!requestedAutoPlay) setStartPaused(true);
 
     const openToken = beginOpeningAlbum();
     setActiveAlbum(cleanAlbum);
     activeAlbumIdRef.current = cleanAlbum.id;
-    setViewMode("player");
+    showOpenedAlbum(cleanAlbum, options);
 
     const albumIncludePhotos =
       cleanAlbum.includePhotos !== undefined ? cleanAlbum.includePhotos : false;
@@ -5238,7 +5365,7 @@ export default function App() {
         isScanningDirsRef.current = false;
         setIsScanningDirs(false);
         setIsScanningDirsMinimized(false);
-        if (autoCloseLoading) setIsGeekMetricsOpen(false);
+        if (autoCloseLoading || closeScanWhenDoneRef.current) setIsGeekMetricsOpen(false);
 
         window.setTimeout(() => {
           if (thisScanId === currentAlbumScanIdRef.current) {
@@ -5251,7 +5378,8 @@ export default function App() {
         // and splice them seamlessly without interrupting playback!
         window.setTimeout(() => {
           if (thisScanId === currentAlbumScanIdRef.current && activeAlbumIdRef.current === cleanAlbum.id) {
-            void runBackgroundAlbumRescan(cleanAlbum, albumIncludePhotos, albumIncludeVideos);
+            lastFullRescanRef.current.set(cleanAlbum.id, Date.now());
+            rescanQueueRef.current = runBackgroundAlbumRescan(cleanAlbum, albumIncludePhotos, albumIncludeVideos);
           }
         }, 180);
         return true;
@@ -5774,7 +5902,7 @@ export default function App() {
       // Transition cleanly from scan modal to animated timeline builder
       setIsScanningDirs(false);
       setIsScanningDirsMinimized(false);
-      if (autoCloseLoading) {
+      if (autoCloseLoading || closeScanWhenDoneRef.current) {
         setIsGeekMetricsOpen(false);
       }
       setTimelineBuildState({
@@ -6011,6 +6139,7 @@ export default function App() {
   // Flag-grade jump from any Album Timeline Scrubber (loaded, cached, or unloaded / 100k-1M+ files)
   // straight into that album's gapless scrub bar at the selected clip/moment.
   const handlePlayAlbumAtSample = useCallback(async (album: Album, sample: AlbumScrubSample, offsetFraction: number = 0) => {
+    if (refuseWhileLocked()) return;
     const safeFraction = Number.isFinite(offsetFraction) ? Math.min(0.995, Math.max(0, offsetFraction)) : 0;
     const isTargetPhoto = Boolean(sample.isPhoto || (sample.name && isPhoto(sample.name)));
     // Ensure allAlbumVideos (which reads activeAlbum.includePhotos / includeVideos) never strips out the target file!
@@ -6146,7 +6275,6 @@ export default function App() {
         const albumIncludeVideos = effectiveAlbum.includeVideos !== undefined ? effectiveAlbum.includeVideos : true;
         setIncludePhotos(isTargetPhoto ? true : albumIncludePhotos);
         setIncludeVideos(!isTargetPhoto ? true : albumIncludeVideos);
-        suppressAutoNonStitchedBrowserRef.current = true;
         setActiveAlbum(effectiveAlbum);
         activeAlbumIdRef.current = effectiveAlbum.id;
         if (!src.isCurrent) {
@@ -6170,7 +6298,6 @@ export default function App() {
         setLastViewedVideoId(exactTarget.id);
         setLastPlayedVideoName(exactTarget.name);
         setStartPaused(false);
-        setNonStitchedBrowserOpen(false);
         const { offsetSec, targetTs } = getTargetJumpTiming(exactTarget);
         setGlobalFocusTime(targetTs);
         setJumpToTime({
@@ -6189,12 +6316,8 @@ export default function App() {
 
     // Full album load (with effectiveAlbum ensuring photos/videos aren't skipped during scan)
     setViewMode("player");
-    suppressAutoNonStitchedBrowserRef.current = true;
     const opened = await handleOpenAlbum(effectiveAlbum, sample.startTime, { autoPlay: true, deferJump: true });
-    if (!opened) {
-      suppressAutoNonStitchedBrowserRef.current = false;
-      return;
-    }
+    if (!opened) return;
 
     const albumIncludePhotos = effectiveAlbum.includePhotos !== undefined ? effectiveAlbum.includePhotos : false;
     const albumIncludeVideos = effectiveAlbum.includeVideos !== undefined ? effectiveAlbum.includeVideos : true;
@@ -6219,7 +6342,6 @@ export default function App() {
     }
 
     setStartPaused(false);
-    setNonStitchedBrowserOpen(false);
     if (targetVid) {
       const { offsetSec, targetTs } = getTargetJumpTiming(targetVid);
       setActivePlayingVideo(targetVid);
@@ -6249,6 +6371,7 @@ export default function App() {
   }, [isMobileView, pictureDuration, handleOpenAlbum]);
 
   const handlePlayAlbum = async (album: Album, startVideo?: VideoFile) => {
+    if (refuseWhileLocked()) return;
     resetBackgroundProcessingPaused();
     setIsBackgroundPaused(false);
     if (startVideo) {
@@ -6276,15 +6399,11 @@ export default function App() {
       return;
     }
     if (activeAlbumIdRef.current !== album.id || videosRef.current.length === 0) {
-      suppressAutoNonStitchedBrowserRef.current = true;
       const opened = await handleOpenAlbum(album, undefined, { autoPlay: true, deferJump: true });
-      if (!opened) {
-        suppressAutoNonStitchedBrowserRef.current = false;
-        return;
-      }
+      if (!opened) return;
+    } else {
+      saveActiveAlbumStateNow();
     }
-    suppressAutoNonStitchedBrowserRef.current = true;
-    setNonStitchedBrowserOpen(false);
     setActiveAlbum(album);
     activeAlbumIdRef.current = album.id;
     const albumIncludePhotos =
@@ -6350,24 +6469,44 @@ export default function App() {
     const newTimeRange = { start: targetStart, end: targetEnd };
     setTimeRange(newTimeRange);
     timeRangeRef.current = newTimeRange;
-
-    setJumpToTime({
-      timestamp: minTime,
-      videoId: sorted[0].id,
-      videoName: sorted[0].name,
-      offsetSec: 0,
-      reqId: Date.now() + Math.random(),
-      autoPlay: true,
-      fromSearch: false,
-    });
-
-    setForceContinuousPlay(true);
-    setStartFullscreen(true);
     setStartPaused(false);
-    setViewMode("player");
-    
+
+    if (resumeCinemaPlay(album.id, sorted)) {
+      setForceContinuousPlay(false);
+    } else {
+      setCinemaPlay(null);
+      if (!applyAlbumResumeTarget(album.id, sorted, true, album)) {
+        setJumpToTime({
+          timestamp: minTime,
+          videoId: sorted[0].id,
+          videoName: sorted[0].name,
+          offsetSec: 0,
+          reqId: Date.now() + Math.random(),
+          autoPlay: true,
+          fromSearch: false,
+        });
+      }
+      setForceContinuousPlay(true);
+      setStartFullscreen(true);
+      setViewMode("player");
+    }
+
     refinerRef.current.isCancelled = true;
     startBackgroundRefiner(videosRef.current);
+  };
+
+  const handleOpenAlbumInFolders = async (album: Album) => {
+    if (refuseWhileLocked()) return;
+    if (isMobileView || isYouTubeAlbum(album)) {
+      await handleOpenAlbum(album);
+      return;
+    }
+    const open = activeAlbumRef.current;
+    const contents = (a: Album) => JSON.stringify([[...(a.directories || [])].sort(), a.includePhotos, a.includeVideos, a.stitch]);
+    const isOpen = open?.id === album.id && videosRef.current.length > 0 && contents(open) === contents(album);
+    // Nothing to load, so the player can carry on.
+    if (isOpen) showFolders();
+    else await handleOpenAlbum(album, undefined, { view: "list" });
   };
 
   // Add a folder OR individual photo/video path cleanly into a target album
@@ -6402,6 +6541,7 @@ export default function App() {
 
   // Immediately play a single YouTube video inside the native StitchDVR player
   const handlePlayYouTubeNow = useCallback(async (ytVideo: VideoFile) => {
+    if (refuseWhileLocked()) return;
     resetBackgroundProcessingPaused();
     setIsBackgroundPaused(false);
     try {
@@ -6456,6 +6596,7 @@ export default function App() {
 
   // Immediately play a single clicked photo or video from the left Drive Explorer
   const handlePlaySingleMedia = useCallback(async (media: SelectedExplorerMedia) => {
+    if (refuseWhileLocked()) return;
     resetBackgroundProcessingPaused();
     setIsBackgroundPaused(false);
 
@@ -6549,6 +6690,7 @@ export default function App() {
 
   // Play a Watch History entry: jumps directly if already loaded, or loads ONLY that single clip if album is unloaded
   const handlePlayHistoryItem = useCallback(async (item: WatchHistoryItem) => {
+    if (refuseWhileLocked()) return;
     resetBackgroundProcessingPaused();
     setIsBackgroundPaused(false);
 
@@ -6915,6 +7057,7 @@ export default function App() {
   // "Open in Album" from History: mirrors Flag's "Open in Album" resolution & deferred jump,
   // opening the exact parent album and jumping right to the recorded video timestamp to keep playing freely.
   const handleOpenHistoryInAlbum = useCallback(async (item: WatchHistoryItem) => {
+    if (refuseWhileLocked()) return;
     const targetAlbum = resolveHistoryItemAlbum(item, albums);
     if (!targetAlbum) {
       safeAlert(
@@ -7064,7 +7207,6 @@ export default function App() {
         setLastViewedVideoId(targetVid.id);
         setLastPlayedVideoName(targetVid.name);
         setStartPaused(false);
-        setNonStitchedBrowserOpen(false);
         setGlobalFocusTime(targetTs);
         setJumpToTime({
           timestamp: targetTs,
@@ -7109,7 +7251,6 @@ export default function App() {
       }
 
       setStartPaused(false);
-      setNonStitchedBrowserOpen(false);
       if (targetVid) {
         const { targetTs, offsetSec } = computeJumpTarget(targetVid);
         setActivePlayingVideo(targetVid);
@@ -7614,6 +7755,7 @@ export default function App() {
   };
 
   const handleRetargetFolder = () => {
+    if (refuseWhileLocked()) return;
     refinerRef.current.isCancelled = true;
     setVideos([]);
     videosRef.current = [];
@@ -7631,6 +7773,7 @@ export default function App() {
   };
 
   const handleClearCacheInApp = () => {
+    if (refuseWhileLocked("any")) return;
     clearAllBackgroundMediaQueuesAndCaches({ clearCaches: true });
     albumVideosCacheRef.current = {};
     albumLruOrderRef.current = [];
@@ -7672,6 +7815,7 @@ export default function App() {
   };
 
   const handleResetAllSettings = () => {
+    if (refuseWhileLocked("any")) return;
     safeLocalStorage.removeItem("stitch_dvr_thumbnail_scale");
     safeLocalStorage.removeItem("stitch_dvr_preferred_codec");
     safeLocalStorage.removeItem("stitch_dvr_audio_device_id");
@@ -7741,6 +7885,7 @@ export default function App() {
   const hasPendingConstructionNoticeRef = useRef(false);
 
   const handleConfirmBackgroundConstruction = () => {
+    if (refuseWhileLocked()) return;
     setShowConstructionWarningModal(false);
     setIsScanningDirsMinimized(true);
     setIsGeekMetricsOpen(false);
@@ -7773,6 +7918,7 @@ export default function App() {
   };
 
   const handleCancelAlbumScan = () => {
+    if (refuseWhileLocked()) return;
     if (openAlbumWatchdogRef.current) {
       clearTimeout(openAlbumWatchdogRef.current);
       openAlbumWatchdogRef.current = null;
@@ -7854,7 +8000,7 @@ export default function App() {
   }, [autoCloseLoading]);
 
   useEffect(() => {
-    if (!isGeekMetricsOpen || scanProgressPercent < 100 || !autoCloseLoading || isScanningDirsMinimized || suppressScanAutoClose) {
+    if (!isGeekMetricsOpen || scanProgressPercent < 100 || !(autoCloseLoading || closeScanWhenDoneRef.current) || isScanningDirsMinimized || suppressScanAutoClose) {
       return;
     }
     const openedAt = albumLoadOpenedAtRef.current || Date.now();
@@ -7973,6 +8119,7 @@ export default function App() {
   };
 
   const togglePhotos = () => {
+    if (refuseWhileLocked()) return;
     const currentPos = activePlayingVideo?.startTime ?? getGlobalFocusTime();
     setIncludePhotos((prev) => {
       const newVal = !prev;
@@ -8006,6 +8153,7 @@ export default function App() {
   };
 
   const toggleVideos = () => {
+    if (refuseWhileLocked()) return;
     const currentPos = activePlayingVideo?.startTime ?? getGlobalFocusTime();
     setIncludeVideos((prev) => {
       const newVal = !prev;
@@ -8039,6 +8187,7 @@ export default function App() {
   };
 
   const handleEnsureAllMediaIncluded = () => {
+    if (refuseWhileLocked()) return;
     const currentPos = activePlayingVideo?.startTime ?? getGlobalFocusTime();
     setIncludePhotos(true);
     setIncludeVideos(true);
@@ -8089,8 +8238,12 @@ export default function App() {
     []
   );
 
-  const persistCurrentLastStateNow = useCallback(() => {
-    if (isRestoringLastStateRef.current || isOpeningAlbumRef.current) return;
+  // Where every window is. Until the last layout is back, that one stays the saved one.
+  const windowLayoutRef = useRef<SavedWindowLayout | null>(startupLastState.snap?.windowLayout ?? null);
+  const isLayoutRestoredRef = useRef(false);
+
+  const persistCurrentLastStateNow = useCallback((isClosing = false) => {
+    if (standaloneMediaPath || isRestoringLastStateRef.current || isOpeningAlbumRef.current) return;
     // Always save per-album last watched state for the active album regardless of startup config
     saveActiveAlbumStateNow();
     const cfg = getLastStateConfig();
@@ -8120,8 +8273,15 @@ export default function App() {
       isTimelineFiltered,
       folderFilterContext,
       playerUi: playerSnap.playerUi || {},
+      isAppFullscreen,
+      isPlayerFullWindow,
+      isCinemaBig: isCinemaBig(),
+      cinema: getSavedCinemaPlay(playerSnap.activeVideoId || curVid?.id || null),
+      cinemaGroup: getSavedCinemaGroup(),
+      windowLayout: windowLayoutRef.current,
     };
     saveLastStateSnapshot(snapshot);
+    saveResumeFile(snapshot, isClosing);
   }, [
     viewMode,
     isFlagsOpen,
@@ -8134,6 +8294,8 @@ export default function App() {
     daypartFilter,
     isTimelineFiltered,
     folderFilterContext,
+    isAppFullscreen,
+    isPlayerFullWindow,
   ]);
 
   useEffect(() => {
@@ -8141,10 +8303,10 @@ export default function App() {
   }, [persistCurrentLastStateNow]);
 
   useEffect(() => {
-    const id = window.setInterval(persistCurrentLastStateNow, 1500);
-    const onBeforeUnload = () => persistCurrentLastStateNow();
+    const id = window.setInterval(() => persistCurrentLastStateNow(), 1500);
+    const onBeforeUnload = () => persistCurrentLastStateNow(true);
     const onVisibilityChange = () => {
-      if (document.visibilityState === "hidden") persistCurrentLastStateNow();
+      if (document.visibilityState === "hidden") persistCurrentLastStateNow(true);
     };
     window.addEventListener("beforeunload", onBeforeUnload);
     document.addEventListener("visibilitychange", onVisibilityChange);
@@ -8462,10 +8624,13 @@ export default function App() {
     if (!cfg.reloadLastAlbum || !snap.albumId) {
       if (cfg.restoreFullWorkspaceState && snap.viewMode) {
         const nextMode = bootMode === "no-map" && snap.viewMode === "map" ? "albums" : snap.viewMode;
-        if (nextMode !== "player") {
+        if (nextMode !== "player" || snap.cinemaGroup) {
           setViewMode(nextMode);
         }
       }
+      const group = snap.cinemaGroup;
+      if (group) window.setTimeout(() => restoreCinemaGroup(group, cfg.autoResumePlaying), 300);
+      if (cfg.restoreFullWorkspaceState && (snap.isCinemaBig || group?.wasWindowFullscreen)) restoreCinemaBig();
       isRestoringLastStateRef.current = false;
       return;
     }
@@ -8480,9 +8645,12 @@ export default function App() {
     const timer = window.setTimeout(async () => {
       if (cancelled) return;
       try {
+        await waitForDrivesAfterBoot(targetAlbum.directories || []);
+        if (cancelled) return;
         const opened = await handleOpenAlbum(targetAlbum, null, {
           autoPlay: false,
           deferJump: true,
+          view: "keep",
         });
         if (cancelled || !opened) {
           isRestoringLastStateRef.current = false;
@@ -8524,21 +8692,33 @@ export default function App() {
               setTimeRange({ start: Math.min(minT, targetTs), end: Math.max(maxT, targetTs) });
             }
 
-            const shouldAutoPlay = Boolean(cfg.autoResumePlaying && snap.wasPlaying);
+            const cinemaItems = restoreCinemaItems(snap.cinema, loadedPool);
+            const isCinemaRestored = cinemaItems[0]?.video.id === targetVid.id;
+            const shouldAutoPlay = Boolean(
+              cfg.autoResumePlaying && snap.wasPlaying && !snap.cinemaGroup && !(isCinemaRestored && snap.cinema?.hasEnded),
+            );
             const offsetSec =
               typeof snap.offsetSec === "number" && !isNaN(snap.offsetSec)
                 ? Math.max(0, snap.offsetSec)
                 : Math.max(0, (targetTs - targetVid.startTime) / 1000);
             const resolvedTs = targetVid.startTime + offsetSec * 1000;
+            ensureLengthHolds(targetVid, offsetSec);
+            carryOnByHand(targetVid, offsetSec);
+            if (isCinemaRestored) {
+              cinemaPlaysNextRef.current = loadCinemaPrefs().playNextEpisode;
+              setTimeRange((prev) => rangeForItems(cinemaItems, resolvedTs, prev));
+              setCinemaPlay({
+                items: cinemaItems,
+                hasEnded: Boolean(snap.cinema?.hasEnded),
+                wasWindowFullscreen: Boolean(snap.cinema?.wasWindowFullscreen),
+              });
+            }
 
             setStartPaused(!shouldAutoPlay);
             setActivePlayingVideo(targetVid);
             setLastViewedVideoId(targetVid.id);
             setLastPlayedVideoName(targetVid.name);
             setGlobalFocusTime(resolvedTs);
-            if (targetAlbum.stitch === false && targetAlbum.includeVideos !== false) {
-              setNonStitchedBrowserOpen(false);
-            }
             setJumpToTime({
               timestamp: resolvedTs,
               videoId: targetVid.id,
@@ -8577,9 +8757,18 @@ export default function App() {
           if (snap.folderFilterContext !== undefined) {
             setFolderFilterContext(snap.folderFilterContext);
           }
+          if (snap.isCinemaBig || snap.cinema?.wasWindowFullscreen || snap.cinemaGroup?.wasWindowFullscreen) restoreCinemaBig();
+          if (snap.isAppFullscreen && desiredMode === "player" && snap.isPlayerFullWindow) {
+            setStartFullscreen(true);
+          } else if (snap.isAppFullscreen) {
+            void enterFullscreenNative().then(setIsAppFullscreen);
+          }
         } else {
           setViewMode("player");
         }
+        // After the album, which would end the group.
+        const group = snap.cinemaGroup;
+        if (group) window.setTimeout(() => restoreCinemaGroup(group, cfg.autoResumePlaying), 300);
       } finally {
         window.setTimeout(() => {
           isRestoringLastStateRef.current = false;
@@ -8593,9 +8782,23 @@ export default function App() {
     };
   }, [bootMode]);
 
+  /** The length from the last time it played is better than a guess from the size. */
+  const knownLengthSec = (v: VideoFile) => (!v.refined && getWatchProgress(v).duration) || v.duration || 0;
+
+  // While a length is still a guess, it is often shorter than where the video was left. The player
+  // would take that place for another video.
+  const ensureLengthHolds = (v: VideoFile, seconds: number) => {
+    if (seconds <= 0 || v.refined || isPhoto(v.file as any)) return;
+    const duration = Math.max(knownLengthSec(v), seconds + 60);
+    const next = videosRef.current.map((item) => (item.id === v.id && !item.refined ? { ...item, duration } : item));
+    videosRef.current = next;
+    setVideos(next);
+  };
+
   // A video opened by hand without a chosen position carries on where it was left.
   const resumeOffsetFor = (v: VideoFile): number => {
     const seconds = openByHand(v);
+    ensureLengthHolds(v, seconds);
     setResumeNotice(seconds > 0 ? { video: v, seconds } : null);
     return seconds;
   };
@@ -8609,17 +8812,325 @@ export default function App() {
     if (!range || v.startTime < range.start || targetTime > range.end) {
       return { start: getStartOfDay(v.startTime), end: getEndOfDay(targetTime) };
     }
-    const videoEnd = v.startTime + getMediaDurationMs(v, pictureDuration);
+    const videoEnd = v.startTime + Math.max(getMediaDurationMs(v, pictureDuration), knownLengthSec(v) * 1000);
     return videoEnd > range.end ? { start: range.start, end: videoEnd } : range;
   };
 
+  // Something started from the Cinema view: what follows it, and whether it is over.
+  const [cinemaPlay, setCinemaPlay] = useState<{
+    items: CinemaPlayItem[];
+    hasEnded: boolean;
+    wasWindowFullscreen: boolean;
+    /** All of a vacation, which has the player's timeline to itself. */
+    isTrip?: boolean;
+    surprise?: () => void;
+  } | null>(null);
+  const cinemaPlayRef = useRef(cinemaPlay);
+  cinemaPlayRef.current = cinemaPlay;
+  const cinemaPlaysNextRef = useRef(true);
+  // Files of albums that are not open play as a group, which leaves the album's own place alone.
+  const [cinemaGroupVideo, setCinemaGroupVideo] = useState<VideoFile | null>(null);
+  const cinemaGroupStateRef = useRef({ activeVideoId: null as string | null, offsetSec: 0, isPlaying: false });
+  const mainGroupRef = useRef(mainGroup);
+  mainGroupRef.current = mainGroup;
+  const cinemaCurrent = mainGroup ? (mainGroup.isCinema ? cinemaGroupVideo : null) : activePlayingVideo;
+  const cinemaIndex = cinemaPlay
+    ? cinemaPlay.items.findIndex((item) => item.video.id === cinemaCurrent?.id)
+    : -1;
+
+  useEffect(() => {
+    if (!cinemaPlay || cinemaIndex >= 0) return;
+    // Something else was opened. The player can report the previous video for a moment.
+    const timer = setTimeout(() => setCinemaPlay(null), 1500);
+    return () => clearTimeout(timer);
+  }, [cinemaPlay, cinemaIndex]);
+  useEffect(() => {
+    if (!cinemaPlay?.hasEnded) return;
+    const onPlayback = (e: Event) => {
+      if ((e as CustomEvent).detail?.isPlaying) setCinemaPlay((prev) => prev && { ...prev, hasEnded: false });
+    };
+    window.addEventListener("playback-state-change", onPlayback);
+    return () => window.removeEventListener("playback-state-change", onPlayback);
+  }, [cinemaPlay?.hasEnded]);
+
+  // Videos count as watched by their position; a photo does once it was on screen for a moment.
+  useEffect(() => {
+    if (!cinemaCurrent || cinemaIndex < 0 || !isPhoto(cinemaCurrent.file as any)) return;
+    if (getWatchProgress(cinemaCurrent).status === "watched") return;
+    const timer = setTimeout(
+      () => setWatchedByHand([cinemaCurrent], true),
+      Math.min(1500, pictureDuration * 500),
+    );
+    return () => clearTimeout(timer);
+  }, [cinemaCurrent?.id, cinemaIndex, pictureDuration]);
+
+  const getSavedCinemaPlay = (activeVideoId: string | null): SavedCinemaPlay | null => {
+    const current = cinemaPlayRef.current;
+    const index = current ? current.items.findIndex((item) => item.video.id === activeVideoId) : -1;
+    if (!current || index < 0) return null;
+    return {
+      items: current.items.slice(index, index + MAX_SAVED_CINEMA_ITEMS).map(({ video, title, detail }) => ({
+        id: video.id,
+        name: video.name,
+        title,
+        detail,
+      })),
+      hasEnded: current.hasEnded,
+      wasWindowFullscreen: current.wasWindowFullscreen,
+    };
+  };
+
+  const getSavedCinemaGroup = (): SavedCinemaGroup | null => {
+    const current = cinemaPlayRef.current;
+    if (!current || !mainGroupRef.current?.isCinema) return null;
+    const { activeVideoId, offsetSec, isPlaying } = cinemaGroupStateRef.current;
+    const index = Math.max(0, current.items.findIndex((item) => item.video.id === activeVideoId));
+    return {
+      items: current.items.slice(index, index + MAX_SAVED_CINEMA_ITEMS).flatMap(({ video, title, detail }) => {
+        const file = serializeVideoToCacheEntry(video);
+        return file ? [{ file, title, detail }] : [];
+      }),
+      tripItemId: current.isTrip ? current.items[index].video.id : null,
+      offsetSec: current.items[index].video.id === activeVideoId ? offsetSec : 0,
+      wasPlaying: isPlaying,
+      hasEnded: current.hasEnded,
+      wasWindowFullscreen: current.wasWindowFullscreen,
+    };
+  };
+
+  const playCinemaGroup = (
+    items: CinemaPlayItem[],
+    {
+      offsetSec,
+      autoPlay,
+      hasEnded,
+      wasWindowFullscreen,
+      tripStart,
+      surprise,
+    }: {
+      offsetSec: number;
+      autoPlay: boolean;
+      hasEnded: boolean;
+      wasWindowFullscreen: boolean;
+      tripStart?: number;
+      surprise?: () => void;
+    },
+  ) => {
+    const v = items[tripStart ?? 0].video;
+    const timestamp = v.startTime + offsetSec * 1000;
+    const range = rangeForItems(items, timestamp, null);
+    cinemaGroupStateRef.current = { activeVideoId: v.id, offsetSec, isPlaying: autoPlay };
+    setCinemaGroupVideo(v);
+    setCinemaPlay({ items, hasEnded, wasWindowFullscreen, isTrip: tripStart !== undefined, surprise });
+    setMainGroup({
+      isCinema: true,
+      title: items[0].title,
+      videos: [...new Map(items.map(({ video }) => [video.id, video])).values()],
+      timeRangeStart: range.start,
+      timeRangeEnd: range.end,
+      jumpToTime: {
+        timestamp,
+        videoId: v.id,
+        videoName: v.name,
+        offsetSec,
+        reqId: Date.now() + Math.random(),
+        autoPlay,
+        fromSearch: false,
+      },
+    });
+  };
+
+  /** After a restart: what Cinema played from an album that was not open. */
+  const restoreCinemaGroup = (saved: SavedCinemaGroup, mayPlay: boolean) => {
+    const read = (list: SavedCinemaGroup["items"]) =>
+      list.flatMap(({ file, title, detail }) => {
+        const video = rehydrateCachedVideo(file);
+        return video ? [{ video, title, detail }] : [];
+      });
+    let items = read(saved.items);
+    let tripStart: number | undefined;
+    if (saved.tripItemId) {
+      tripStart = 0;
+      try {
+        const all = read(JSON.parse(safeLocalStorage.getItem(CINEMA_TRIP_KEY) || "[]"));
+        const at = all.findIndex(({ video }) => video.id === saved.tripItemId);
+        if (at >= 0) {
+          items = all;
+          tripStart = at;
+        }
+      } catch {
+        // The ones around the last place are in the saved state.
+      }
+    }
+    if (items.length === 0) return;
+    const first = items[tripStart ?? 0].video;
+    cinemaPlaysNextRef.current = tripStart !== undefined || loadCinemaPrefs().playNextEpisode;
+    ensureLengthHolds(first, saved.offsetSec);
+    carryOnByHand(first, saved.offsetSec);
+    playCinemaGroup(items, { ...saved, tripStart, autoPlay: mayPlay && saved.wasPlaying && !saved.hasEnded });
+  };
+
+  const restoreCinemaItems = (saved: SavedCinemaPlay | null | undefined, pool: VideoFile[]): CinemaPlayItem[] => {
+    if (!saved?.items?.length) return [];
+    const byId = new Map(pool.map((v) => [v.id, v]));
+    const byName = new Map(pool.map((v) => [v.name, v]));
+    return saved.items.flatMap(({ id, name, title, detail }) => {
+      const video = byId.get(id) ?? byName.get(name);
+      return video ? [{ video, title, detail }] : [];
+    });
+  };
+
+  const rangeForItems = (
+    items: CinemaPlayItem[],
+    targetTime: number,
+    range: { start: number; end: number } | null,
+  ) => {
+    let { start, end } = rangeHolding(items[0].video, targetTime, range);
+    for (const { video } of items) {
+      start = Math.min(start, video.startTime);
+      // A length that was not read yet is a guess, often far too short.
+      const lengthMs =
+        video.refined || isPhoto(video.file as any) ? getMediaDurationMs(video, pictureDuration) : 4 * 3600 * 1000;
+      end = Math.max(end, video.startTime + lengthMs);
+    }
+    return { start, end };
+  };
+
+  const playInCinema = (
+    items: CinemaPlayItem[],
+    fromStart: boolean,
+    wasWindowFullscreen: boolean,
+    { tripStart, surprise }: Pick<CinemaPlayRequest, "tripStart" | "surprise"> = {},
+  ) => {
+    if (items.length === 0) return;
+    const v = items[tripStart ?? 0].video;
+    if (fromStart) startOverByHand(v);
+    const offsetSec = resumeOffsetFor(v);
+    const openIds = new Set(videosRef.current.map((video) => video.id));
+    // In the album's own timeline, the other files of the album would be between those of a vacation.
+    if (tripStart !== undefined || items.some(({ video }) => !openIds.has(video.id))) {
+      setResumeNotice(null);
+      if (tripStart !== undefined && cinemaPlayRef.current?.items !== items) {
+        const all = items.flatMap(({ video, title, detail }) => {
+          const file = serializeVideoToCacheEntry(video);
+          return file ? [{ file, title, detail }] : [];
+        });
+        safeLocalStorage.setItem(CINEMA_TRIP_KEY, JSON.stringify(all));
+      }
+      playCinemaGroup(items, { offsetSec, autoPlay: true, hasEnded: false, wasWindowFullscreen, tripStart, surprise });
+      if (!popupsRef.current.player) setViewMode("player");
+      return;
+    }
+    const targetTime = v.startTime + offsetSec * 1000;
+    setIsTimelineFiltered(false);
+    setTimeRange((prevRange) => rangeForItems(items, targetTime, prevRange));
+    setCinemaPlay({ items, hasEnded: false, wasWindowFullscreen, surprise });
+    setGlobalFocusTime(targetTime);
+    setActivePlayingVideo(v);
+    setLastViewedVideoId(v.id);
+    setLastPlayedVideoName(v.name);
+    setFolderFilterContext(null);
+    setStartPaused(false);
+    setJumpToTime({
+      timestamp: targetTime,
+      videoId: v.id,
+      videoName: v.name,
+      offsetSec,
+      autoPlay: true,
+      fromSearch: false,
+      reqId: Date.now() + Math.random(),
+    });
+    if (!popupsRef.current.player) setViewMode("player");
+  };
+
+  const cinemaAlbums = useMemo(() => albums.filter((a) => !isYouTubeAlbum(a)), [albums]);
+
+  const handleCinemaPlay = ({ items, fromStart, tripStart, surprise }: CinemaPlayRequest) => {
+    if (refuseWhileLocked()) return;
+    const prefs = loadCinemaPrefs();
+    cinemaPlaysNextRef.current = tripStart !== undefined || prefs.playNextEpisode;
+    playInCinema(items, Boolean(fromStart), isAppFullscreen, { tripStart, surprise });
+    if (prefs.playFullScreen && !popupsRef.current.player) setStartFullscreen(true);
+  };
+
+  const playCinemaFrom = (index: number, fromStart: boolean) => {
+    if (!cinemaPlay) return;
+    const { items, isTrip, surprise, wasWindowFullscreen } = cinemaPlay;
+    if (isTrip) playInCinema(items, fromStart, wasWindowFullscreen, { tripStart: index, surprise });
+    else playInCinema(items.slice(index), fromStart, wasWindowFullscreen, { surprise });
+  };
+
+  const handleCinemaNext = () => {
+    if (!cinemaPlay || refuseWhileLocked()) return;
+    playCinemaFrom(cinemaIndex + 1, false);
+  };
+
+  const handleCinemaReplay = () => {
+    if (!cinemaPlay || refuseWhileLocked()) return;
+    // A vacation that is over starts again with its first file.
+    playCinemaFrom(cinemaPlay.isTrip && cinemaPlay.hasEnded ? 0 : cinemaIndex, true);
+  };
+
+  const handleBackToCinema = () => {
+    if (!playerPopup) {
+      window.dispatchEvent(
+        new CustomEvent(LEAVE_FULLSCREEN_EVENT, {
+          detail: { keepWindowFullscreen: cinemaPlay?.wasWindowFullscreen },
+        }),
+      );
+    }
+    if (isFromMainCinema()) setViewMode("cinema");
+    else showFolders();
+  };
+
+  /** Goes on with what Cinema played last in this album. False: it was not used there. */
+  const resumeCinemaPlay = (albumId: string, pool: VideoFile[]): boolean => {
+    const saved = getAlbumLastWatchedState(albumId)?.cinema;
+    const items = restoreCinemaItems(saved, pool);
+    if (items.length === 0) return false;
+    // The last one is over: go on with the next one, or let the user pick something else.
+    if (saved?.hasEnded || getWatchProgress(items[0].video).status === "watched") items.shift();
+    if (items.length === 0) showFolders();
+    else handleCinemaPlay({ items });
+    return true;
+  };
+
+  // Without a next episode, the album's next file would be something unrelated.
+  const shouldStopAfterCinema = useCallback((finished: VideoFile) => {
+    const current = cinemaPlayRef.current;
+    if (!current?.items.some((item) => item.video.id === finished.id)) return false;
+    setCinemaPlay({ ...current, hasEnded: true });
+    return true;
+  }, []);
+
+  const renderCinemaBar = cinemaPlay && cinemaIndex >= 0 ? (isHidden: boolean) => (
+    <CinemaPlayerBar
+      isHidden={isHidden}
+      item={cinemaPlay.items[cinemaIndex]}
+      next={cinemaPlay.items[cinemaIndex + 1] ?? null}
+      hasEnded={cinemaPlay.hasEnded}
+      onBack={handleBackToCinema}
+      onNext={handleCinemaNext}
+      onReplay={handleCinemaReplay}
+      backTo={isFromMainCinema() ? "Cinema" : "Album Cinema"}
+      isTrip={Boolean(cinemaPlay.isTrip)}
+      onSurprise={cinemaPlay.surprise}
+      isPlayerFullWindow={isPlayerFullWindow && !playerPopup}
+    />
+  ) : null;
+  const hasCinemaBar = Boolean(renderCinemaBar);
+  // Over the whole player once it is finished. Before that the player draws the bar itself.
+  const cinemaEndScreen = cinemaPlay?.hasEnded && renderCinemaBar?.(false);
+
   const handlePlayGroupInMain = (group: MapGroup) => {
+    if (refuseWhileLocked()) return;
     setResumeNotice(null);
     setMainGroup(group);
     if (!playerPopup) setViewMode("player");
   };
 
   const handleBackToAlbum = () => {
+    if (refuseWhileLocked()) return;
     setMainGroup(null);
     // The album's own place was not touched while the group played.
     const left = lastPlayerStateRef.current;
@@ -8636,6 +9147,7 @@ export default function App() {
   };
 
   const handleStartOver = (v: VideoFile) => {
+    if (refuseWhileLocked()) return;
     startOverByHand(v);
     setGlobalFocusTime(v.startTime);
     setJumpToTime({
@@ -8651,12 +9163,12 @@ export default function App() {
 
   const handleSelectNonStitchedMedia = useCallback(
     (v: VideoFile, clickedOffsetSec?: number) => {
+      if (refuseWhileLocked()) return;
       const offsetSec = clickedOffsetSec || resumeOffsetFor(v);
-      setNonStitchedBrowserOpen(false);
       setViewMode("player");
       setFolderFilterContext(null);
       const safeOffset =
-        v.duration > 0 ? Math.min(Math.max(0, v.duration - 0.1), offsetSec) : offsetSec;
+        v.refined && v.duration > 0 ? Math.min(Math.max(0, v.duration - 0.1), offsetSec) : offsetSec;
       const targetTs = v.startTime + safeOffset * 1000;
       setTimeRange((prevRange) => {
         const vEnd = v.startTime + getMediaDurationMs(v, pictureDuration);
@@ -8696,6 +9208,7 @@ export default function App() {
   }, [highlightDriveAuth]);
 
   const handleToggleExclude = (video: VideoFile) => {
+    if (refuseWhileLocked()) return;
     setVideos((prev) => {
       const nextExcluded = !video.excluded;
       const newVids = prev.map((v) =>
@@ -8708,6 +9221,7 @@ export default function App() {
   };
 
   const handleRelinkVideo = (videoId: string, newFile: File) => {
+    if (refuseWhileLocked()) return;
     setVideos((prev) =>
       prev.map((v) => {
         if (v.id === videoId) {
@@ -8744,7 +9258,7 @@ export default function App() {
     activePlayingVideo: VideoFile | null;
     activeAlbum: Album | null;
     timeRange: { start: number; end: number } | null;
-    viewMode: "player" | "list" | "thumbnails" | "albums" | "settings" | "sessions" | "map";
+    viewMode: "player" | "list" | "thumbnails" | "albums" | "settings" | "sessions" | "map" | "cinema";
     forceContinuousPlay: boolean;
     resumeTimestampMs: number;
   } | null>(null);
@@ -8969,7 +9483,10 @@ export default function App() {
     return () => registerAppPerformanceInspector(null);
   }, []);
 
+  // Settings that no handler here can refuse must not change what a locked player plays.
+  const timelineAgeSearch = useFrozenWhile(isMainPlayerLocked, ageSearchConfig);
   const activeVideos = useMemo(() => {
+    const ageSearchConfig = timelineAgeSearch;
     let list = unfilteredActiveVideos;
 
     if (activeFlagPlayback) {
@@ -9000,11 +9517,11 @@ export default function App() {
     }
 
     return list;
-  }, [unfilteredActiveVideos, daypartFilter, searchQuery, isTimelineFiltered, ageSearchConfig, ageClockSubjects, activeFlagPlayback]);
+  }, [unfilteredActiveVideos, daypartFilter, searchQuery, isTimelineFiltered, timelineAgeSearch, ageClockSubjects, activeFlagPlayback]);
 
   // When timeline filtering is active, automatically synchronize timeRange and active media to new search/age criteria
   useEffect(() => {
-    if (!isTimelineFiltered || activeFlagPlayback) return;
+    if (!isTimelineFiltered || activeFlagPlayback || isMainPlayerLocked) return;
 
     const hasTextQuery = !!(searchQuery && searchQuery.trim());
     const isAgeSearchActive = ageSearchConfig.enabled && ageSearchConfig.ranges.length > 0;
@@ -9042,13 +9559,15 @@ export default function App() {
         }
       }
     }
-  }, [isTimelineFiltered, activeVideos, searchQuery, ageSearchConfig, ageClockSubjects]);
+  }, [isTimelineFiltered, activeVideos, searchQuery, ageSearchConfig, ageClockSubjects, isMainPlayerLocked]);
 
   const handleSearchQueryChange = useCallback(
     (newQuery: string) => {
+      // The search changes what the player plays only while it filters the timeline.
+      if (isTimelineFiltered && refuseWhileLocked()) return;
       setSearchQuery(newQuery);
     },
-    [],
+    [isTimelineFiltered],
   );
 
   const handleActiveVideoChange = useCallback((vid: VideoFile | null) => {
@@ -9061,6 +9580,7 @@ export default function App() {
 
   const handleDaypartFilterChange = useCallback(
     (nextDaypart: DaypartFilter) => {
+      if (refuseWhileLocked()) return;
       setDaypartFilter(nextDaypart);
 
       if (nextDaypart !== "all") {
@@ -9136,6 +9656,7 @@ export default function App() {
 
   const handleToggleTimelineFiltered = useCallback(
     (filtered: boolean) => {
+      if (refuseWhileLocked()) return;
       setIsTimelineFiltered(filtered);
       if (!filtered) {
         // Stay on currently active media but restore the rest of the timeline
@@ -9413,6 +9934,7 @@ export default function App() {
   }, [albums, isMobileView, pictureDuration]);
 
   const handleCancelFlagPlayback = useCallback(() => {
+    if (refuseWhileLocked()) return;
     setActiveFlagPlayback(null);
     setRealtimeFlagState(null);
 
@@ -9486,6 +10008,7 @@ export default function App() {
   }, [albums]);
 
   const handleScrubFlag = useCallback((flag: SavedFlag, targetOffsetSec: number) => {
+    if (refuseWhileLocked()) return;
     // 1. Check if flag's segments are loaded in stitched flag playback
     const flagSegments = videosRef.current.filter((v) => (v as any).flagId === flag.id);
     if (flagSegments.length > 0) {
@@ -9577,6 +10100,7 @@ export default function App() {
 
   // Unified stitched flag playback starter (used for BOTH Play single flag and Stitch & Play multiple flags)
   const startFlagPlayback = useCallback(async (rawFlags: SavedFlag[], loop = false) => {
+    if (refuseWhileLocked()) return false;
     if (!rawFlags || rawFlags.length === 0) return false;
 
     const sortedFlags = [...rawFlags].sort((a, b) => a.startMs - b.startMs);
@@ -9694,6 +10218,7 @@ export default function App() {
 
   // "Open in Album": Exits flag-isolated mode and opens the full parent album jumped to the flag in-place
   const handleOpenFlagInAlbum = useCallback(async (flag: SavedFlag) => {
+    if (refuseWhileLocked()) return;
     const prevSnapshot = previousViewStateRef.current;
     const targetAlbum = resolveFlagParentAlbum(flag, albums);
 
@@ -9792,7 +10317,10 @@ export default function App() {
         .sort((a, b) => a.startTime - b.startTime);
 
       const pool = matchingVids.length > 0 ? matchingVids : [...sourceList].sort((a, b) => a.startTime - b.startTime);
+      const exact = findFlagVideo(flag, pool);
+      const flagMs = exact?.timestampMs ?? flag.startMs;
       const targetVid =
+        exact?.video ||
         pool.find(
           (v) => flag.startMs >= v.startTime && flag.startMs < v.startTime + Math.max((v.duration || 0) * 1000, 1000)
         ) ||
@@ -9804,12 +10332,12 @@ export default function App() {
         setIncludePhotos(true);
       }
 
-      const minTime = pool[0]?.startTime ?? flag.startMs;
+      const minTime = pool[0]?.startTime ?? flagMs;
       const lastV = pool[pool.length - 1];
-      const maxTime = lastV ? lastV.startTime + getMediaDurationMs(lastV, pictureDuration) : flag.startMs + 60000;
+      const maxTime = lastV ? lastV.startTime + getMediaDurationMs(lastV, pictureDuration) : flagMs + 60000;
       const baseRange = hasOpenTargetAlbum && timeRangeRef.current ? timeRangeRef.current : { start: minTime, end: maxTime };
       const nextRange =
-        flag.startMs < baseRange.start || flag.startMs > baseRange.end
+        flagMs < baseRange.start || flagMs > baseRange.end
           ? { start: Math.min(baseRange.start, minTime), end: Math.max(baseRange.end, maxTime) }
           : baseRange;
 
@@ -9822,17 +10350,16 @@ export default function App() {
         setLastViewedVideoId(targetVid.id);
         setLastPlayedVideoName(targetVid.name);
         setStartPaused(false);
-        setNonStitchedBrowserOpen(false);
         setJumpToTime({
-          timestamp: flag.startMs,
+          timestamp: flagMs,
           videoId: targetVid.id,
           videoName: targetVid.name,
-          offsetSec: Math.max(0, (flag.startMs - targetVid.startTime) / 1000),
+          offsetSec: Math.max(0, (flagMs - targetVid.startTime) / 1000),
           reqId: Date.now() + Math.random(),
           autoPlay: true,
           fromSearch: false,
         });
-        setGlobalFocusTime(flag.startMs);
+        setGlobalFocusTime(flagMs);
       }
 
       setViewMode("player");
@@ -9869,7 +10396,10 @@ export default function App() {
         .sort((a, b) => a.startTime - b.startTime);
 
       const pool = matchingVids.length > 0 ? matchingVids : [...allScanned].sort((a, b) => a.startTime - b.startTime);
+      const exact = findFlagVideo(flag, pool);
+      const flagMs = exact?.timestampMs ?? flag.startMs;
       const targetVid =
+        exact?.video ||
         (flag.mediaFiles && flag.mediaFiles.length > 0
           ? pool.find((v) =>
               flag.mediaFiles!.some(
@@ -9887,11 +10417,11 @@ export default function App() {
         pool[0];
 
       if (pool.length > 0) {
-        const minTime = Math.min(pool[0].startTime, flag.startMs);
+        const minTime = Math.min(pool[0].startTime, flagMs);
         const lastV = pool[pool.length - 1];
         const maxTime = Math.max(
           lastV.startTime + getMediaDurationMs(lastV, pictureDuration),
-          flag.startMs + 60000
+          flagMs + 60000
         );
         const nextRange = { start: minTime, end: maxTime };
         setFolderFilterContext(null);
@@ -9904,16 +10434,15 @@ export default function App() {
           0,
           Math.min(
             Math.max(0, (targetVid.duration || 0) - 0.05),
-            (flag.startMs - targetVid.startTime) / 1000
+            (flagMs - targetVid.startTime) / 1000
           )
         );
         setActivePlayingVideo(targetVid);
         setLastViewedVideoId(targetVid.id);
         setLastPlayedVideoName(targetVid.name);
         setStartPaused(false);
-        setNonStitchedBrowserOpen(false);
         setJumpToTime({
-          timestamp: flag.startMs,
+          timestamp: flagMs,
           videoId: targetVid.id,
           videoName: targetVid.name,
           offsetSec,
@@ -9921,17 +10450,16 @@ export default function App() {
           autoPlay: true,
           fromSearch: false,
         });
-        setGlobalFocusTime(flag.startMs);
+        setGlobalFocusTime(flagMs);
       } else {
         setStartPaused(false);
-        setNonStitchedBrowserOpen(false);
         setJumpToTime({
-          timestamp: flag.startMs,
+          timestamp: flagMs,
           reqId: Date.now() + Math.random(),
           autoPlay: true,
           fromSearch: false,
         });
-        setGlobalFocusTime(flag.startMs);
+        setGlobalFocusTime(flagMs);
       }
     }
   }, [
@@ -10186,7 +10714,12 @@ export default function App() {
 
   const handleConsumeQueuedNext = useCallback((finishedVid: VideoFile): VideoFile | null => {
     const q = playbackQueueRef.current;
-    if (!q || q.length === 0) return null;
+    if (!q || q.length === 0) {
+      const items = cinemaPlaysNextRef.current ? cinemaPlayRef.current?.items ?? [] : [];
+      const next = items[items.findIndex((item) => item.video.id === finishedVid.id) + 1]?.video;
+      if (!next || !items.some((item) => item.video.id === finishedVid.id)) return null;
+      return videosRef.current.find((v) => v.id === next.id) || next;
+    }
     while (q.length > 0) {
       const next = q.shift()!;
       if (next && next.id !== finishedVid.id) {
@@ -10196,6 +10729,42 @@ export default function App() {
     return null;
   }, []);
 
+  const peekQueuedNext = useCallback((current: VideoFile): VideoFile | "none" | null => {
+    const queued = playbackQueueRef.current?.find((v) => v && v.id !== current.id);
+    const items = cinemaPlayRef.current?.items ?? [];
+    const index = items.findIndex((item) => item.video.id === current.id);
+    const next = queued ?? (cinemaPlaysNextRef.current && index >= 0 ? items[index + 1]?.video : undefined);
+    if (next) return videosRef.current.find((v) => v.id === next.id) || next;
+    return index >= 0 ? "none" : null;
+  }, []);
+
+  const openVideoInAlbum = (album: Album, video: VideoFile, startOffsetSec = 0) => {
+    if (refuseWhileLocked()) return;
+    lastOpenedMediaFromMapAtRef.current = Date.now();
+    const isPhotoItem = !video.isYouTube && isPhoto(video.file || video.name);
+    const dur = video.duration || 0;
+    const offsetFraction = !isPhotoItem && dur > 0 ? Math.min(0.995, Math.max(0, startOffsetSec / dur)) : 0;
+    void handlePlayAlbumAtSample(
+      album,
+      {
+        id: video.id,
+        name: video.name,
+        startTime: video.startTime,
+        duration: dur,
+        size: video.size || 0,
+        isPhoto: isPhotoItem,
+        relativePath: video.relativePath || video.file?.webkitRelativePath,
+        absolutePath: video.absolutePath || (video.file as any)?.absolutePath,
+        youtubeVideoId: video.youtubeVideoId,
+        youtubeChannel: video.youtubeChannel,
+      },
+      offsetFraction,
+    );
+  };
+  const openVideoInAlbumRef = useRef(openVideoInAlbum);
+  openVideoInAlbumRef.current = openVideoInAlbum;
+
+  const contextMenuHandlersRef = useRef<ContextMenuHandlers | null>(null);
   const contextMenuHandlers = useMemo<ContextMenuHandlers>(
     () => ({
       onOpenDriveOrFolder: (target) => {
@@ -10220,6 +10789,7 @@ export default function App() {
         }
       },
       onPlayFolderAll: async (target) => {
+        if (refuseWhileLocked()) return;
         try {
           resetBackgroundProcessingPaused();
           setIsBackgroundPaused(false);
@@ -10281,6 +10851,7 @@ export default function App() {
         }
       },
       onPlayFile: async (target) => {
+        if (refuseWhileLocked()) return;
         const key = normalizeContextPathKey(target.path);
         const alreadyLoaded =
           (target.video && videosRef.current.find((v) => v.id === target.video!.id)) ||
@@ -10300,7 +10871,22 @@ export default function App() {
           browserFileHandle: target.browserFileHandle,
         });
       },
+      onPlayUndocked: isMobileView
+        ? undefined
+        : async (target) => {
+            if (refuseWhileLocked()) return;
+            const viewBefore = viewModeRef.current;
+            // First, because the window may only be opened during the click.
+            const opening = handleUndockPanel("player", { skipMainSwitch: true });
+            if (!popupsRef.current.player) return;
+            if (target.onPlayPrimary) target.onPlayPrimary();
+            else await contextMenuHandlersRef.current?.onPlayFile(target);
+            // It plays in its own window, so this one stays where it was.
+            setViewMode(viewBefore);
+            await opening;
+          },
       onPlayNext: (target) => {
+        if (refuseWhileLocked()) return;
         void (async () => {
           try {
             const resolved = await loadFilesForTargetAsync(target);
@@ -10342,6 +10928,7 @@ export default function App() {
         })();
       },
       onAddToQueue: (target) => {
+        if (refuseWhileLocked()) return;
         void (async () => {
           try {
             const resolved = await loadFilesForTargetAsync(target);
@@ -10388,6 +10975,7 @@ export default function App() {
         setContextRifeVideo(video);
       },
       onRescanDriveOrFolder: async (target) => {
+        if (refuseWhileLocked()) return;
         try {
           if (target.type === "drive") {
             await handleRescanSystemDrives(false);
@@ -10648,7 +11236,22 @@ export default function App() {
           });
         }
       },
+      onOpenInAlbum: async (target, album) => {
+        if (refuseWhileLocked()) return;
+        const video =
+          target.video && !target.video.id.startsWith("explorer_")
+            ? target.video
+            : resolveVideosForContextTarget({ ...target, video: undefined })[0] ??
+              target.video ??
+              (await loadFilesForTargetAsync(target))[0];
+        if (!video) {
+          showAppToast({ variant: "error", title: "Open in Album", message: `Could not open "${target.name}".` });
+          return;
+        }
+        openVideoInAlbumRef.current(album, video, target.flagOffsetSec ?? 0);
+      },
       resolveVideosForTarget: resolveVideosForContextTarget,
+      loadVideosForTarget: loadFilesForTargetAsync,
     }),
     [
       albums,
@@ -10669,6 +11272,8 @@ export default function App() {
       handleOpenLocationOnMap,
     ],
   );
+
+  contextMenuHandlersRef.current = contextMenuHandlers;
 
   const handleOpenDriveOrFolderBookmark = useCallback(
     (bookmark: BookmarkItem) => {
@@ -10752,10 +11357,16 @@ export default function App() {
     saveMultiScreenPrefs(next);
   }, []);
 
+  const refuseWhileDockLocked = (panelId: DockablePanelId) =>
+    (panelId === "player" && refuseWhileLocked("main")) ||
+    (panelId === "map-player" && refuseWhileLocked("map"));
+
   // Opens the window synchronously, because browsers only allow that during the click.
   const handleUndockPanel = useCallback(
     async (panelId: DockablePanelId, opts?: UndockPanelOptions): Promise<boolean> => {
       setIsScreensMenuOpen(false);
+      // A locked player stays where it is; bringing its window to the front is fine.
+      if (!popupsRef.current[panelId] && refuseWhileDockLocked(panelId)) return false;
       const meta = DOCKABLE_PANEL_MAP[panelId];
       let popup = popupsRef.current[panelId] ?? null;
       const isNew = !popup;
@@ -10769,7 +11380,7 @@ export default function App() {
           onClosed: () => updatePopups(panelId, null),
         });
         if (!popup) {
-          showAppToast(`Could not open the ${meta.shortLabel} window.`, "error");
+          if (!opts?.isQuiet) showAppToast(`Could not open the ${meta.shortLabel} window.`, "error");
           return false;
         }
         updatePopups(panelId, popup);
@@ -10851,26 +11462,93 @@ export default function App() {
   );
 
   // Follow windows as they are dragged around, so that the saved arrangement is the real one.
+  const lastUndockedCountRef = useRef(0);
+  const captionsMissedRef = useRef(0);
+  const readWindowLayout = useCallback(async () => {
+    const [list, main, captions] = await Promise.all([
+      nativeGetDetachedPanelWindows(),
+      nativeGetMainWindowGeometry(),
+      nativeGetCaptionsWindow(),
+    ]);
+    // A minimized window reports a place far outside every screen.
+    const isPlaced = (geo: PanelWindowGeometry | null): geo is PanelWindowGeometry => Boolean(geo && geo.x > -30000);
+    const placed = list.filter(isPlaced);
+    rememberOrdinaryGeometry(isPlaced(main) ? [...placed, main] : placed);
+    setPanelGeometries((prev) => {
+      const next = { ...prev };
+      let changed = false;
+      for (const geo of placed) {
+        if (JSON.stringify(prev[geo.panelId]) === JSON.stringify(geo)) continue;
+        next[geo.panelId] = geo;
+        changed = true;
+      }
+      return changed ? next : prev;
+    });
+    if (!isLayoutRestoredRef.current) return;
+    const before = windowLayoutRef.current;
+    const panels: WindowLayoutPreset["panels"] = {};
+    for (const id of Object.keys(popupsRef.current) as DockablePanelId[]) {
+      const geo = placed.find((g) => g.panelId === id);
+      panels[id] = geo
+        ? toSavedPanelEntry(geo, ordinaryGeometriesRef.current[id])
+        : before?.panels[id] ?? { undocked: true, monitorIndex: null };
+    }
+    let mainWindow = before?.mainWindow ?? null;
+    // Missing only once can also mean that the program is ending.
+    captionsMissedRef.current = captions ? 0 : captionsMissedRef.current + 1;
+    if (isPlaced(main)) {
+      const { undocked: _, alwaysOnTop: __, ...place } = toSavedPanelEntry(main, ordinaryGeometriesRef.current.main);
+      mainWindow = place;
+    }
+    windowLayoutRef.current = {
+      mainWindow,
+      panels,
+      captions: !captions
+        ? captionsMissedRef.current > 1
+          ? null
+          : before?.captions ?? null
+        : isPlaced(captions)
+          ? {
+              x: captions.x,
+              y: captions.y,
+              width: captions.width,
+              height: captions.height,
+              alwaysOnTop: Boolean(captions.alwaysOnTop),
+            }
+          : before?.captions ?? null,
+    };
+  }, [rememberOrdinaryGeometry]);
   useEffect(() => {
-    if (undockedPanels.length === 0 || !isTauriDesktop()) return;
-    const timer = window.setInterval(async () => {
-      const list = await nativeGetDetachedPanelWindows();
-      rememberOrdinaryGeometry(list);
-      setPanelGeometries((prev) => {
-        const next = { ...prev };
-        let changed = false;
-        for (const geo of list) {
-          if (JSON.stringify(prev[geo.panelId]) === JSON.stringify(geo)) continue;
-          next[geo.panelId] = geo;
-          changed = true;
-        }
-        return changed ? next : prev;
-      });
-    }, 4000);
-    return () => window.clearInterval(timer);
-  }, [undockedPanels, rememberOrdinaryGeometry]);
+    if (!isTauriDesktop() || standaloneMediaPath) return;
+    let timer = 0;
+    let isStopped = false;
+    const follow = async () => {
+      await readWindowLayout();
+      if (!isStopped) timer = window.setTimeout(follow, 2000);
+    };
+    // Quitting closes the windows one by one; do not record that as the arrangement.
+    const hasFewer = undockedPanels.length < lastUndockedCountRef.current;
+    lastUndockedCountRef.current = undockedPanels.length;
+    timer = window.setTimeout(follow, hasFewer ? 3000 : 400);
+    return () => {
+      isStopped = true;
+      window.clearTimeout(timer);
+    };
+  }, [undockedPanels, readWindowLayout, standaloneMediaPath]);
+
+  // Before the computer is switched off from Cinema.
+  const persistStateRef = useRef(persistCurrentLastStateNow);
+  persistStateRef.current = persistCurrentLastStateNow;
+  useEffect(() => {
+    setStateSaver(async () => {
+      await readWindowLayout();
+      persistStateRef.current(true);
+    });
+    return () => setStateSaver(null);
+  }, [readWindowLayout]);
 
   const handleRedockPanel = useCallback(async (panelId: DockablePanelId, focusInMain = false) => {
+    if (refuseWhileDockLocked(panelId)) return;
     popupsRef.current[panelId]?.close();
     if (focusInMain) {
       if (panelId === "sessions") {
@@ -10972,6 +11650,7 @@ export default function App() {
   );
 
   const handleUndockAllPanels = useCallback(async () => {
+    if (refuseWhileLocked("any")) return;
     setIsScreensMenuOpen(false);
     const allIds = getAllDockablePanelIds();
     const monitorsList = msMonitors.length > 0 ? msMonitors : await listAvailableMonitors();
@@ -10994,6 +11673,7 @@ export default function App() {
   }, [msMonitors, undockedPanels, handleUndockPanel]);
 
   const handleRedockAllPanels = useCallback(async () => {
+    if (refuseWhileLocked("any")) return;
     setIsScreensMenuOpen(false);
     (Object.values(popupsRef.current) as PanelPopupHandle[]).forEach((popup) => popup.close());
     await nativeRedockAllPanels();
@@ -11039,6 +11719,7 @@ export default function App() {
       panels: WindowLayoutPreset["panels"],
       mainWindow?: WindowLayoutPreset["mainWindow"],
     ) => {
+      if (refuseWhileLocked("any")) return;
       (Object.values(popupsRef.current) as PanelPopupHandle[]).forEach((popup) => popup.close());
       await nativeRedockAllPanels();
       // Window names can be reused only once the old windows are gone.
@@ -11156,33 +11837,95 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [undockedPanels, panelGeometries, viewMode]);
 
-  // Restore default or last layout once after mount
+  /** Puts every window back where it was when the program ended. */
+  const restoreWindowLayout = async ({ mainWindow, panels, captions }: SavedWindowLayout) => {
+    if (mainWindow && isTauriDesktop()) {
+      const { x, y, width, height, maximized, fullscreen } = mainWindow;
+      const isThere =
+        x !== undefined && y !== undefined && isOnSomeMonitor(await listAvailableMonitors(), { x, y, width, height });
+      if (isThere) await nativeSetMainWindowGeometry({ x, y, width, height, maximized: Boolean(maximized) });
+      if (fullscreen) setIsAppFullscreen(await enterFullscreenNative());
+    }
+    const open = async (id: DockablePanelId) => {
+      const cfg = panels[id]!;
+      return handleUndockPanel(id, {
+        x: cfg.x,
+        y: cfg.y,
+        width: cfg.width,
+        height: cfg.height,
+        maximized: cfg.maximized,
+        fullscreen: cfg.fullscreen,
+        alwaysOnTop: cfg.alwaysOnTop,
+        monitorIndex: cfg.monitorIndex ?? undefined,
+        skipMainSwitch: true,
+        isQuiet: true,
+      });
+    };
+    const ids = (Object.keys(panels) as DockablePanelId[]).filter(
+      (id) => panels[id]?.undocked && DOCKABLE_PANEL_MAP[id] && !(bootMode === "no-map" && id.startsWith("map")),
+    );
+    const refused: DockablePanelId[] = [];
+    for (const id of ids) {
+      if (!popupsRef.current[id] && !(await open(id))) refused.push(id);
+    }
+    if (captions) await nativeRestoreCaptionsWindow(captions);
+    // Opening the others took the keyboard away from this one.
+    if (ids.length > 0 || captions) await nativeSetMainWindowGeometry({});
+    if (refused.length === 0) return;
+    // Some systems only open windows after a click.
+    showAppToast("Click anywhere to bring back your other windows.", "info");
+    await new Promise<void>((resolve) => {
+      window.addEventListener(
+        "pointerdown",
+        () => {
+          void Promise.all(refused.map(open)).then(() => resolve());
+        },
+        { once: true, capture: true },
+      );
+    });
+  };
+  const restoreWindowLayoutRef = useRef(restoreWindowLayout);
+  restoreWindowLayoutRef.current = restoreWindowLayout;
+
+  // Restore the default layout, or everything as it was, once after the start
   useEffect(() => {
-    if (msRestoredStartupRef.current) return;
+    if (msRestoredStartupRef.current || bootMode === "prompt") return;
     msRestoredStartupRef.current = true;
-    const t = window.setTimeout(() => {
-      if (msPrefs.autoRestoreDefaultLayout) {
-        const def = msLayouts.find((l) => l.isDefault);
+    if (bootMode === "safe" || standaloneMediaPath) {
+      isLayoutRestoredRef.current = true;
+      return;
+    }
+    window.setTimeout(async () => {
+      try {
+        const def = msPrefs.autoRestoreDefaultLayout ? msLayouts.find((l) => l.isDefault) : undefined;
         if (def) {
-          void handleApplyLayoutObject(def.name, def.mainViewMode, def.panels, def.mainWindow);
+          await handleApplyLayoutObject(def.name, def.mainViewMode, def.panels, def.mainWindow);
           return;
         }
-      }
-      if (msPrefs.autoRestoreLastLayout) {
-        const last = loadLastSessionLayoutSnapshot();
-        if (last && Object.values(last.panels).some((p) => p?.undocked)) {
-          void handleApplyLayoutObject("Last Session", last.mainViewMode, last.panels);
+        const { cfg, snap } = startupLastState;
+        if (cfg.restoreFullWorkspaceState && snap?.windowLayout?.panels) {
+          await restoreWindowLayoutRef.current(snap.windowLayout);
+          return;
         }
+        const last = loadLastSessionLayoutSnapshot();
+        const wantsLast = msPrefs.autoRestoreLastLayout || cfg.restoreFullWorkspaceState;
+        if (wantsLast && last && Object.values(last.panels).some((p) => p?.undocked)) {
+          await restoreWindowLayoutRef.current({ mainWindow: null, panels: last.panels, captions: null });
+        }
+      } catch (err) {
+        console.warn("Could not restore the windows:", err);
+      } finally {
+        isLayoutRestoredRef.current = true;
       }
-    }, 900);
-    return () => window.clearTimeout(t);
-  }, [msPrefs.autoRestoreDefaultLayout, msPrefs.autoRestoreLastLayout, msLayouts, handleApplyLayoutObject]);
+    }, 300);
+  }, [bootMode, standaloneMediaPath]);
 
   // Shared by the pinned panel, the floating drawer and the undocked windows.
   const renderSessionManager = (onClose: () => void, favoritesOnly = false) => (
       <SessionManager
         videos={unfilteredActiveVideos.length > 0 ? unfilteredActiveVideos : videos}
         onSelectRange={(start, end, targetView = "player") => {
+          if (refuseWhileLocked()) return;
           const newTimeRange = { start, end };
           setTimeRange(newTimeRange);
           timeRangeRef.current = newTimeRange;
@@ -11231,7 +11974,7 @@ export default function App() {
         onCancelFlagPlayback={handleCancelFlagPlayback}
         isFlagPlaybackActive={Boolean(activeFlagPlayback)}
         isPlayerLoopEnabled={forceContinuousPlay}
-        onTogglePlayerLoop={(nextLoop) => setForceContinuousPlay(nextLoop)}
+        onTogglePlayerLoop={unlessLocked(setForceContinuousPlay)}
         onScrubFlag={handleScrubFlag}
         timeFormat={getGlobalTimeFormat()}
         isPinned={isRightPanelPinned}
@@ -11255,6 +11998,52 @@ export default function App() {
       />
   );
 
+  const cinemaLibrary = {
+    albums: cinemaAlbums,
+    albumVideos: albumVideosCacheRef.current,
+    calc: calculatedGpsSettings,
+    canUseMap: bootMode !== "no-map",
+  };
+  // Albums, Cinema and the Map get ready while nothing else happens, so that they open at once.
+  const openAlbumVideos = activeAlbum ? allAlbumVideos : videos;
+  const readyContentKey = useMemo(
+    () =>
+      `${activeAlbum?.id ?? ""}|${openAlbumVideos.length}|${albums
+        .map((a) => `${a.id}:${a.name}:${a.scanStats?.totalFiles ?? 0}`)
+        .join("|")}`,
+    [activeAlbum?.id, openAlbumVideos.length, albums],
+  );
+  const readyViews = useReadyViews({
+    isOn:
+      (bootMode === "normal" || bootMode === "no-map") &&
+      !splashVisible &&
+      !standaloneMediaPath &&
+      !isMobileView &&
+      !isScanningDirs &&
+      !hasBlockingAppModal,
+    viewMode,
+    contentKey: readyContentKey,
+    canPrepareCinema: viewMode !== "list" && !popups.list,
+    prepareMap:
+      bootMode === "no-map" || bootMapDisabled
+        ? null
+        : async (shouldStop) => {
+            preloadOfflineMap();
+            const { pointCount } = await prewarmMapSessionCache(
+              albums,
+              albumVideosCacheRef.current,
+              calculatedGpsSettings,
+              {
+                videos: openAlbumVideos,
+                deadlineMs: Infinity,
+                maxThumbnails: 25,
+                shouldCancel: shouldStop,
+                onStatus: () => {},
+              },
+            );
+            return pointCount > 0;
+          },
+  });
   const mainGroupProps: Partial<React.ComponentProps<typeof UnifiedPlayer>> | null = mainGroup && {
     videos: mainGroup.videos,
     allVideos: mainGroup.videos,
@@ -11268,7 +12057,6 @@ export default function App() {
     forceContinuousPlay: groupLoop,
     setForceContinuousPlay: setGroupLoop,
     isNonStitchedMode: false,
-    nonStitchedBrowserOpen: false,
     startPaused: false,
     daypartFilter: "all",
     searchQuery: "",
@@ -11279,15 +12067,28 @@ export default function App() {
     onSetAlbumThumbnail: undefined,
     onDrillDown: undefined,
     onSaveCombinedVideo: undefined,
+    ...(mainGroup.isCinema && {
+      onActiveVideoChange: (video: VideoFile | null) => video && setCinemaGroupVideo(video),
+      onPlayerStateSnapshotChange: (state) => {
+        cinemaGroupStateRef.current = state;
+      },
+      forceContinuousPlay,
+      setForceContinuousPlay,
+    }),
   };
-  const mainGroupSurface = mainGroup ? (
-    <MapGroupBanner title={mainGroup.title} backLabel="Back to album" onBack={handleBackToAlbum} />
+  // Cinema has its own bar, with the way back.
+  const mainGroupSurface = mainGroup?.isCinema && hasCinemaBar ? null : mainGroup ? (
+    <MapGroupBanner
+      title={mainGroup.title}
+      from={mainGroup.isCinema ? "From Cinema" : undefined}
+      backLabel="Back to album" onBack={handleBackToAlbum} />
   ) : (
     <MapGroupMirrorOverlay />
   );
 
   return (
     <ContextMenuProvider albums={albums} handlers={contextMenuHandlers}>
+    <LockNotice />
     <div
       className="flex flex-col h-screen bg-zinc-950 overflow-hidden font-sans text-zinc-50 relative"
     >
@@ -11395,6 +12196,7 @@ export default function App() {
             daypartFilter={daypartFilter}
             onDaypartFilterChange={handleDaypartFilterChange}
             onSelectRange={(start, end, viewModeTarget = "player") => {
+              if (refuseWhileLocked()) return;
               const newTimeRange = { start, end };
               setTimeRange(newTimeRange);
               timeRangeRef.current = newTimeRange;
@@ -11516,6 +12318,22 @@ export default function App() {
               >
                 <Library className="w-3.5 h-3.5" />
                 <span>Albums</span>
+              </button>
+              <button
+                onClick={() => {
+                  recordSubsystemActivity("UI", `Switched view -> cinema (from ${viewMode})`);
+                  setViewMode("cinema");
+                  if (isMobileView) setIsMobileMenuOpen(false);
+                }}
+                className={`flex items-center gap-1.5 px-3 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                  viewMode === "cinema"
+                    ? "bg-zinc-850 text-white shadow-sm font-bold border border-zinc-700/60"
+                    : "text-zinc-400 hover:text-white"
+                }`}
+                title="Your TV shows, movies and vacations on a big screen, from the open album or from all albums"
+              >
+                <Popcorn className="w-3.5 h-3.5 text-green-400" />
+                <span>Cinema</span>
               </button>
               <button
                 onClick={() => {
@@ -11770,7 +12588,7 @@ export default function App() {
                 <div className="flex items-center gap-1.5 shrink-0">
                   <button
                     onClick={async () => {
-                      if (!activeAlbum) return;
+                      if (!activeAlbum || refuseWhileLocked()) return;
                       if (isYouTubeAlbum(activeAlbum)) {
                         try {
                           showAppToast(`Syncing YouTube sources for "${activeAlbum.name}"…`, "info");
@@ -11864,6 +12682,7 @@ export default function App() {
                         <div
                           key={idx}
                           onClick={() => {
+                            if (refuseWhileLocked()) return;
                             let start = Infinity;
                             let end = -Infinity;
                             for (let i = 0; i < videos.length; i++) {
@@ -12178,8 +12997,14 @@ export default function App() {
         {/* Video Player Segment and right panel */}
         <div className={`flex-grow overflow-hidden min-h-0 relative flex flex-col gap-4 mb-2 mx-2 ${(isPlayerFullWindow || (isAppFullscreen && viewMode === "player")) ? "z-[65]" : "z-20"}`}>
           <div className={`flex-grow overflow-hidden min-h-0 bg-zinc-900 relative flex flex-col ${(isAppFullscreen || isPlayerFullWindow) && viewMode === "player" ? "rounded-none border-0" : "border border-zinc-800 rounded-2xl"}`}>
-            {(viewMode === "albums" || popups.albums) && (
-              <div className={viewMode === "albums" ? "flex flex-col flex-1 h-full min-h-0 font-group-ui font-group-hover-highlight" : "hidden"}>
+            {(viewMode === "albums" || popups.albums || readyViews.versions.albums > 0) && (
+              <ReadyView
+                isInUse={viewMode === "albums" || Boolean(popups.albums)}
+                isShown={viewMode === "albums"}
+                isPreparing={readyViews.preparing === "albums"}
+                version={readyViews.versions.albums}
+                className="flex flex-col flex-1 h-full min-h-0 font-group-ui font-group-hover-highlight"
+              >
                 <UndockableView
                   popup={popups.albums ?? null}
                   onShow={() => void handleFocusPanel("albums")}
@@ -12194,7 +13019,7 @@ export default function App() {
                     videos={videos}
                     albumVideosCache={albumVideosCacheRef.current}
                     onPlayAlbum={handlePlayAlbum}
-                    onOpenAlbum={handleOpenAlbum}
+                    onOpenAlbum={handleOpenAlbumInFolders}
                     onOpenAlbumAtSample={handlePlayAlbumAtSample}
                     authorizedDrives={effectiveAuthorizedDrives}
                     expiredDrives={effectiveExpiredDrives}
@@ -12228,15 +13053,15 @@ export default function App() {
                   />
                 </Profiler>
                 </UndockableView>
-              </div>
+              </ReadyView>
             )}
-            {(viewMode === "player" || videos.length > 0 || playerPopup) && (
+            {(viewMode === "player" || videos.length > 0 || playerPopup || isMainPlayerLocked) && (
               <div
                 className={`flex flex-col flex-1 h-full min-h-0 font-group-video font-group-hover-highlight ${
                   viewMode === "player"
                     ? "relative"
-                    : playerPopup
-                      ? // Keep producing frames for the undocked window; display:none would pause them.
+                    : playerPopup || isMainPlayerLocked
+                      ? // Keep producing frames for the undocked window or a locked player; display:none would pause them.
                         "absolute inset-0 -z-10 opacity-0 pointer-events-none"
                       : "relative hidden"
                 }`}
@@ -12292,19 +13117,27 @@ export default function App() {
               >
                 {viewMode === "player" && <MapPreviewOverlay player="main" />}
                 {viewMode === "player" && !playerPopup && mainGroupSurface}
-                {viewMode === "player" && !playerPopup && <ResumeNotice onStartOver={handleStartOver} />}
+                {viewMode === "player" && !playerPopup && (
+                  <ResumeNotice
+                    onStartOver={handleStartOver}
+                    isPlayerFullWindow={isPlayerFullWindow}
+                    isLower={hasCinemaBar}
+                  />
+                )}
+                {viewMode === "player" && !playerPopup && cinemaEndScreen}
                 {playerPopup &&
                   createPortal(
                     <SurfaceWindowContext.Provider value={playerPopup.win}>
                       <MapPreviewOverlay player="main" />
                       {mainGroupSurface}
-                      <ResumeNotice onStartOver={handleStartOver} />
+                      <ResumeNotice onStartOver={handleStartOver} isLower={hasCinemaBar} />
+                      {cinemaEndScreen}
                     </SurfaceWindowContext.Provider>,
                     playerPopup.host,
                   )}
                 <Profiler id="UnifiedPlayer" onRender={onReactProfileRender}>
                   <UnifiedPlayer
-                    isActive={viewMode === "player" || Boolean(playerPopup)}
+                    isActive={viewMode === "player" || Boolean(playerPopup) || isMainPlayerLocked}
                     isVisibleInMainWindow={viewMode === "player"}
                     undockedPopup={playerPopup}
                     onToggleUndock={() =>
@@ -12316,9 +13149,6 @@ export default function App() {
                     initialPlayerUiState={startupLastState.cfg.restoreFullWorkspaceState ? startupLastState.snap?.playerUi ?? null : null}
                     onPlayerStateSnapshotChange={handlePlayerStateSnapshotChange}
                     isNonStitchedMode={isNonStitchedMode}
-                    onSelectNonStitchedMedia={handleSelectNonStitchedMedia}
-                    nonStitchedBrowserOpen={nonStitchedBrowserOpen}
-                    onSetNonStitchedBrowserOpen={setNonStitchedBrowserOpen}
                 volume={globalVolume}
                 onVolumeChange={handleGlobalVolumeChange}
                 videos={currentViewVideos}
@@ -12373,6 +13203,9 @@ export default function App() {
                   setIsBookmarksOpen(false);
                 }}
                 onConsumeQueuedNext={handleConsumeQueuedNext}
+                peekQueuedNext={peekQueuedNext}
+                shouldStopAfter={shouldStopAfterCinema}
+                renderCinemaBar={cinemaPlay?.hasEnded ? null : renderCinemaBar}
                 onDrillDown={(v) => {
                   setTimeRange({
                     start: getStartOfDay(v.startTime),
@@ -12424,6 +13257,7 @@ export default function App() {
                   });
                 }}
                 onChangeTimeRange={(start, end) => {
+                  if (refuseWhileLocked()) return;
                   const newTimeRange = { start, end };
                   setTimeRange(newTimeRange);
                   timeRangeRef.current = newTimeRange;
@@ -12472,7 +13306,7 @@ export default function App() {
                 </UndockableView>
               </div>
             )}
-            {(viewMode === "map" || popups.map || popups["map-player"]) && (
+            {(viewMode === "map" || popups.map || popups["map-player"] || isMapPlayerLocked) && (
               <div
                 className={`flex flex-col flex-1 h-full min-h-0 overflow-hidden font-group-ui font-group-hover-highlight ${
                   viewMode === "map"
@@ -12589,32 +13423,9 @@ export default function App() {
                       isSystemModalOpen: hasBlockingAppModal,
                       isMobileView,
                     }}
-                    onOpenInAlbum={(album, video, startOffsetSec = 0) => {
-                      lastOpenedMediaFromMapAtRef.current = Date.now();
-                      const isPhotoItem = !video.isYouTube && isPhoto(video.file || video.name);
-                      const dur = video.duration || 0;
-                      const offsetFraction =
-                        !isPhotoItem && dur > 0
-                          ? Math.min(0.995, Math.max(0, startOffsetSec / dur))
-                          : 0;
-                      void handlePlayAlbumAtSample(
-                        album,
-                        {
-                          id: video.id,
-                          name: video.name,
-                          startTime: video.startTime,
-                          duration: dur,
-                          size: video.size || 0,
-                          isPhoto: isPhotoItem,
-                          relativePath: video.relativePath || video.file?.webkitRelativePath,
-                          absolutePath: video.absolutePath || (video.file as any)?.absolutePath,
-                          youtubeVideoId: video.youtubeVideoId,
-                          youtubeChannel: video.youtubeChannel,
-                        },
-                        offsetFraction
-                      );
-                    }}
+                    onOpenInAlbum={openVideoInAlbum}
                     onOpenInPlayer={(v) => {
+                      if (refuseWhileLocked()) return;
                       lastOpenedMediaFromMapAtRef.current = Date.now();
                       const targetTime = v.startTime;
                       if (isTimelineFiltered) {
@@ -12737,7 +13548,7 @@ export default function App() {
                       return newAlbum;
                     }}
                     onOpenFilteredAsAlbum={(filteredVids, mapFilter, gpsSeeds) => {
-                      if (!filteredVids || filteredVids.length === 0) return;
+                      if (!filteredVids || filteredVids.length === 0 || refuseWhileLocked()) return;
                       lastOpenedMediaFromMapAtRef.current = Date.now();
                       // Generate next available "Map View Album #N" name (user can rename anytime)
                       const existingNames = new Set(
@@ -12910,13 +13721,14 @@ export default function App() {
                 pictureDuration={pictureDuration}
                 setPictureDuration={setPictureDuration}
                 includePhotos={includePhotos}
-                setIncludePhotos={setIncludePhotos}
+                setIncludePhotos={unlessLocked(setIncludePhotos)}
                 includeVideos={includeVideos}
-                setIncludeVideos={setIncludeVideos}
+                setIncludeVideos={unlessLocked(setIncludeVideos)}
                 corruptFiles={corruptFiles}
                 editedVideos={editedVideos}
                 onClearEditedVideos={() => setEditedVideos([])}
                 onPlayCorruptFiles={(corruptVideos) => {
+                  if (refuseWhileLocked()) return;
                   if (corruptVideos && corruptVideos.length > 0) {
                     const sorted = [...corruptVideos].sort((a, b) => a.startTime - b.startTime);
                     setVideos(sorted);
@@ -12943,6 +13755,33 @@ export default function App() {
                 </UndockableView>
               </div>
             )}
+            {(viewMode === "cinema" || readyViews.versions.cinema > 0) && (
+              <ReadyView
+                isInUse={viewMode === "cinema"}
+                isShown={viewMode === "cinema"}
+                isPreparing={readyViews.preparing === "cinema"}
+                version={readyViews.versions.cinema}
+                className="flex flex-col flex-1 h-full min-h-0"
+              >
+                <CinemaView
+                  album={activeAlbum || null}
+                  videos={openAlbumVideos}
+                  isActive={viewMode === "cinema"}
+                  isPreparing={readyViews.preparing === "cinema"}
+                  onPrepared={readyViews.onCinemaPrepared}
+                  onPlay={(request) => {
+                    setFromMainCinema(true);
+                    handleCinemaPlay(request);
+                  }}
+                  photoSec={pictureDuration}
+                  onFolderChanges={handleCinemaFolderChanges}
+                  isAlbumLoading={isScanningDirs}
+                  onRescan={handleCinemaRescan}
+                  library={cinemaLibrary}
+                  onExit={() => setViewMode("albums")}
+                />
+              </ReadyView>
+            )}
             {(viewMode === "list" || popups.list) && (
               <div className={viewMode === "list" ? "flex flex-col flex-1 h-full min-h-0 font-group-ui font-group-hover-highlight" : "hidden"}>
                 <UndockableView
@@ -12967,11 +13806,12 @@ export default function App() {
                     lastViewedVideoId={lastViewedVideoId}
                     lastPlayedVideoName={lastPlayedVideoName}
                     includePhotos={includePhotos}
-                    onTogglePhotos={() => setIncludePhotos((prev) => !prev)}
+                    onTogglePhotos={unlessLocked(() => setIncludePhotos((prev) => !prev))}
                     minScrubThumbnailSize={minScrubThumbnailSize}
                     onChangeMinScrubThumbnailSize={setMinScrubThumbnailSize}
                     onToggleExclude={handleToggleExclude}
                     onBatchToggleExclude={(videoIds, exclude) => {
+                      if (refuseWhileLocked()) return;
                       const idSet = new Set(videoIds);
                       setVideos((prev) => {
                         const newVids = prev.map((v) => idSet.has(v.id) ? { ...v, excluded: exclude } : v);
@@ -13022,7 +13862,24 @@ export default function App() {
                         return newVids;
                       });
                     }}
+                    cinema={{
+                      onPlay: (request) => {
+                        setFromMainCinema(false);
+                        handleCinemaPlay(request);
+                      },
+                      photoSec: pictureDuration,
+                      onFolderChanges: handleCinemaFolderChanges,
+                      isAlbumLoading: isScanningDirs,
+                      onRescan: handleCinemaRescan,
+                      library: cinemaLibrary,
+                      onExit: () => {
+                        if (popupsRef.current.list) void handleRedockPanel("list");
+                        else setViewMode("albums");
+                      },
+                    }}
                     onSelectMedia={(v, clickedOffsetSec = 0) => {
+                      if (refuseWhileLocked()) return;
+                      setCinemaPlay(null);
                       const offsetSec = clickedOffsetSec || resumeOffsetFor(v);
                       const targetTime = v.startTime + offsetSec * 1000;
                       if (isTimelineFiltered) {
@@ -13062,7 +13919,7 @@ export default function App() {
                 timeRange={timeRange}
                 isEntireTimelineView={isEntireAlbumRange}
                 onClearTimeRange={() => {
-                  if (allAlbumMediaForThumbnails.length === 0) return;
+                  if (allAlbumMediaForThumbnails.length === 0 || refuseWhileLocked()) return;
                   let minTime = Infinity;
                   let maxTime = -Infinity;
                   for (let i = 0; i < allAlbumMediaForThumbnails.length; i++) {
@@ -13110,6 +13967,7 @@ export default function App() {
                   setViewMode("list");
                 }}
                 onPlayVideo={(v, clickedOffsetSec) => {
+                  if (refuseWhileLocked()) return;
                   const offsetSec = clickedOffsetSec || resumeOffsetFor(v);
                   const targetTime = v.startTime + offsetSec * 1000;
                   if (isTimelineFiltered) {

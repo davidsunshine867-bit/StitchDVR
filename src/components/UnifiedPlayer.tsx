@@ -85,7 +85,6 @@ import {
   SponsorBlockSegment,
   isSteamDashVideo,
 } from "../types";
-import AlbumDirectoryBrowser from "./AlbumDirectoryBrowser";
 import { FilmstripLoadingText } from "./FilmstripLoadingText";
 import { getFilmstripSettings, useFilmstripSettings } from "../filmstripSettings";
 import AspectLockedFilmstrip, {
@@ -94,6 +93,7 @@ import AspectLockedFilmstrip, {
 import React, {
   useState,
   useRef,
+  useReducer,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -104,6 +104,16 @@ import { MediaMirrorCanvas } from "./MediaMirrorCanvas";
 import { useIsPreviewOver } from "./mapPreviewPlayback";
 import { setGroupMirror, setGroupPlaying, useGroupMirror } from "./mapGroupPlayback";
 import { SavedPositionMarker } from "./SavedPositionMarker";
+import {
+  refuseWhileLocked,
+  setMainWindowGuard,
+  setPlayerLocked,
+  showLockNotice,
+  useFrozenWhile,
+  usePlayerLocked,
+} from "../playerLock";
+import { LEAVE_FULLSCREEN_EVENT } from "../cinema/cinemaSession";
+import { getLastStateConfig } from "../lastStateUtils";
 import { createResumeRecorder, getSavedPosition, registerResumeSampler } from "../resumePlayback";
 import type { PanelPopupHandle } from "../multiscreen/panelPopup";
 import { eventWindow, SurfaceWindowContext, surfacePortalTarget } from "../multiscreen/surfaceContext";
@@ -255,6 +265,7 @@ import {
 } from "../youtube/sponsorBlock";
 import { ThumbnailGeneratorModal } from "./ThumbnailGeneratorModal";
 import { DateTimeHudOverlay, OverlayBounds } from "./DateTimeHudOverlay";
+import { getLocationParts, type LocationParts } from "../locationText";
 import { AgeClockHudOverlay, DEFAULT_SUBJECTS } from "./AgeClockHudOverlay";
 import { StopwatchHudOverlay } from "./StopwatchHudOverlay";
 import { GrowthChartHudOverlay } from "./GrowthChartHudOverlay";
@@ -378,6 +389,11 @@ import {
 } from "./RealFpsTelemetryHud";
 import { ResourceMonitorHud } from "./ResourceMonitorHud";
 import { PlayerMinimapOverlay } from "./PlayerMinimapOverlay";
+import { LocationPinIcon } from "./LocationPinIcon";
+import { useAllAlbums } from "../context/AlbumsContext";
+import { useContextMenu } from "../context/ContextMenuContext";
+import { getVideoAbsoluteOrRelativePath } from "../contextMenuTypes";
+import { getAlbumsForFlag } from "../flagAlbums";
 import {
   DecoderEngine,
   DecoderRuntimeState,
@@ -388,7 +404,8 @@ import RifeExportModal from "./RifeExportModal";
 import { rifeExportQueue, useRifeExportQueue } from "../rifeExportQueue";
 import { SubtitleOverlay } from "../subtitles/SubtitleOverlay";
 import { SubtitlePopover } from "../subtitles/SubtitlePopover";
-import { SubtitleStyleModal } from "../subtitles/SubtitleStyleModal";
+import { SubtitleStylePanel } from "../subtitles/SubtitleStylePanel";
+import { AUDIO_EQ_WINDOW, SUBTITLE_STYLE_WINDOW, ToolWindow, useToolWindow } from "../multiscreen/ToolWindow";
 import { DetachedCaptionsWindow } from "../subtitles/DetachedCaptionsWindow";
 import {
   DEFAULT_SUBTITLE_STYLE,
@@ -403,6 +420,8 @@ import {
   getChatLogEntriesForTime,
   getNearbyCuesWindow,
   getOverrideKey,
+  buildSampleEntries,
+  hideExpiredChatEntries,
   loadSubtitleSettings,
   probeEmbeddedSubtitlesForMedia,
   probeMediaTracks,
@@ -414,7 +433,7 @@ import {
   subscribeCaptionsSync,
 } from "../subtitles/cueStore";
 import { WaveformPopupWindow } from "../audio/WaveformPopupWindow";
-import { KinetiFieldSettingsModal } from "../audio/KinetiFieldSettingsModal";
+import { KinetiFieldSettingsPanel } from "../audio/KinetiFieldSettingsPanel";
 import {
   kinetiFieldEngine,
   loadAudioDspSettings,
@@ -514,6 +533,12 @@ interface UnifiedPlayerProps {
   onSetAlbumThumbnail?: (albumId: string, thumbDataUrl: string) => void;
   onOpenFlags?: () => void;
   onConsumeQueuedNext?: (finishedVideo: VideoFile) => VideoFile | null;
+  /** The video onConsumeQueuedNext would give, to load it ahead. "none": it stops after this one. */
+  peekQueuedNext?: (currentVideo: VideoFile) => VideoFile | "none" | null;
+  /** With nothing queued: stop after this video instead of going on with the album. */
+  shouldStopAfter?: (finishedVideo: VideoFile) => boolean;
+  /** Drawn on the picture among the player's own buttons, and hidden together with them. */
+  renderCinemaBar?: ((isHidden: boolean) => React.ReactNode) | null;
   activeFlagPlayback?: {
     flags: any[];
     currentIndex: number;
@@ -546,9 +571,6 @@ interface UnifiedPlayerProps {
     playerUi: PlayerUiStateSnapshot;
   }) => void;
   isNonStitchedMode?: boolean;
-  onSelectNonStitchedMedia?: (video: VideoFile, offsetSec?: number) => void;
-  nonStitchedBrowserOpen?: boolean;
-  onSetNonStitchedBrowserOpen?: (open: boolean) => void;
   onOpenOnMap?: (videoId: string, coords?: GpsCoordinates | null, zoom?: number | null) => void;
   configNamespace?: string;
   syncConfigWithMain?: boolean;
@@ -614,6 +636,53 @@ const EMPTY_SURFACE_BOUNDS: SurfaceBounds = {
 
 const HUD_CONFIG_KEY_PATTERN =
   /^stitch_dvr_(hud_|age_?clock_|stopwatch_|growth_chart|player_minimap_rect)/;
+
+/** "Open in Album" in the player's own right-click menu; with more than one album, they are listed. */
+const PlayerOpenInAlbum: React.FC<{ video: VideoFile; openAlbumId?: string; onDone: () => void }> = ({
+  video,
+  openAlbumId,
+  onDone,
+}) => {
+  const allAlbums = useAllAlbums();
+  const { openInAlbum } = useContextMenu();
+  const [isListOpen, setIsListOpen] = useState(false);
+  const own = useMemo(
+    () => getAlbumsForFlag(video, allAlbums, allAlbums.find((a) => a.id === openAlbumId) ?? null),
+    [video, allAlbums, openAlbumId],
+  );
+  if (own.length === 0) return null;
+  const open = (album: Album) => {
+    onDone();
+    void openInAlbum(
+      { type: "file", path: getVideoAbsoluteOrRelativePath(video), name: video.name, video, sourceView: "player" },
+      album,
+    );
+  };
+  const row =
+    "w-full flex items-center gap-2.5 px-2.5 py-2 hover:bg-emerald-950/40 hover:text-emerald-200 rounded-lg transition-colors cursor-pointer text-left font-semibold text-[11px]";
+  return (
+    <>
+      <button
+        type="button"
+        className={row}
+        title={own.map((album) => album.name).join(", ")}
+        onClick={() => (own.length === 1 ? open(own[0]) : setIsListOpen((prev) => !prev))}
+      >
+        <FolderOpen className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+        <span className="text-emerald-300 truncate">
+          {own.length === 1 ? `Open in Album: ${own[0].name}` : `Open in Album (${own.length})`}
+        </span>
+      </button>
+      {isListOpen &&
+        own.length > 1 &&
+        own.map((album) => (
+          <button key={album.id} type="button" className={`${row} pl-8`} title={album.name} onClick={() => open(album)}>
+            <span className="truncate">{album.name}</span>
+          </button>
+        ))}
+    </>
+  );
+};
 
 function EditableText({
   value,
@@ -772,9 +841,19 @@ export default function UnifiedPlayer(props: UnifiedPlayerProps) {
     }),
     [configNamespace, syncConfigWithMain, configSyncEpoch, onAutoDetachConfigSync],
   );
+  // These are shared with the other player and with Settings, so a locked player keeps its own.
+  const isLocked = usePlayerLocked(configNamespace ? "map" : "main");
+  const frozen = useFrozenWhile(isLocked, {
+    volume: props.volume,
+    forceContinuousPlay: props.forceContinuousPlay,
+    pictureDuration: props.pictureDuration,
+    transitionDelay: props.transitionDelay,
+    autoplayDelay: props.autoplayDelay,
+    preloadBuffer: props.preloadBuffer,
+  });
   return (
     <PlayerConfigScopeProvider value={scopeValue}>
-      <UnifiedPlayerCore {...props} />
+      <UnifiedPlayerCore {...props} {...frozen} />
     </PlayerConfigScopeProvider>
   );
 }
@@ -836,6 +915,9 @@ function UnifiedPlayerCore({
   onSetAlbumThumbnail,
   onOpenFlags,
   onConsumeQueuedNext,
+  peekQueuedNext,
+  shouldStopAfter,
+  renderCinemaBar,
   activeFlagPlayback,
   flagPlaybackProgress,
   flagPlaybackElapsedSec,
@@ -847,9 +929,6 @@ function UnifiedPlayerCore({
   initialPlayerUiState,
   onPlayerStateSnapshotChange,
   isNonStitchedMode = false,
-  onSelectNonStitchedMedia,
-  nonStitchedBrowserOpen,
-  onSetNonStitchedBrowserOpen,
   onOpenOnMap,
   undockedPopup = null,
   onToggleUndock,
@@ -876,6 +955,9 @@ function UnifiedPlayerCore({
   activeAlbumRef.current = activeAlbum || null;
   const [searchInput, setSearchInput] = useState(searchQuery);
   const [isNewFlagModalOpen, setIsNewFlagModalOpen] = useState(false);
+  /** The spot a flag was asked for with a right-click; empty for the current position. */
+  const [flagStartAt, setFlagStartAt] = useState<{ timestampMs: number; videoId: string } | null>(null);
+  const rightClickSpotRef = useRef<{ timestampMs: number; videoId: string } | null>(null);
 
   useEffect(() => {
     setSearchInput(searchQuery);
@@ -1414,6 +1496,7 @@ function UnifiedPlayerCore({
     return block.startTime + timeInside;
   }, [findContigBlockBinarySearch]);
 
+  const [videoLoadRequest, requestVideoLoad] = useReducer((n: number) => n + 1, 0);
   const lastManualScrubTimeRef = useRef<number | null>(null);
   const lastManualScrubSetTimeRef = useRef<number>(0);
   const pendingManualSeekRef = useRef<boolean>(false);
@@ -1471,7 +1554,10 @@ function UnifiedPlayerCore({
     }
   }, []);
 
-  const [engineOptionsSeq, setEngineOptionsSeq] = useState(0);
+  // Settings changed elsewhere reach a locked player once it is unlocked.
+  const isLockedByUser = usePlayerLocked(cfgStorage.isMapPlayer ? "map" : "main");
+  const [liveEngineOptionsSeq, setEngineOptionsSeq] = useState(0);
+  const engineOptionsSeq = useFrozenWhile(isLockedByUser, liveEngineOptionsSeq);
   useEffect(() => {
     const handleUpdate = () => setEngineOptionsSeq((prev) => prev + 1);
     window.addEventListener("engine-options-changed", handleUpdate);
@@ -1491,9 +1577,10 @@ function UnifiedPlayerCore({
     return cfgStorage.getItem("stitch_dvr_hover_preview_en") !== "false";
   }, [engineOptionsSeq, cfgStorage]);
 
-  const [perfSettings, setPerfSettings] = useState<VideoPerformanceSettings>(() =>
+  const [livePerfSettings, setPerfSettings] = useState<VideoPerformanceSettings>(() =>
     getPerformanceSettings(),
   );
+  const perfSettings = useFrozenWhile(isLockedByUser, livePerfSettings);
   const perfSettingsRef = useRef<VideoPerformanceSettings>(perfSettings);
   perfSettingsRef.current = perfSettings;
   const [fsAutoWakeActive, setFsAutoWakeActive] = useState<boolean>(false);
@@ -1504,6 +1591,15 @@ function UnifiedPlayerCore({
   decoderStateRef.current = decoderState;
   const [isResourceMonitorOpen, setIsResourceMonitorOpen] = useState<boolean>(false);
   const [resourceMonitorBounds, setResourceMonitorBounds] = useState<OverlayBounds | null>(null);
+  const [isLocationTextOpen, setIsLocationTextOpen] = useState(
+    () => cfgStorage.getItem("stitch_dvr_hud_loc_open") === "true",
+  );
+  const [isLocationMenuOpen, setIsLocationMenuOpen] = useState(false);
+  const toggleLocationText = (isOpen: boolean) => {
+    setIsLocationTextOpen(isOpen);
+    setIsLocationMenuOpen(false);
+    cfgStorage.setItem("stitch_dvr_hud_loc_open", String(isOpen));
+  };
   const [isMinimapOpen, setIsMinimapOpen] = useState<boolean>(() => {
     try {
       return cfgStorage.getItem("stitch_dvr_player_minimap_open") === "true";
@@ -1794,8 +1890,17 @@ function UnifiedPlayerCore({
   const [loadingSubtitleStreamIdx, setLoadingSubtitleStreamIdx] = useState<number | null>(null);
   const [activeSubtitleTrackId, setActiveSubtitleTrackId] = useState<string | null>(null);
   const [isSubtitlePopoverOpen, setIsSubtitlePopoverOpen] = useState(false);
-  const [isSubtitleStyleOpen, setIsSubtitleStyleOpen] = useState(false);
-  const [isDetachedCaptionsOpen, setIsDetachedCaptionsOpen] = useState(false);
+  const subtitleStyleWindow = useToolWindow(SUBTITLE_STYLE_WINDOW, !cfgStorage.isMapPlayer);
+  const [isDetachedCaptionsOpen, setIsDetachedCaptionsOpen] = useState(
+    () =>
+      !cfgStorage.isMapPlayer &&
+      getLastStateConfig().restoreFullWorkspaceState &&
+      safeLocalStorage.getItem("stitch_dvr_captions_window_open") === "1",
+  );
+  useEffect(() => {
+    if (cfgStorage.isMapPlayer) return;
+    safeLocalStorage.setItem("stitch_dvr_captions_window_open", isDetachedCaptionsOpen ? "1" : "0");
+  }, [isDetachedCaptionsOpen]);
   const [subtitleMediaTimeSec, setSubtitleMediaTimeSec] = useState(0);
   const [isWhisperRunning, setIsWhisperRunning] = useState(false);
   const [whisperMessage, setWhisperMessage] = useState<string | null>(null);
@@ -1826,14 +1931,15 @@ function UnifiedPlayerCore({
 
   const lastEmittedSubtitleSettingsRef = useRef<SubtitleWorkstationSettings | null>(null);
 
+  const subtitleSettingsRef = useRef(subtitleSettings);
+
   const updateSubtitleSettings = useCallback(
     (updater: (prev: SubtitleWorkstationSettings) => SubtitleWorkstationSettings) => {
-      setSubtitleSettings((prev) => {
-        const next = updater(prev);
-        lastEmittedSubtitleSettingsRef.current = next;
-        saveSubtitleSettings(next);
-        return next;
-      });
+      const next = updater(subtitleSettingsRef.current);
+      subtitleSettingsRef.current = next;
+      lastEmittedSubtitleSettingsRef.current = next;
+      setSubtitleSettings(next);
+      saveSubtitleSettings(next);
     },
     [],
   );
@@ -1843,19 +1949,30 @@ function UnifiedPlayerCore({
       const custom = event as CustomEvent<SubtitleWorkstationSettings>;
       const detail = custom?.detail;
       if (!detail || detail === lastEmittedSubtitleSettingsRef.current) return;
+      if (isLockedByUser) {
+        missed = detail;
+        return;
+      }
+      subtitleSettingsRef.current = detail;
       setSubtitleSettings(detail);
     };
+    let missed: SubtitleWorkstationSettings | null = null;
     window.addEventListener(SUBTITLE_SETTINGS_EVENT, onSettingsChanged);
     return () => {
       window.removeEventListener(SUBTITLE_SETTINGS_EVENT, onSettingsChanged);
+      if (missed) {
+        subtitleSettingsRef.current = missed;
+        setSubtitleSettings(missed);
+      }
     };
-  }, []);
+  }, [isLockedByUser]);
 
   // KinetiField™ Spatial Audio Engine (10-Band EQ, 3D Stage, 8D HRTF, Boosts & Live Waveform)
   const [audioDspSettings, setAudioDspSettings] = useState<AudioDspSettings>(() =>
     loadAudioDspSettings(),
   );
-  const [isAudioStudioOpen, setIsAudioStudioOpen] = useState(false);
+  const audioEqWindow = useToolWindow(AUDIO_EQ_WINDOW, !cfgStorage.isMapPlayer);
+  const isAudioStudioOpen = audioEqWindow.state !== null;
   const shouldAttachAudioDspRef = useRef(false);
   shouldAttachAudioDspRef.current =
     audioDspSettings.eqEnabled || audioDspSettings.waveformVisible || isAudioStudioOpen;
@@ -2417,29 +2534,27 @@ function UnifiedPlayerCore({
             unifiedSubtitleCues,
             subtitleMediaTimeSec,
             subtitleSettings.holdMode,
-            subtitleSettings.displayMode,
             subtitleSettings.subtitleDurationScaleBias,
-            subtitleSettings.overlayKeepCount,
           )
         : [],
     [
       subtitleSettings.enabled,
       subtitleSettings.holdMode,
-      subtitleSettings.displayMode,
       subtitleSettings.subtitleDurationScaleBias,
-      subtitleSettings.overlayKeepCount,
       activeSubtitleTrack,
       unifiedSubtitleCues,
       subtitleMediaTimeSec,
     ],
   );
+  const detachedLineCount =
+    subtitleSettings.activeStyle.chatHistoryLines + 1 + subtitleSettings.activeStyle.chatFutureLines;
   const chatLogCues = useMemo(
     () =>
       subtitleSettings.enabled && activeSubtitleTrack
         ? getChatLogCuesForTime(
             unifiedSubtitleCues,
             subtitleMediaTimeSec,
-            subtitleSettings.activeStyle.chatMaxLines,
+            detachedLineCount,
           )
         : [],
     [
@@ -2447,28 +2562,74 @@ function UnifiedPlayerCore({
       activeSubtitleTrack,
       unifiedSubtitleCues,
       subtitleMediaTimeSec,
-      subtitleSettings.activeStyle.chatMaxLines,
+      detachedLineCount,
     ],
   );
-  const chatLogEntries = useMemo(
+  const subtitleEntries = useMemo(() => {
+    if (!subtitleSettings.enabled || !activeSubtitleTrack) return [];
+    const entries = getChatLogEntriesForTime(
+      unifiedSubtitleCues,
+      subtitleMediaTimeSec,
+      subtitleSettings.activeStyle.chatHistoryLines ?? 2,
+      subtitleSettings.activeStyle.chatFutureLines ?? 1,
+    );
+    return subtitleSettings.activeStyle.chatAutoHide
+      ? hideExpiredChatEntries(
+          entries,
+          unifiedSubtitleCues,
+          subtitleMediaTimeSec,
+          subtitleSettings.holdMode,
+          subtitleSettings.subtitleDurationScaleBias,
+        )
+      : entries;
+  }, [
+    subtitleSettings.enabled,
+    activeSubtitleTrack,
+    unifiedSubtitleCues,
+    subtitleMediaTimeSec,
+    subtitleSettings.holdMode,
+    subtitleSettings.subtitleDurationScaleBias,
+    subtitleSettings.activeStyle.chatHistoryLines,
+    subtitleSettings.activeStyle.chatFutureLines,
+    subtitleSettings.activeStyle.chatAutoHide,
+  ]);
+
+  // Sample text on the video for a moment after each style change, for when no caption is showing
+  const [isSubtitleSampleOn, setIsSubtitleSampleOn] = useState(false);
+  const subtitleSampleTimerRef = useRef(0);
+  const showSubtitleSample = useCallback(() => {
+    window.clearTimeout(subtitleSampleTimerRef.current);
+    setIsSubtitleSampleOn(true);
+    subtitleSampleTimerRef.current = window.setTimeout(() => setIsSubtitleSampleOn(false), 5000);
+  }, []);
+  useEffect(() => () => window.clearTimeout(subtitleSampleTimerRef.current), []);
+  const styledWithRef = useRef<unknown[] | null>(null);
+  useEffect(() => {
+    const { activeStyle, chatScrollDirection, positionOverrides } = subtitleSettings;
+    const now = [activeStyle, chatScrollDirection, positionOverrides];
+    const before = styledWithRef.current;
+    styledWithRef.current = now;
+    if (before && isActive && now.some((v, i) => v !== before[i])) showSubtitleSample();
+  }, [subtitleSettings, isActive, showSubtitleSample]);
+  const isSubtitleSampleShown =
+    isSubtitleSampleOn && subtitleEntries.length === 0 && subtitleSettings.displayMode !== "detached";
+  const shownSubtitleEntries = useMemo(
     () =>
-      subtitleSettings.enabled && activeSubtitleTrack
-        ? getChatLogEntriesForTime(
-            unifiedSubtitleCues,
-            subtitleMediaTimeSec,
+      isSubtitleSampleShown
+        ? buildSampleEntries(
             subtitleSettings.activeStyle.chatHistoryLines ?? 2,
             subtitleSettings.activeStyle.chatFutureLines ?? 1,
           )
-        : [],
+        : subtitleEntries,
     [
-      subtitleSettings.enabled,
-      activeSubtitleTrack,
-      unifiedSubtitleCues,
-      subtitleMediaTimeSec,
+      isSubtitleSampleShown,
+      subtitleEntries,
       subtitleSettings.activeStyle.chatHistoryLines,
       subtitleSettings.activeStyle.chatFutureLines,
     ],
   );
+  const hasSubtitlesOnVideo =
+    subtitleSettings.displayMode !== "detached" && shownSubtitleEntries.length > 0;
   const subtitleOverrideKey = useMemo(
     () => getOverrideKey(activeAlbumRef.current?.name, activeSubtitleTrackId),
     [activeSubtitleTrackId, activeVideo?.id],
@@ -2477,6 +2638,36 @@ function UnifiedPlayerCore({
     subtitleSettings.positionOverrides[GLOBAL_POSITION_OVERRIDE_KEY] ||
     subtitleSettings.positionOverrides[subtitleOverrideKey] ||
     null;
+  const saveSubtitleOverride = useCallback(
+    (next: SubtitlePositionOverride) => {
+      updateSubtitleSettings((prev) => ({
+        ...prev,
+        positionOverrides: {
+          ...prev.positionOverrides,
+          [GLOBAL_POSITION_OVERRIDE_KEY]: next,
+          [subtitleOverrideKey]: next,
+        },
+      }));
+    },
+    [subtitleOverrideKey, updateSubtitleSettings],
+  );
+  const activeSubtitleOverrideRef = useRef(activeSubtitleOverride);
+  activeSubtitleOverrideRef.current = activeSubtitleOverride;
+  const setSubtitleScale = useCallback(
+    (scale: number) => {
+      const place = activeSubtitleOverrideRef.current ?? { xPct: 50, yPct: 88, scale, auto: true };
+      if (activeSubtitleOverrideRef.current?.scale === scale) return;
+      saveSubtitleOverride({ ...place, scale });
+    },
+    [saveSubtitleOverride],
+  );
+  const setSubtitleWidth = useCallback(
+    (widthPct: number) => {
+      const place = activeSubtitleOverrideRef.current;
+      if (place) saveSubtitleOverride({ ...place, widthPct });
+    },
+    [saveSubtitleOverride],
+  );
   const activeCueIdSet = useMemo(
     () => new Set(activeOverlayCues.map((c) => c.id)),
     [activeOverlayCues],
@@ -3658,7 +3849,13 @@ function UnifiedPlayerCore({
   const [stopwatchBounds, setStopwatchBounds] = useState<OverlayBounds | null>(null);
   const [growthChartBounds, setGrowthChartBounds] = useState<OverlayBounds | null>(null);
   const [fpsHudBounds, setFpsHudBounds] = useState<OverlayBounds | null>(null);
-  const [captionBounds, setCaptionBounds] = useState<OverlayBounds | null>(null);
+  const [captionBounds, setCaptionBoundsState] = useState<OverlayBounds | null>(null);
+  // Reported after every redraw of the captions, so the same bounds must not cause another redraw
+  const setCaptionBounds = useCallback(
+    (b: OverlayBounds | null) =>
+      setCaptionBoundsState((prev) => (JSON.stringify(prev) === JSON.stringify(b) ? prev : b)),
+    [],
+  );
   const [isClockMenuOpen, setIsClockMenuOpen] = useState(false);
   const [isAgeClockMenuOpen, setIsAgeClockMenuOpen] = useState(false);
   const [isStopwatchMenuOpen, setIsStopwatchMenuOpen] = useState(false);
@@ -3758,23 +3955,6 @@ function UnifiedPlayerCore({
   >(() => initialPlayerUiState?.wheelActionOverride ?? "scrub");
   const isNonStitchedModeRef = useRef(isNonStitchedMode);
   isNonStitchedModeRef.current = isNonStitchedMode;
-  const [internalNonStitchedBrowserOpen, setInternalNonStitchedBrowserOpen] = useState<boolean>(
-    () => Boolean(isNonStitchedMode)
-  );
-  const showNonStitchedBrowser =
-    isNonStitchedMode
-      ? nonStitchedBrowserOpen !== undefined
-        ? nonStitchedBrowserOpen
-        : internalNonStitchedBrowserOpen
-      : false;
-  const setShowNonStitchedBrowser = useCallback(
-    (next: boolean) => {
-      setInternalNonStitchedBrowserOpen(next);
-      onSetNonStitchedBrowserOpen?.(next);
-    },
-    [onSetNonStitchedBrowserOpen]
-  );
-
   const [isRenderingAll, setIsRenderingAll] = useState(false);
 
   const handleRenderAllThumbnails = useCallback(() => {
@@ -4842,6 +5022,11 @@ function UnifiedPlayerCore({
     resolveRealGpsForPoolItem,
   ]);
 
+  const activeLocationParts = useMemo<LocationParts>(() => {
+    const coords = activeVideoGpsInfo.coords || activeVideoCalculatedGps?.coords || null;
+    return getLocationParts(coords, activeVideoGpsInfo.coords ? activeVideoGpsInfo.displayText : activeVideoCalculatedGps?.locationLabel);
+  }, [activeVideoGpsInfo, activeVideoCalculatedGps]);
+
   const activeCalcAttemptKey = useMemo(() => {
     if (!activeVideo) return "";
     return `${activeVideo.id}::${calcGpsSettings.enabled ? 1 : 0}::${calcGpsSettings.maxHours}::${calcGpsSettings.maxFolderSteps}`;
@@ -5054,6 +5239,8 @@ function UnifiedPlayerCore({
     y: number;
     video: VideoFile;
     targetBlock?: any;
+    /** Opened on the picture instead of a scrub bar. */
+    isOnPicture?: boolean;
   } | null>(null);
   const contextMenuRef = useRef<HTMLDivElement | null>(null);
   const [contextMenuPos, setContextMenuPos] = useState<{
@@ -5294,6 +5481,7 @@ function UnifiedPlayerCore({
   const isFullscreenPriorityMode = isAnyFullscreen || scrubBarMode === "minimal";
   const isAnyHudMenuOpen =
     (isClockOverlayOpen && isClockMenuOpen) ||
+        (isLocationTextOpen && isLocationMenuOpen) ||
     (isAgeClockOverlayOpen && isAgeClockMenuOpen) ||
     (isStopwatchOverlayOpen && isStopwatchMenuOpen) ||
     (isGrowthChartOverlayOpen && isGrowthChartMenuOpen) ||
@@ -6064,6 +6252,7 @@ function UnifiedPlayerCore({
       }
 
       setIsMinimapOpen(store.getItem("stitch_dvr_player_minimap_open") === "true");
+      setIsLocationTextOpen(store.getItem("stitch_dvr_hud_loc_open") === "true");
       setIsBasicInfoPinned(store.getItem("stitch_dvr_basic_info_pinned") === "true");
       try {
         const s = store.getItem("stitch_dvr_basic_info_pos");
@@ -6240,78 +6429,44 @@ function UnifiedPlayerCore({
     showLockNoticeBanner("Player Unlocked", "Controls restored", 2000);
   }, [showLockNoticeBanner]);
 
-  // Synchronize global lock state, native Windows kiosk lock guard, element focus, and Chromium Keyboard Lock
+  // Tell the rest of the app about the lock, and guard the main window while the player fills it
+  const lockId = cfgStorage.isMapPlayer ? "map" : "main";
+  const ownsMainWindow = isPlayerLocked && isActive && isVisibleInMainWindow && !isUndocked;
+  const keepsMainFullscreen = ownsMainWindow && (isFullscreen || isFullWindow || isFullViewport);
   useEffect(() => {
-    if (typeof window === "undefined") return;
-    const lockedNow = Boolean(isActive && isPlayerLocked);
-    const maintainFs = Boolean(lockedNow && (isFullscreen || isFullWindow || isFullViewport));
-    (window as any).__STITCH_PLAYER_LOCKED__ = lockedNow;
-    window.dispatchEvent(new CustomEvent("stitch-player-lock-change", { detail: { isLocked: lockedNow } }));
-
-    void syncPinLockKioskGuard(lockedNow, maintainFs);
-
-    if (lockedNow) {
-      const activeEl = document.activeElement as HTMLElement | null;
-      if (activeEl && typeof activeEl.blur === "function") {
-        activeEl.blur();
-      }
-      if (maintainFs) {
-        try {
-          const kb = (navigator as any).keyboard;
-          if (kb && typeof kb.lock === "function") {
-            kb.lock(["Escape", "F11", "Tab"]).catch(() => {});
-          }
-        } catch {
-          // Keyboard Lock API unavailable in this environment
-        }
-      }
-    } else {
+    setPlayerLocked(lockId, isPlayerLocked);
+  }, [lockId, isPlayerLocked]);
+  useEffect(() => () => setPlayerLocked(lockId, false), [lockId]);
+  useEffect(() => {
+    if (!ownsMainWindow) return;
+    setMainWindowGuard(lockId, { fullscreen: keepsMainFullscreen });
+    const activeEl = document.activeElement as HTMLElement | null;
+    activeEl?.blur?.();
+    if (keepsMainFullscreen) {
       try {
-        const kb = (navigator as any).keyboard;
-        if (kb && typeof kb.unlock === "function") {
-          kb.unlock();
-        }
+        (navigator as any).keyboard?.lock?.(["Escape", "F11", "Tab"])?.catch?.(() => {});
       } catch {
-        // Ignore
+        // Keyboard Lock API unavailable in this environment
       }
     }
-
-    if (!maintainFs || isTauriEnvironment()) {
-      return;
-    }
-
     // Browser fallback: if locked fullscreen loses window focus, attempt immediate focus recovery
     const handleLockedBlur = () => {
-      if (!isPlayerLockedRef.current) return;
       setTimeout(() => {
-        if (!isPlayerLockedRef.current) return;
-        try {
-          window.focus();
-        } catch {
-          // Ignore
-        }
+        if (isPlayerLockedRef.current) window.focus();
       }, 25);
     };
-    window.addEventListener("blur", handleLockedBlur);
+    const recoverFocus = keepsMainFullscreen && !isTauriEnvironment();
+    if (recoverFocus) window.addEventListener("blur", handleLockedBlur);
     return () => {
-      window.removeEventListener("blur", handleLockedBlur);
-    };
-  }, [isActive, isPlayerLocked, isFullscreen, isFullWindow, isFullViewport]);
-
-  useEffect(() => {
-    return () => {
-      void syncPinLockKioskGuard(false, false);
-      if (typeof window !== "undefined") {
-        (window as any).__STITCH_PLAYER_LOCKED__ = false;
-        window.dispatchEvent(new CustomEvent("stitch-player-lock-change", { detail: { isLocked: false } }));
-      }
+      if (recoverFocus) window.removeEventListener("blur", handleLockedBlur);
+      setMainWindowGuard(lockId, null);
       try {
-        (navigator as any)?.keyboard?.unlock?.();
+        (navigator as any).keyboard?.unlock?.();
       } catch {
         // Ignore
       }
     };
-  }, []);
+  }, [lockId, ownsMainWindow, keepsMainFullscreen]);
 
   useEffect(() => {
     if (!startFullscreen) return;
@@ -7050,6 +7205,7 @@ function UnifiedPlayerCore({
         showWindowsCastModal ||
         showLockSetupModal ||
         isClockMenuOpen ||
+        isLocationMenuOpen ||
         isAgeClockMenuOpen ||
         isStopwatchMenuOpen ||
         isGrowthChartMenuOpen
@@ -7844,11 +8000,53 @@ function UnifiedPlayerCore({
     ],
   );
 
+  /** The file and time at a place on a scrub bar, without moving the playback there. */
+  const resolveScrubSpot = (
+    barType: "active" | "continuous" | "global",
+    pct: number,
+  ): { timestampMs: number; videoId: string } | null => {
+    if (barType === "active") {
+      if (!activeVideo) return null;
+      const segments =
+        (activeVideo as any).flagId === undefined
+          ? [activeVideo]
+          : sortedVideos.filter((v: any) => v.flagId === (activeVideo as any).flagId);
+      let restMs = pct * segments.reduce((sum, v) => sum + v.duration * 1000, 0);
+      for (const v of segments) {
+        const lengthMs = v.duration * 1000;
+        if (restMs <= lengthMs || v === segments[segments.length - 1]) {
+          return { timestampMs: v.startTime + Math.min(restMs, lengthMs), videoId: v.id };
+        }
+        restMs -= lengthMs;
+      }
+      return null;
+    }
+    if (barType === "continuous") {
+      const zoom = continuousZoomStateRef.current;
+      const contigMs = (zoom?.startContig ?? 0) + pct * (zoom?.spanContig ?? continuousMap.totalContig);
+      const block = findContigBlockBinarySearch(contigMs);
+      if (!block) return null;
+      const offsetMs = Math.max(0, Math.min(block.duration * 1000, contigMs - block.contigStart));
+      return { timestampMs: block.startTime + offsetMs, videoId: block.id };
+    }
+    const timestampMs = getClosestValidTimestamp(timeRangeStart + pct * durationMs);
+    const video = getClosestVideoBinarySearch(timestampMs);
+    return video ? { timestampMs, videoId: video.id } : null;
+  };
+
   const handleScrubPointerDown = (
     e: React.PointerEvent<HTMLDivElement>,
     barType: "active" | "continuous" | "global",
     rowIndex: number = 0
   ) => {
+    if (e.button === 2) {
+      const bar = e.currentTarget.getBoundingClientRect();
+      const barPct = Math.max(0, Math.min(1, (e.clientX - bar.left) / bar.width));
+      rightClickSpotRef.current = resolveScrubSpot(
+        barType,
+        barType === "continuous" ? (rowIndex + barPct) / footageScrubRows : barPct,
+      );
+    }
     // Clear any pending jump seek verification and active gap hold immediately on scrub start
     clearGapHold();
     pendingVideoSeekRef.current = null;
@@ -8602,6 +8800,12 @@ function UnifiedPlayerCore({
       watchRecordedRef.current = false;
 
       pendingJumpRef.current = null;
+      // Loading waits while a jump is pending. If this video was already the active one by then,
+      // nothing else would start loading it and the player would stay blank.
+      window.setTimeout(() => {
+        const id = activeVideoRef.current?.id;
+        if (id && !pendingJumpRef.current && currentVideoIdRef.current !== id) requestVideoLoad();
+      }, 30);
       return true;
     }
 
@@ -8915,7 +9119,7 @@ function UnifiedPlayerCore({
   // While a card from the map is shown over this player, its own clip waits, so that only one
   // video is decoded.
   const playerId = cfgStorage.isMapPlayer ? "map" : "main";
-  const isMirrorOver = Boolean(useGroupMirror()) && playerId === "main";
+  const isMirrorOver = Boolean(useGroupMirror()) && playerId === "main" && !isPlayerLocked;
   const isPreviewOver = useIsPreviewOver(playerId) || isMirrorOver;
   const playPauseToggleRef = useRef(handlePlayPauseToggle);
   playPauseToggleRef.current = handlePlayPauseToggle;
@@ -8941,7 +9145,9 @@ function UnifiedPlayerCore({
         if (video && isPhoto(video.file as unknown as File)) return photoImgRef.current;
         return activeVideoIndexRef.current === 1 ? videoRef1.current : videoRef2.current;
       },
-      togglePlay: () => playPauseToggleRef.current(),
+      togglePlay: () => {
+        if (!refuseWhileLocked(playerId)) playPauseToggleRef.current();
+      },
     });
     return () => setGroupMirror(null);
   }, [groupTitle, mirrorToMain, isActive]);
@@ -8958,8 +9164,24 @@ function UnifiedPlayerCore({
     }
     return leftOffRef.current.seconds;
   }, [activeVideo?.id, jumpToTime]);
+  // The marker goes away once it was used, or after ten seconds of watching.
+  const [isLeftOffDone, setIsLeftOffDone] = useState(false);
+  useEffect(() => setIsLeftOffDone(false), [activeVideo?.id, jumpToTime]);
+  useEffect(() => {
+    if (!isPlaying || isLeftOffDone || !(leftOffAt > 0) || !activeVideo) return;
+    const { startTime } = activeVideo;
+    let watchedSec = 0;
+    let atMarkerSec = 0;
+    const timer = setInterval(() => {
+      watchedSec += 1;
+      const seconds = (currentTimestampRef.current - startTime) / 1000;
+      atMarkerSec = Math.abs(seconds - leftOffAt) < 5 ? atMarkerSec + 1 : 0;
+      if (watchedSec >= 10 || atMarkerSec >= 3) setIsLeftOffDone(true);
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [isPlaying, isLeftOffDone, leftOffAt, activeVideo?.id, jumpToTime]);
   const renderSavedPosition = () => {
-    if (!activeVideo || isFlagActive) return null;
+    if (!activeVideo || isFlagActive || isLeftOffDone) return null;
     if (Math.abs((currentTimestamp - activeVideo.startTime) / 1000 - leftOffAt) < 5) return null;
     return (
       <SavedPositionMarker
@@ -8967,6 +9189,7 @@ function UnifiedPlayerCore({
         duration={activeVideo.duration || 0}
         onEnter={() => scheduleHoverState(null)}
         onResume={() => {
+          setIsLeftOffDone(true);
           const el = activeVideoIndexRef.current === 1 ? videoRef1.current : videoRef2.current;
           if (el && el.readyState >= 1) el.currentTime = leftOffAt;
           const timestamp = activeVideo.startTime + leftOffAt * 1000;
@@ -9768,7 +9991,6 @@ function UnifiedPlayerCore({
 
     const onViewportWheel = (e: WheelEvent) => {
       if (!isActive || isPlayerLocked) return;
-      if (isNonStitchedModeRef.current && showNonStitchedBrowser) return;
       if (!videosRef.current || videosRef.current.length === 0) return;
 
       const target = e.target as HTMLElement | null;
@@ -9801,7 +10023,7 @@ function UnifiedPlayerCore({
     return () => {
       viewports.forEach((el) => el.removeEventListener("wheel", onViewportWheel));
     };
-  }, [isActive, isPlayerLocked, showNonStitchedBrowser, popupViewportEl]);
+  }, [isActive, isPlayerLocked, popupViewportEl]);
 
   // Report live player & UI state continuously for "Last State" restoration
   const onPlayerStateSnapshotChangeRef = useRef(onPlayerStateSnapshotChange);
@@ -9886,7 +10108,7 @@ function UnifiedPlayerCore({
     };
   }, []);
 
-  const exitCompleteFullscreen = useCallback(async () => {
+  const exitCompleteFullscreen = useCallback(async (keepWindowFullscreen = false) => {
     if (isPlayerLockedRef.current) {
       return;
     }
@@ -9896,7 +10118,7 @@ function UnifiedPlayerCore({
     const saved = preFullscreenStateRef.current;
     preFullscreenStateRef.current = null;
     const nativeFs = await isFullscreenActive();
-    if (nativeFs) {
+    if (nativeFs && !keepWindowFullscreen) {
       await exitFullscreenNative();
     }
     setIsFullscreen(false);
@@ -9907,6 +10129,13 @@ function UnifiedPlayerCore({
       setIsFullViewport(false);
     }
   }, []);
+
+  useEffect(() => {
+    const onLeave = (e: Event) =>
+      void exitCompleteFullscreen(Boolean((e as CustomEvent).detail?.keepWindowFullscreen));
+    window.addEventListener(LEAVE_FULLSCREEN_EVENT, onLeave);
+    return () => window.removeEventListener(LEAVE_FULLSCREEN_EVENT, onLeave);
+  }, [exitCompleteFullscreen]);
 
   // Width of the top-right button row in each window, so the top-left buttons wrap before it.
   const [rightRowWidths, setRightRowWidths] = useState<Record<SurfaceId, number>>({
@@ -10165,7 +10394,7 @@ function UnifiedPlayerCore({
       const from = eventWindow(e);
       return from !== window
         ? from !== undockedPopupRef.current?.win
-        : isUndocked && !isVisibleInMainWindow;
+        : !isVisibleInMainWindow;
     };
 
     const handleLockedSecondaryKeyEvent = (e: KeyboardEvent) => {
@@ -10246,10 +10475,6 @@ function UnifiedPlayerCore({
       }
 
       if (e.key === "Escape") {
-        if (isAudioStudioOpen) {
-          setIsAudioStudioOpen(false);
-          return;
-        }
         if (isAdvancedZoomOpen) {
           setIsAdvancedZoomOpen(false);
           return;
@@ -10320,10 +10545,9 @@ function UnifiedPlayerCore({
       window.removeEventListener("keyup", handleLockedSecondaryKeyEvent, true);
       window.removeEventListener("keypress", handleLockedSecondaryKeyEvent, true);
     };
-  }, [isActive, forceContinuousPlay, toggleFullscreen, exitCompleteFullscreen, isFullWindow, isFullViewport, isAudioStudioOpen, isAdvancedZoomOpen, isAdvancedStudioOpen, isPicturePopoverOpen, isPlaying, handlePlayPauseToggle, stepFrame, handleSkip, isPlayerLocked, isUndocked, isVisibleInMainWindow, setPopupFullscreenMode]);
+  }, [isActive, forceContinuousPlay, toggleFullscreen, exitCompleteFullscreen, isFullWindow, isFullViewport, isAdvancedZoomOpen, isAdvancedStudioOpen, isPicturePopoverOpen, isPlaying, handlePlayPauseToggle, stepFrame, handleSkip, isPlayerLocked, isUndocked, isVisibleInMainWindow, setPopupFullscreenMode]);
 
   const hasActivePlayerMenu =
-    isAudioStudioOpen ||
     isPicturePopoverOpen ||
     isAdvancedStudioOpen ||
     isAdvancedZoomOpen ||
@@ -10335,6 +10559,7 @@ function UnifiedPlayerCore({
     showLockSetupModal ||
     regenModalVideo !== null ||
     isClockMenuOpen ||
+    isLocationMenuOpen ||
     isAgeClockMenuOpen ||
     isStopwatchMenuOpen ||
     isGrowthChartMenuOpen;
@@ -11725,7 +11950,7 @@ function UnifiedPlayerCore({
     return () => {
       if (probeDelayTimer) clearTimeout(probeDelayTimer);
     };
-  }, [activeVideo, activeVideoIndex, clearWheelSeekQueue, volume, playbackRate, scrubHeldVideo]);
+  }, [activeVideo, activeVideoIndex, clearWheelSeekQueue, volume, playbackRate, videoLoadRequest, scrubHeldVideo]);
 
   // Uncover the player once it shows the picked clip by itself.
   useEffect(() => {
@@ -13684,6 +13909,11 @@ function UnifiedPlayerCore({
 
     let nextVid = explicitNextVid || null;
     if (!nextVid && curActive) {
+      const queued = peekQueuedNextRef.current?.(curActive) ?? null;
+      if (queued === "none" || (!queued && isNonStitchedModeRef.current)) return;
+      nextVid = queued;
+    }
+    if (!nextVid && curActive) {
       nextVid = findNextPlayableInSorted(curSorted, curActive) || null;
       if (!nextVid && forceContinuousPlay && curSorted.length > 0 && curSorted[0].id !== curActive.id) {
         nextVid = curSorted[0];
@@ -13873,6 +14103,10 @@ function UnifiedPlayerCore({
 
   const onConsumeQueuedNextRef = useRef(onConsumeQueuedNext);
   onConsumeQueuedNextRef.current = onConsumeQueuedNext;
+  const peekQueuedNextRef = useRef(peekQueuedNext);
+  peekQueuedNextRef.current = peekQueuedNext;
+  const shouldStopAfterRef = useRef(shouldStopAfter);
+  shouldStopAfterRef.current = shouldStopAfter;
 
   const transitionToNextItemOrGap = useCallback(
     (finishedVid: VideoFile | null, reason: string, finishedEl?: HTMLVideoElement | null): boolean => {
@@ -13945,7 +14179,7 @@ function UnifiedPlayerCore({
         ? curSorted.find((v) => v.id === queuedVidRaw.id) || queuedVidRaw
         : null;
 
-      if (!queuedVid && isNonStitchedModeRef.current) {
+      if (!queuedVid && (isNonStitchedModeRef.current || shouldStopAfterRef.current?.(finishedVid))) {
         gapHoldRef.current = null;
         isPlayingRef.current = false;
         setIsPlaying(false);
@@ -16110,6 +16344,48 @@ function UnifiedPlayerCore({
   const panelCacheRef = useRef<
     Record<SurfaceId, { key: string; at: number; node: React.ReactNode } | null>
   >({ main: null, popup: null });
+  /** Opens the New Flag window, after moving to the given spot so that the picture shows what is flagged. */
+  const openFlagWindow = (spot: { timestampMs: number; videoId: string } | null) => {
+    if (spot) {
+      if (isPlaying) handlePlayPauseToggle();
+      const video = sortedVideosById.get(spot.videoId);
+      const isThere =
+        activeVideo?.id === spot.videoId &&
+        Math.abs(currentTimestampRef.current - spot.timestampMs) < 40;
+      if (video && !isThere) {
+        pendingJumpRef.current = {
+          timestamp: spot.timestampMs,
+          videoId: video.id,
+          videoName: video.name,
+          offsetSec: Math.max(0, (spot.timestampMs - video.startTime) / 1000),
+          reqId: Date.now() + Math.random(),
+          requestedAt: Date.now(),
+          autoPlay: false,
+          fromSearch: false,
+        };
+        executeJump("add-flag");
+      }
+    }
+    setFlagStartAt(spot);
+    setIsNewFlagModalOpen(true);
+  };
+
+  const handlePictureContextMenu = (e: React.MouseEvent<HTMLDivElement>) => {
+    const target = e.target as Element;
+    // Shift keeps the browser's own menu, which has its casting options
+    if (e.defaultPrevented || e.shiftKey || !activeVideo) return;
+    // Windows opened over the picture are drawn elsewhere, but their events still arrive here
+    if (!e.currentTarget.contains(target)) return;
+    if (target.closest("button, input, select, textarea, label, a, [data-map-preview]")) return;
+    e.preventDefault();
+    e.stopPropagation();
+    rightClickSpotRef.current = {
+      timestampMs: currentTimestampRef.current,
+      videoId: activeVideo.id,
+    };
+    setContextMenu({ x: e.clientX, y: e.clientY, video: activeVideo, isOnPicture: true });
+  };
+
   const isPanelStaleRef = useRef(false);
   isPanelStaleRef.current = false;
   const [, refreshPanels] = useState(0);
@@ -16266,8 +16542,7 @@ function UnifiedPlayerCore({
     topOffsetLeftPx = Math.max(topOffsetLeftPx, 280);
   }
   if (
-    subtitleSettings.enabled &&
-    activeSubtitleTrack &&
+    hasSubtitlesOnVideo &&
     !missingFileError &&
     captionBounds?.isOpen
   ) {
@@ -16765,6 +17040,7 @@ function UnifiedPlayerCore({
 
       className={`flex flex-col bg-zinc-950 select-none ${
         (isClockOverlayOpen && isClockMenuOpen) ||
+        (isLocationTextOpen && isLocationMenuOpen) ||
         (isAgeClockOverlayOpen && isAgeClockMenuOpen) ||
         (isStopwatchOverlayOpen && isStopwatchMenuOpen) ||
         (isGrowthChartOverlayOpen && isGrowthChartMenuOpen) ||
@@ -16907,12 +17183,13 @@ function UnifiedPlayerCore({
 
 
 
-      {/* Video Viewport - Default browser context menu preserved for Chromecast / native features */}
+      {/* Video Viewport - Shift + right-click keeps the browser's own menu for Chromecast / native features */}
       <div
         ref={isPopup ? setPopupViewportEl : videoViewportRef}
         data-video-viewport="true"
         className={`flex-grow min-h-0 bg-black relative flex items-center justify-center border-0 outline-none shadow-none select-none ${
           (isClockOverlayOpen && isClockMenuOpen) ||
+        (isLocationTextOpen && isLocationMenuOpen) ||
           (isAgeClockOverlayOpen && isAgeClockMenuOpen) ||
           (isStopwatchOverlayOpen && isStopwatchMenuOpen) ||
           (isGrowthChartOverlayOpen && isGrowthChartMenuOpen) ||
@@ -16942,6 +17219,7 @@ function UnifiedPlayerCore({
           hoverPosRef.current = null;
           if (!isPopup) setIsPointerOverVideoWindow(false);
         }}
+        onContextMenu={handlePictureContextMenu}
         onClick={(e) => {
           if (hasActivelyPannedRef.current) return;
           // Ignore clicks on buttons, inputs, interactive controls, and overlay HUDs (stopwatch, clock, age clock, growth chart)
@@ -16975,54 +17253,7 @@ function UnifiedPlayerCore({
           }
         }}
       >
-        {isNonStitchedMode && (
-          <div
-            className={
-              showNonStitchedBrowser
-                ? "absolute inset-0 z-[125] bg-zinc-950 overflow-hidden"
-                : "hidden pointer-events-none"
-            }
-            aria-hidden={!showNonStitchedBrowser}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <AlbumDirectoryBrowser
-              album={activeAlbum || null}
-              videos={allVideos && allVideos.length > 0 ? allVideos : videos}
-              activePlayingVideo={activeVideo || null}
-              isVisible={showNonStitchedBrowser}
-              onSelectMedia={(selectedVid, offsetSec = 0) => {
-                setShowNonStitchedBrowser(false);
-                if (onSelectNonStitchedMedia) {
-                  onSelectNonStitchedMedia(selectedVid, offsetSec);
-                } else {
-                  const safeOffset =
-                    offsetSec && offsetSec > 0
-                      ? Math.min(Math.max(0, (selectedVid.duration || 0) - 0.1), offsetSec)
-                      : 0;
-                  pendingJumpRef.current = {
-                    timestamp: selectedVid.startTime + safeOffset * 1000,
-                    videoId: selectedVid.id,
-                    videoName: selectedVid.name,
-                    offsetSec: safeOffset,
-                    reqId: Date.now() + Math.random(),
-                    requestedAt: Date.now(),
-                    autoPlay: true,
-                    fromSearch: false,
-                  };
-                  executeJump("non-stitched-select");
-                }
-              }}
-              onSwitchToPlayback={activeVideo ? () => setShowNonStitchedBrowser(false) : undefined}
-              variant="player"
-              includePhotos={includePhotos}
-              onTogglePhotos={onTogglePhotos}
-              searchQuery={searchQuery}
-              onSearchQueryChange={onSearchQueryChange}
-              minScrubThumbnailSize={minScrubThumbnailSize}
-            />
-          </div>
-        )}
-        {(!videos || videos.length === 0) && !(isNonStitchedMode && showNonStitchedBrowser) && (
+        {(!videos || videos.length === 0) && (
           <div
             id="player-idle-container"
             className="absolute inset-0 z-30 flex flex-col items-center justify-center bg-zinc-950 text-white p-8"
@@ -17576,30 +17807,17 @@ function UnifiedPlayerCore({
             )}
 
             {/* Interactive Closed Captions & Subtitle Overlay (drag to reposition, wheel to scale) */}
-            {subtitleSettings.enabled && activeSubtitleTrack && !missingFileError && (
+            {hasSubtitlesOnVideo && !missingFileError && (
               <SubtitleOverlay
-                activeCues={activeOverlayCues}
-                chatLogCues={chatLogCues}
-                chatLogEntries={chatLogEntries}
-                displayMode={subtitleSettings.displayMode}
-                overlayScrollDirection={subtitleSettings.overlayScrollDirection}
+                entries={shownSubtitleEntries}
                 chatScrollDirection={subtitleSettings.chatScrollDirection}
-                textScript={subtitleScript}
+                textScript={isSubtitleSampleShown ? "zh-Hant" : subtitleScript}
                 mediaTimeSec={subtitleMediaTimeSec}
                 style={subtitleSettings.activeStyle}
                 positionOverride={activeSubtitleOverride}
                 showSnapGuides={subtitleSettings.showSnapGuides}
                 isLocked={isPlayerLocked}
-                onChangePositionOverride={(next) => {
-                  updateSubtitleSettings((prev) => ({
-                    ...prev,
-                    positionOverrides: {
-                      ...prev.positionOverrides,
-                      [GLOBAL_POSITION_OVERRIDE_KEY]: next,
-                      [subtitleOverrideKey]: next,
-                    },
-                  }));
-                }}
+                onChangePositionOverride={saveSubtitleOverride}
                 onResetPositionOverride={() => {
                   updateSubtitleSettings((prev) => {
                     const nextOverrides = { ...prev.positionOverrides };
@@ -17608,7 +17826,7 @@ function UnifiedPlayerCore({
                     return { ...prev, positionOverrides: nextOverrides };
                   });
                 }}
-                onOpenStyleEditor={() => setIsSubtitleStyleOpen(true)}
+                onOpenStyleEditor={subtitleStyleWindow.open}
                 onBoundsChange={surface.setBounds.caption}
               />
             )}
@@ -17816,6 +18034,8 @@ function UnifiedPlayerCore({
             Remote control for the undocked player
           </div>
         )}
+
+        {(isPopup || !isUndocked) && renderCinemaBar?.(isPlayerLocked || shouldAutoHideControls)}
 
         {/* Top Left Icon Controls Bar (ALWAYS Visible, moves around like Top Right buttons) */}
         <div
@@ -18133,6 +18353,27 @@ function UnifiedPlayerCore({
             <MapPin className={`w-4 h-4 ${isMinimapOpen ? "text-white" : "text-emerald-400"}`} />
             <span className={`text-[11px] font-mono font-semibold whitespace-nowrap ${showTopBarLabels ? "hidden lg:inline" : "hidden"}`}>
               Minimap
+            </span>
+          </button>
+
+          {/* Location text: city and country on the video */}
+          <button
+            type="button"
+            onClick={() => toggleLocationText(!isLocationTextOpen)}
+            className={`px-2 py-2 rounded border transition-colors flex items-center gap-1.5 cursor-pointer ${
+              isLocationTextOpen
+                ? "bg-red-600/70 border-red-400 text-white shadow-[0_0_10px_rgba(239,68,68,0.4)]"
+                : "bg-black/60 hover:bg-black/80 text-zinc-300 hover:text-white border-zinc-800"
+            }`}
+            title={
+              isLocationTextOpen
+                ? "Hide the location text"
+                : "Show where this was recorded as text on the video, such as the city and country"
+            }
+          >
+            <LocationPinIcon className="w-4 h-4" />
+            <span className={`text-[11px] font-mono font-semibold whitespace-nowrap ${showTopBarLabels ? "hidden lg:inline" : "hidden"}`}>
+              Location
             </span>
           </button>
 
@@ -18654,6 +18895,18 @@ function UnifiedPlayerCore({
           timelineSpanDurationSec={globalDurationSec}
         />
 
+        {/* Location text, which looks and is set up like the clock */}
+        <DateTimeHudOverlay
+          key={`location-${hudKey}`}
+          location={activeLocationParts}
+          timestamp={currentTimestamp}
+          isOpen={isLocationTextOpen}
+          onClose={() => toggleLocationText(false)}
+          isExpandedMode={isExpandedMode}
+          onMenuOpenChange={ifHere(setIsLocationMenuOpen)}
+          hasActiveVideo={Boolean(activeVideo)}
+        />
+
         {/* Age Clock HUD Overlay (toggled via Age Clock / Hourglass icon) */}
         <AgeClockHudOverlay
           key={`age-${hudKey}`}
@@ -18700,7 +18953,7 @@ function UnifiedPlayerCore({
           onHide={() =>
             updateAudioDspSettings((prev) => ({ ...prev, waveformVisible: false }))
           }
-          onOpenSettings={() => setIsAudioStudioOpen(true)}
+          onOpenSettings={audioEqWindow.open}
           onChangeBounds={(bounds) =>
             updateAudioDspSettings((prev) => ({ ...prev, waveformBounds: bounds }))
           }
@@ -18717,6 +18970,7 @@ function UnifiedPlayerCore({
           activeVideo={activeVideo}
           videos={sortedVideos}
           activeAlbum={activeAlbum || null}
+          startAt={flagStartAt}
           pictureDuration={pictureDuration}
           isPlaying={isPlaying}
           onTogglePlay={handlePlayPauseToggle}
@@ -18830,8 +19084,7 @@ function UnifiedPlayerCore({
           }
 
           if (
-            subtitleSettings.enabled &&
-            activeSubtitleTrack &&
+            hasSubtitlesOnVideo &&
             !missingFileError &&
             captionBounds?.isOpen
           ) {
@@ -18883,25 +19136,6 @@ function UnifiedPlayerCore({
               }}
               onClick={(e) => e.stopPropagation()}
             >
-              {/* Non-Stitched Album Folder Browser Toggle */}
-              {isNonStitchedMode && (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setShowNonStitchedBrowser(!showNonStitchedBrowser);
-                  }}
-                  className={`px-2.5 py-2 rounded border transition-colors flex items-center gap-1.5 text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer ${
-                    showNonStitchedBrowser
-                      ? "bg-amber-500/30 border-amber-400 text-amber-200"
-                      : "bg-black/75 hover:bg-black/90 text-white border-zinc-800"
-                  }`}
-                  title="Browse Album Folders & Files (Unstitched Library)"
-                >
-                  <FolderOpen className="w-4 h-4 shrink-0" />
-                  <span>Album Folders</span>
-                </button>
-              )}
               {/* Lock Controls Button */}
               <button
                 onClick={(e) => {
@@ -19176,8 +19410,10 @@ function UnifiedPlayerCore({
         {/* Minimal Mode (Full Viewport Overlay): Translucent Play/Pause & Compact Buttons at bottom-left + Gapless Footage Scrub */}
         {scrubBarMode === "minimal" && isExpandedMode && (
           <div
+            data-player-lower-controls
             className={`absolute bottom-0 left-0 right-0 ${
               (isClockOverlayOpen && isClockMenuOpen) ||
+        (isLocationTextOpen && isLocationMenuOpen) ||
               (isAgeClockOverlayOpen && isAgeClockMenuOpen) ||
               (isStopwatchOverlayOpen && isStopwatchMenuOpen) ||
               (isGrowthChartOverlayOpen && isGrowthChartMenuOpen) ||
@@ -19357,10 +19593,12 @@ function UnifiedPlayerCore({
       {holdPanel(() => (
       <div
         ref={isPopup ? setPopupLowerPanelEl : lowerPanelRef}
+        data-player-lower-controls
         className={`flex gap-4 select-none ${isMobileView ? "flex-col p-2" : "flex-row"} ${
           isExpandedMode
             ? `absolute bottom-0 left-0 right-0 ${
                 (isClockOverlayOpen && isClockMenuOpen) ||
+        (isLocationTextOpen && isLocationMenuOpen) ||
                 (isAgeClockOverlayOpen && isAgeClockMenuOpen) ||
                 (isStopwatchOverlayOpen && isStopwatchMenuOpen) ||
                 (isGrowthChartOverlayOpen && isGrowthChartMenuOpen) ||
@@ -19646,14 +19884,8 @@ function UnifiedPlayerCore({
                   onClick={(e) => {
                     e.stopPropagation();
                     kinetiFieldEngine.resumeIfNeeded();
-                    updateAudioDspSettings((prev) => {
-                      const nextEnabled = !prev.eqEnabled;
-                      return {
-                        ...prev,
-                        eqEnabled: nextEnabled,
-                        waveformVisible: nextEnabled ? true : false,
-                      };
-                    });
+                    // Only the sound: the waveform window stays open or closed, as the user left it
+                    updateAudioDspSettings((prev) => ({ ...prev, eqEnabled: !prev.eqEnabled }));
                   }}
                   className={`relative flex items-center gap-1 px-2 h-[26px] rounded-lg border text-[10px] font-mono font-semibold transition-colors shrink-0 cursor-pointer ${
                     audioDspSettings.eqEnabled
@@ -19663,7 +19895,7 @@ function UnifiedPlayerCore({
                   title={
                     audioDspSettings.eqEnabled
                       ? "KinetiField EQ / 3D / 8D is ON, click to turn OFF (or use Waveform settings)"
-                      : "Enable KinetiField EQ, 3D/8D Audio & open Live Waveform"
+                      : "Turn on KinetiField EQ and 3D/8D Audio (the waveform window stays as it is)"
                   }
                 >
                   <AudioWaveform className="w-3.5 h-3.5" />
@@ -19733,12 +19965,9 @@ function UnifiedPlayerCore({
                     activeTrackId={activeSubtitleTrackId}
                     enabled={subtitleSettings.enabled}
                     displayMode={subtitleSettings.displayMode}
-                    holdMode={subtitleSettings.holdMode}
                     subtitleDelayMs={subtitleSettings.subtitleDelayMs}
                     audioDelayMs={subtitleSettings.audioDelayMs}
                     durationSpeedBias={subtitleSettings.subtitleDurationScaleBias}
-                    overlayScrollDirection={subtitleSettings.overlayScrollDirection}
-                    overlayKeepCount={subtitleSettings.overlayKeepCount}
                     audioTracks={audioTracks}
                     activeAudioTrackId={activeAudioTrackId}
                     isAudioExtracting={isAudioExtracting}
@@ -19790,20 +20019,17 @@ function UnifiedPlayerCore({
                         setIsDetachedCaptionsOpen(false);
                       }
                     }}
-                    onChangeHoldMode={(mode: SubtitleHoldMode) => {
-                      updateSubtitleSettings((prev) => ({ ...prev, holdMode: mode }));
-                    }}
-                    onChangeOverlayScrollDirection={(dir) => {
-                      updateSubtitleSettings((prev) => ({ ...prev, overlayScrollDirection: dir }));
-                    }}
                     chatScrollDirection={subtitleSettings.chatScrollDirection}
                     onChangeChatScrollDirection={(dir) => {
                       updateSubtitleSettings((prev) => ({ ...prev, chatScrollDirection: dir }));
                     }}
-                    onChangeOverlayKeepCount={(count) => {
+                    historyLines={subtitleSettings.activeStyle.chatHistoryLines}
+                    futureLines={subtitleSettings.activeStyle.chatFutureLines}
+                    keepUntilNext={!subtitleSettings.activeStyle.chatAutoHide}
+                    onChangeLines={(partial) => {
                       updateSubtitleSettings((prev) => ({
                         ...prev,
-                        overlayKeepCount: Math.max(0, Math.min(5, Math.round(count))),
+                        activeStyle: { ...prev.activeStyle, ...partial },
                       }));
                     }}
                     onImportLocalFiles={(files) => {
@@ -19817,7 +20043,7 @@ function UnifiedPlayerCore({
                     }}
                     onOpenStyleEditor={() => {
                       setIsSubtitlePopoverOpen(false);
-                      setIsSubtitleStyleOpen(true);
+                      subtitleStyleWindow.open();
                     }}
                     onResetDefaultStyle={() => {
                       updateSubtitleSettings((prev) => ({
@@ -20001,7 +20227,7 @@ function UnifiedPlayerCore({
                     </button>
                   )}
                   <button
-                    onClick={() => setIsNewFlagModalOpen(true)}
+                    onClick={() => openFlagWindow(null)}
                     className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-black font-bold text-xs flex items-center gap-1 cursor-pointer shadow-sm whitespace-nowrap"
                     title="Add Flag"
                   >
@@ -20102,7 +20328,7 @@ function UnifiedPlayerCore({
                     <div className="flex items-center shrink-0">
                       <button
                         id="create-flag-btn"
-                        onClick={() => setIsNewFlagModalOpen(true)}
+                        onClick={() => openFlagWindow(null)}
                         className="relative px-2 py-0.5 h-4 rounded font-bold text-[9px] tracking-wide transition-all duration-150 flex items-center gap-1 border select-none cursor-pointer whitespace-nowrap bg-gradient-to-t from-emerald-700 to-emerald-500 text-white border-emerald-600 shadow-[0_1px_0_0_#065f46,0_1.5px_3px_-1px_rgba(16,185,129,0.35)] border-b-[1.5px] hover:brightness-110 active:translate-y-0.5 active:border-b-0 active:shadow-[inset_0_0.5px_1.5px_rgba(0,0,0,0.8)] pb-[0.5px]"
                         title="Add Flag (Point or Range)"
                       >
@@ -22056,6 +22282,23 @@ function UnifiedPlayerCore({
               </div>
 
               <button
+                id="add-flag-menu-btn"
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setContextMenu(null);
+                  openFlagWindow(rightClickSpotRef.current);
+                }}
+                className="w-full flex items-center gap-2.5 px-2.5 py-2 hover:bg-emerald-950/40 hover:text-emerald-200 rounded-lg transition-colors cursor-pointer text-left font-semibold text-[11px]"
+              >
+                <Flag className="w-3.5 h-3.5 text-emerald-400 fill-current shrink-0" />
+                <span className="text-emerald-300">
+                  {contextMenu.isOnPicture ? "Add Flag" : "Add Flag Here"}
+                </span>
+              </button>
+
+              <button
                 id="regen-thumb-menu-btn"
                 onPointerDown={(e) => e.stopPropagation()}
                 onClick={(e) => {
@@ -22108,6 +22351,13 @@ function UnifiedPlayerCore({
                 <FolderOpen className="w-3.5 h-3.5 text-amber-400 shrink-0" />
                 <span className="text-blue-300">View Item in Folders View</span>
               </button>
+
+              <PlayerOpenInAlbum
+                key={contextMenu.video.id}
+                video={resolveVideoFile(contextMenu.video) || (contextMenu.video as VideoFile)}
+                openAlbumId={activeAlbum?.id}
+                onDone={() => setContextMenu(null)}
+              />
 
               <button
                 id="open-in-map-menu-btn"
@@ -22245,6 +22495,8 @@ function UnifiedPlayerCore({
               </span>
             </button>
 
+            {!contextMenu.isOnPicture && (
+            <>
             <div className="border-t border-zinc-900 my-1" />
 
             <button
@@ -22341,6 +22593,8 @@ function UnifiedPlayerCore({
               <ZoomIn className="w-3.5 h-3.5 text-zinc-500" />
               <span>Pivot Zoom: Album View</span>
             </button>
+            </>
+            )}
             </div>
           </>,
           ((typeof document !== "undefined" && document.fullscreenElement) as HTMLElement) ||
@@ -22500,7 +22754,8 @@ function UnifiedPlayerCore({
           onClick={(e) => {
             e.stopPropagation();
             e.preventDefault();
-            // Mouse clicks are ignored and do NOT bring up the unlock button
+            // Clicks do nothing here and do NOT bring up the unlock button
+            showLockNotice();
           }}
           onMouseDown={(e) => {
             e.stopPropagation();
@@ -22517,6 +22772,7 @@ function UnifiedPlayerCore({
           onContextMenu={(e) => {
             e.stopPropagation();
             e.preventDefault();
+            showLockNotice();
           }}
           onWheel={(e) => {
             e.stopPropagation();
@@ -22620,44 +22876,18 @@ function UnifiedPlayerCore({
         onUnlockSuccess={handleUnlockSuccess}
       />
 
-      {/* Advanced Subtitle Style Editor Modal */}
-      <SubtitleStyleModal
-        isOpen={whenHere(isSubtitleStyleOpen)}
-        onClose={() => setIsSubtitleStyleOpen(false)}
-        style={subtitleSettings.activeStyle}
-        displayMode={subtitleSettings.displayMode}
-        overlayScrollDirection={subtitleSettings.overlayScrollDirection}
-        overlayKeepCount={subtitleSettings.overlayKeepCount}
-        chatScrollDirection={subtitleSettings.chatScrollDirection}
-        onChangeLineLayout={(partial) => updateSubtitleSettings((prev) => ({ ...prev, ...partial }))}
-        activePresetId={subtitleSettings.activePresetId}
-        customPresets={subtitleSettings.customPresets}
-        onChangeStyle={(nextStyle: SubtitleStyleConfig, presetId?: string | null) => {
-          updateSubtitleSettings((prev) => ({
-            ...prev,
-            activeStyle: nextStyle,
-            activePresetId: presetId === undefined ? prev.activePresetId : presetId,
-          }));
-        }}
-        onSavePreset={(name) => {
-          const id = `custom-${Date.now()}`;
-          updateSubtitleSettings((prev) => ({
-            ...prev,
-            activePresetId: id,
-            customPresets: [
-              ...prev.customPresets,
-              { id, name, style: { ...prev.activeStyle } },
-            ],
-          }));
-        }}
-        onDeletePreset={(id) => {
-          updateSubtitleSettings((prev) => ({
-            ...prev,
-            activePresetId: prev.activePresetId === id ? null : prev.activePresetId,
-            customPresets: prev.customPresets.filter((p) => p.id !== id),
-          }));
-        }}
-      />
+      {!isPopup && (
+        <ToolWindow spec={SUBTITLE_STYLE_WINDOW} state={subtitleStyleWindow.state} onClose={subtitleStyleWindow.close}>
+          <SubtitleStylePanel
+            settings={subtitleSettings}
+            scale={activeSubtitleOverride?.scale ?? 1}
+            draggedWidthPct={activeSubtitleOverride?.widthPct}
+            onUpdate={updateSubtitleSettings}
+            onScale={setSubtitleScale}
+            onWidth={setSubtitleWidth}
+          />
+        </ToolWindow>
+      )}
 
       {/* Detached Resizable Captions Window */}
       <DetachedCaptionsWindow
@@ -22665,7 +22895,7 @@ function UnifiedPlayerCore({
         onClose={() => {
           setIsDetachedCaptionsOpen(false);
           if (subtitleSettings.displayMode === "detached") {
-            updateSubtitleSettings((prev) => ({ ...prev, displayMode: "overlay" }));
+            updateSubtitleSettings((prev) => ({ ...prev, displayMode: "chatlog" }));
           }
         }}
         mediaName={activeVideo?.name || "StitchDVR"}
@@ -22679,13 +22909,12 @@ function UnifiedPlayerCore({
         defaultShowSpeakers={subtitleSettings.activeStyle.chatShowSpeakers}
       />
 
-      {/* KinetiField™ Advanced Audio DSP, 10-Band EQ, 3D/8D & Waveform Studio Modal */}
-      <KinetiFieldSettingsModal
-        isOpen={whenHere(isAudioStudioOpen)}
-        onClose={() => setIsAudioStudioOpen(false)}
-        settings={audioDspSettings}
-        onChange={(next) => updateAudioDspSettings(next)}
-      />
+      {/* KinetiField™ Advanced Audio DSP, 10-Band EQ, 3D/8D & Waveform Studio, in a window of its own */}
+      {!isPopup && (
+        <ToolWindow spec={AUDIO_EQ_WINDOW} state={audioEqWindow.state} onClose={audioEqWindow.close}>
+          <KinetiFieldSettingsPanel settings={audioDspSettings} onChange={updateAudioDspSettings} />
+        </ToolWindow>
+      )}
 
       {/* Could Not Calculate GPS Diagnostic Modal */}
       {isHere && calcGpsFailureModal &&

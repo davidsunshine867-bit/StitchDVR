@@ -2,7 +2,8 @@ export type SubtitleFormat = "srt" | "vtt" | "ass" | "ssa" | "lrc";
 
 export type SubtitleSourceKind = "sidecar" | "embedded" | "imported" | "whisper";
 
-export type SubtitleDisplayMode = "overlay" | "chatlog" | "detached";
+/** "chatlog" is the one on-video mode, shown as "Subtitles". The name is what earlier versions saved. */
+export type SubtitleDisplayMode = "chatlog" | "detached";
 
 export type SubtitleHoldMode = "off" | "1.5x" | "2.0x" | "3.0x" | "until-next";
 
@@ -58,14 +59,8 @@ export interface SubtitleTrack {
 export interface SubtitleStyleConfig {
   fontFamily: string;
   fontSizePx: number;
-  fontWeight: number;
   fauxStrokePx: number;
-  italic: boolean;
   textTransform: SubtitleTextTransform;
-  textColor: string;
-  textOpacity: number;
-  /** Opacity of the older lines in Overlay mode (0..1) */
-  overlayHistoryOpacity: number;
   shadowEnabled: boolean;
   shadowLayers: number;
   shadowOffsetX: number;
@@ -79,16 +74,9 @@ export interface SubtitleStyleConfig {
   strokeEnabled: boolean;
   strokeWidth: number;
   strokeColor: string;
-  bgEnabled: boolean;
-  bgColor: string;
-  bgOpacity: number;
-  bgPaddingX: number;
-  bgPaddingY: number;
-  bgBorderRadius: number;
   lineHeight: number;
   maxWidthPct: number;
   edgeFadeMs: number;
-  chatMaxLines: number;
   chatHistoryLines: number;
   chatFutureLines: number;
   chatBgEnabled: boolean;
@@ -117,13 +105,34 @@ export interface SubtitleStyleConfig {
   chatFutureItalic: boolean;
   chatShowTimestamps: boolean;
   chatShowSpeakers: boolean;
-  chatAutoScroll: boolean;
+  /** Text alignment of the lines */
+  chatAlign: SubtitleAlign;
+  /** Shrink the box to its text instead of a fixed width */
+  chatFitWidth: boolean;
+  /** Take lines away when their display time is over, instead of keeping them until the next one */
+  chatAutoHide: boolean;
+  /** Color of speaker names; empty = same as the line */
+  chatSpeakerColor: string;
+  /** Hides captions that are part of the picture: blurs and tints what is behind the box */
+  coverEnabled: boolean;
+  coverShape: "soft" | "pill" | "band";
+  coverColor: string;
+  coverOpacity: number;
+  coverBlurPx: number;
+  coverFeatherPx: number;
+  coverPadX: number;
+  coverPadY: number;
+  /** Narrowest width of the cover, in % of the video */
+  coverMinWidthPct: number;
 }
 
 export interface SubtitleStylePreset {
   id: string;
   name: string;
   builtIn?: boolean;
+  group?: "clean" | "cover";
+  /** Size (1 = 100%), only in styles the user saved */
+  scale?: number;
   style: SubtitleStyleConfig;
 }
 
@@ -134,12 +143,14 @@ export interface SubtitlePositionOverride {
   yPct: number;
   /** Bottom edge of the box (0..100), used when lines move upwards so the newest line keeps its place */
   bottomPct?: number;
-  /** Wheel-adjusted font scale multiplier (0.5..3.0) */
+  /** Wheel-adjusted font scale multiplier (0.1..100, i.e. 10% to 10000%) */
   scale: number;
   /** Optional user-resized box width percentage of stage width (16..98) */
   widthPct?: number;
   /** "edge" stores exact top edge yPct (0..100) so dragging to the top never jumps across 35%/65% */
   anchorMode?: "edge";
+  /** Only the scale was set, the box still sits at its default place */
+  auto?: boolean;
 }
 
 export interface AudioTrackInfo {
@@ -189,17 +200,16 @@ export interface SubtitleWorkstationSettings {
   audioDelayMs: number;
   /** Adjust caption Display Time (-3x = shorter 0.40x, 0 = normal 1.0x, +2x = 2.0x longer, +3x = 2.5x longer) */
   subtitleDurationScaleBias: number;
-  /** Overlay stacking direction: "scroll-down" puts newest at top & pushes older down; "scroll-up" puts newest at bottom */
-  overlayScrollDirection: SubtitleOverlayScrollDirection;
-  /** How many older Overlay history lines to keep on screen when newer text arrives (0..5; default 1) */
-  overlayKeepCount: number;
-  /** Chat Log direction: "scroll-up" puts new lines at the bottom, "scroll-down" puts new lines on top */
+  /** "scroll-up" puts new lines at the bottom, "scroll-down" puts new lines on top */
   chatScrollDirection: SubtitleOverlayScrollDirection;
   /** Internal defaults revision so upgraded installs receive new recommended caption defaults once */
   defaultsRevision?: number;
   activeStyle: SubtitleStyleConfig;
   activePresetId: string | null;
+  /** The user's own styles, newest first */
   customPresets: SubtitleStylePreset[];
+  /** Styles used last, newest first */
+  recentPresetIds: string[];
   positionOverrides: Record<string, SubtitlePositionOverride>;
 }
 

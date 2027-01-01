@@ -1,3 +1,5 @@
+import type { CachedAlbumMediaEntry } from "./albumMediaCache";
+import type { WindowLayoutPreset } from "./multiscreen/multiScreenTypes";
 import { PlayerUiStateSnapshot } from "./types";
 import { DaypartFilter, safeLocalStorage } from "./utils";
 
@@ -7,6 +9,24 @@ export const LAST_STATE_CONFIG_EVENT = "stitch-last-state-config-changed";
 export const ALBUM_LAST_STATE_STORAGE_KEY = "stitch_dvr_album_last_states_v1";
 const MAX_SAVED_ALBUM_STATES = 500;
 
+/** What Cinema was playing: this item and the ones that follow it. */
+export interface SavedCinemaPlay {
+  items: { id: string; name: string; title: string; detail: string }[];
+  hasEnded: boolean;
+  wasWindowFullscreen: boolean;
+}
+
+/** The same, with files that are not in the open album, so they are kept whole. */
+export interface SavedCinemaGroup {
+  /** A vacation: all of its files are kept on their own, and `items` only has the ones around here. */
+  tripItemId?: string | null;
+  items: { file: CachedAlbumMediaEntry; title: string; detail: string }[];
+  offsetSec: number;
+  wasPlaying: boolean;
+  hasEnded: boolean;
+  wasWindowFullscreen: boolean;
+}
+
 export interface AlbumLastWatchedState {
   albumId: string;
   albumName?: string | null;
@@ -15,6 +35,7 @@ export interface AlbumLastWatchedState {
   activeVideoName: string | null;
   offsetSec: number;
   savedAt: number;
+  cinema?: SavedCinemaPlay | null;
 }
 
 export interface LastStateConfig {
@@ -38,7 +59,7 @@ export const DEFAULT_LAST_STATE_CONFIG: LastStateConfig = {
 export interface LastStateSnapshot {
   version: number;
   savedAt: number;
-  viewMode: "player" | "list" | "thumbnails" | "albums" | "settings" | "sessions" | "map" | "remix";
+  viewMode: "player" | "list" | "thumbnails" | "albums" | "settings" | "sessions" | "map" | "remix" | "cinema";
   isFlagsOpen: boolean;
   isSessionsOpen: boolean;
   isBookmarksOpen?: boolean;
@@ -55,6 +76,22 @@ export interface LastStateSnapshot {
   isTimelineFiltered: boolean;
   folderFilterContext: string | null;
   playerUi: PlayerUiStateSnapshot;
+  isAppFullscreen?: boolean;
+  /** The player covered the whole window. */
+  isPlayerFullWindow?: boolean;
+  /** The Cinema view covered the whole window. */
+  isCinemaBig?: boolean;
+  cinema?: SavedCinemaPlay | null;
+  cinemaGroup?: SavedCinemaGroup | null;
+  /** Where every window was. */
+  windowLayout?: SavedWindowLayout | null;
+}
+
+export interface SavedWindowLayout {
+  mainWindow: WindowLayoutPreset["mainWindow"] | null;
+  panels: WindowLayoutPreset["panels"];
+  /** The separate window with the captions, when it was open. */
+  captions: { x: number; y: number; width: number; height: number; alwaysOnTop: boolean } | null;
 }
 
 export function getLastStateConfig(): LastStateConfig {
@@ -166,6 +203,7 @@ export function getAllAlbumLastWatchedStates(): Record<string, AlbumLastWatchedS
         offsetSec,
         savedAt:
           typeof entry.savedAt === "number" && Number.isFinite(entry.savedAt) ? entry.savedAt : 0,
+        cinema: Array.isArray(entry.cinema?.items) ? entry.cinema : null,
       };
     }
     return result;
@@ -195,6 +233,7 @@ export function saveAlbumLastWatchedState(state: AlbumLastWatchedState): void {
           ? Math.max(0, state.offsetSec)
           : 0,
       savedAt: Number.isFinite(state.savedAt) ? state.savedAt : Date.now(),
+      cinema: state.cinema ?? null,
     };
 
     const entries = Object.values(all);

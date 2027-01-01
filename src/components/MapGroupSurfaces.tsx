@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { Pause, Play, X } from "lucide-react";
 import { useSurfaceWindow } from "../multiscreen/surfaceContext";
+import { usePlayerLocked } from "../playerLock";
 import { MediaMirrorCanvas } from "./MediaMirrorCanvas";
 import { dismissGroupMirror, useGroupMirror, useIsGroupPlaying } from "./mapGroupPlayback";
 
@@ -30,10 +31,12 @@ function useMouseActive(): boolean {
 /** Says that the main player shows items from the map, with the way back to its album. */
 export const MapGroupBanner: React.FC<{
   title: string;
+  /** Where it was started. */
+  from?: string;
   backLabel: string;
   onBack: () => void;
   children?: React.ReactNode;
-}> = ({ title, backLabel, onBack, children }) => {
+}> = ({ title, from = "From the map", backLabel, onBack, children }) => {
   const isShown = useMouseActive();
   return (
     <div
@@ -43,7 +46,7 @@ export const MapGroupBanner: React.FC<{
       }`}
     >
       <span className="truncate max-w-[340px]">
-        <span className="text-emerald-300 font-semibold">From the map:</span> {title}
+        <span className="text-emerald-300 font-semibold">{from}:</span> {title}
       </span>
       {children}
       <button
@@ -62,7 +65,8 @@ export const MapGroupBanner: React.FC<{
 export const MapGroupMirrorOverlay: React.FC = () => {
   const mirror = useGroupMirror();
   const isPlaying = useIsGroupPlaying("map");
-  if (!mirror) return null;
+  const isLocked = usePlayerLocked("main");
+  if (!mirror || isLocked) return null;
   return (
     <div data-map-group-mirror className="absolute inset-0 z-[142] bg-black overflow-hidden select-none">
       <MediaMirrorCanvas

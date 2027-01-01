@@ -94,99 +94,66 @@ export const syncPinLockKioskGuard = async (
   }
 };
 
-export const enterFullscreenNative = async (): Promise<boolean> => {
-  const appWindow = await getTauriAppWindow();
-  if (appWindow) {
-    try {
-      const isCurrentlyFullscreen = await appWindow.isFullscreen();
-      if (!isCurrentlyFullscreen) {
-        await appWindow.setFullscreen(true);
-      }
-      if (typeof window !== "undefined") {
-        window.dispatchEvent(
-          new CustomEvent("stitch-fullscreen-change", { detail: { isFullscreen: true } })
-        );
-      }
-      return true;
-    } catch (err) {
-      console.warn("Tauri enterFullscreen failed, attempting browser fallback:", err);
-    }
-  }
-
+/**
+ * The page's own full screen needs a click, so at startup only the desktop shell can do it.
+ * Resolves to false where there is no shell, or it refused.
+ */
+const setShellFullscreen = async (fullscreen: boolean): Promise<boolean> => {
+  if (!isTauriEnvironment()) return false;
   try {
-    if (typeof document === "undefined") return false;
-    if (isDomFullscreenActive()) {
-      if (typeof window !== "undefined") {
-        window.dispatchEvent(
-          new CustomEvent("stitch-fullscreen-change", { detail: { isFullscreen: true } })
-        );
-      }
-      return true;
-    }
-    if (!isDomFullscreenSupported()) return false;
-    const el = document.documentElement;
-    if (el.requestFullscreen) {
-      await el.requestFullscreen();
-    } else if ((el as any).webkitRequestFullscreen) {
-      await (el as any).webkitRequestFullscreen();
-    } else if ((el as any).msRequestFullscreen) {
-      await (el as any).msRequestFullscreen();
-    }
-    if (typeof window !== "undefined") {
-      window.dispatchEvent(
-        new CustomEvent("stitch-fullscreen-change", { detail: { isFullscreen: true } })
-      );
-    }
+    const { invoke } = await import("@tauri-apps/api/core");
+    await invoke("set_main_window_fullscreen", { fullscreen });
     return true;
   } catch (err) {
-    console.warn("Browser enterFullscreen failed:", err);
+    console.warn("set_main_window_fullscreen failed:", err);
     return false;
   }
+};
+
+const announceFullscreen = (isFullscreen: boolean) => {
+  window.dispatchEvent(new CustomEvent("stitch-fullscreen-change", { detail: { isFullscreen } }));
+};
+
+export const enterFullscreenNative = async (): Promise<boolean> => {
+  if (typeof document === "undefined") return false;
+  if (await isFullscreenActive()) {
+    announceFullscreen(true);
+    return true;
+  }
+  const hasClicked = (navigator as any).userActivation?.isActive ?? true;
+  if (isDomFullscreenSupported() && (hasClicked || !isTauriEnvironment())) {
+    try {
+      const el = document.documentElement as any;
+      await (el.requestFullscreen ?? el.webkitRequestFullscreen ?? el.msRequestFullscreen).call(el);
+      announceFullscreen(true);
+      return true;
+    } catch (err) {
+      console.warn("Browser enterFullscreen failed:", err);
+    }
+  }
+  if (!(await setShellFullscreen(true))) return false;
+  announceFullscreen(true);
+  return true;
 };
 
 export const exitFullscreenNative = async (force = false): Promise<boolean> => {
   if (!force && isStitchPlayerLocked()) {
     return false;
   }
-
+  if (!(await isFullscreenActive())) return false;
   let didExit = false;
-
-  // 1. Tauri v2 Native Window Management
-  const appWindow = await getTauriAppWindow();
-  if (appWindow) {
+  if (isDomFullscreenActive()) {
     try {
-      const isCurrentlyFullscreen = await appWindow.isFullscreen();
-      if (isCurrentlyFullscreen) {
-        await appWindow.setFullscreen(false);
-        didExit = true;
-      }
-    } catch (err) {
-      console.warn("Tauri exitFullscreen failed, checking browser:", err);
-    }
-  }
-
-  // 2. Browser DOM Fullscreen Fallback
-  try {
-    if (isDomFullscreenActive()) {
-      if (document.exitFullscreen) {
-        await document.exitFullscreen();
-      } else if ((document as any).webkitExitFullscreen) {
-        await (document as any).webkitExitFullscreen();
-      } else if ((document as any).msExitFullscreen) {
-        await (document as any).msExitFullscreen();
-      }
+      const doc = document as any;
+      await (doc.exitFullscreen ?? doc.webkitExitFullscreen ?? doc.msExitFullscreen).call(doc);
       didExit = true;
+    } catch (err) {
+      console.warn("Browser exitFullscreen failed:", err);
     }
-  } catch (err) {
-    console.warn("Browser exitFullscreen failed:", err);
   }
-
-  if (didExit && typeof window !== "undefined") {
-    window.dispatchEvent(
-      new CustomEvent("stitch-fullscreen-change", { detail: { isFullscreen: false } })
-    );
-  }
-
+  // Also when the page was in full screen: the window may have been so before it.
+  if (await setShellFullscreen(false)) didExit = true;
+  if (didExit) announceFullscreen(false);
   return didExit;
 };
 

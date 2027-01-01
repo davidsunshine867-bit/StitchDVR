@@ -2,7 +2,7 @@ import React from "react";
 import { ArrowDown, ArrowUp } from "lucide-react";
 import type { SubtitleOverlayScrollDirection } from "./types";
 
-/** Upwards / Downwards choice shared by the Overlay and Chat Log settings. */
+/** Upwards / Downwards choice, in the CC menu and the style window. */
 export const DirectionButtons: React.FC<{
   value: SubtitleOverlayScrollDirection;
   onChange: (next: SubtitleOverlayScrollDirection) => void;

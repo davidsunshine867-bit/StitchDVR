@@ -681,10 +681,12 @@ function processProbeQueue() {
 export function requestMediaFileDetails(
   v: VideoFile,
   priority: boolean = false,
+  /** Reads the file even when its details are known. */
+  isForced: boolean = false,
 ): Promise<MediaFileDetailsInfo | null> {
   const key = getMediaDetailsCacheKey(v);
   const existing = detailsCache.get(key) || detailsCache.get(v.id);
-  if (existing) return Promise.resolve(existing);
+  if (existing && !isForced) return Promise.resolve(existing);
 
   const inFlight = inFlightPromises.get(key);
   if (inFlight) return inFlight;

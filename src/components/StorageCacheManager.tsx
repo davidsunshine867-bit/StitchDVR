@@ -40,6 +40,7 @@ import {
   setLiquidFlowCacheDir,
 } from "../performanceSettings";
 import { showInExplorer } from "../showInExplorer";
+import { refuseWhileLocked } from "../playerLock";
 import {
   pickRollingTempFolder,
   openRollingTempFolder,
@@ -176,6 +177,7 @@ export const StorageCacheManager: React.FC<StorageCacheManagerProps> = ({
 
   const handleClearBucket = useCallback(
     async (bucket: StorageBucket) => {
+      if (refuseWhileLocked("any")) return;
       setBusyBucketId(bucket.id);
       setConfirmBucketId(null);
       try {

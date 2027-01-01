@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   Activity,
   AudioWaveform,
@@ -14,7 +14,6 @@ import {
   Sparkles,
   Volume2,
   Waves,
-  X,
 } from "lucide-react";
 import {
   AUDIO_PRESETS,
@@ -27,26 +26,30 @@ import {
   type OrbitPatternId,
   type SpatialRoomId,
 } from "./types";
-import { applyPresetToAudioSettings } from "./kinetiFieldEngine";
+import { applyPresetToAudioSettings, kinetiFieldEngine } from "./kinetiFieldEngine";
 
-interface KinetiFieldSettingsModalProps {
-  isOpen: boolean;
-  onClose: () => void;
+interface KinetiFieldSettingsPanelProps {
   settings: AudioDspSettings;
   onChange: (next: AudioDspSettings) => void;
 }
 
 type StudioTab = "eq-tone" | "spatial-8d" | "visualizer";
 
-export const KinetiFieldSettingsModal: React.FC<KinetiFieldSettingsModalProps> = ({
-  isOpen,
-  onClose,
+/** The content of the "Sound and EQ" window (see multiscreen/ToolWindow.tsx). */
+export const KinetiFieldSettingsPanel: React.FC<KinetiFieldSettingsPanelProps> = ({
   settings,
   onChange,
 }) => {
   const [activeTab, setActiveTab] = useState<StudioTab>("eq-tone");
 
-  if (!isOpen) return null;
+  const [speakers, setSpeakers] = useState<number | null>(null);
+
+  useEffect(() => {
+    const read = () => setSpeakers(kinetiFieldEngine.getSpeakerChannels());
+    read();
+    const timer = window.setInterval(read, 1000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   const update = (partial: Partial<AudioDspSettings>) => {
     onChange({ ...settings, ...partial });
@@ -63,15 +66,7 @@ export const KinetiFieldSettingsModal: React.FC<KinetiFieldSettingsModalProps> =
   };
 
   return (
-    <div
-      className="fixed inset-0 z-[220] bg-black/80 flex items-center justify-center p-3 sm:p-6 select-none"
-      onClick={onClose}
-      onWheel={(e) => e.stopPropagation()}
-    >
-      <div
-        className="w-full max-w-4xl max-h-[90vh] rounded-2xl bg-zinc-950 border border-zinc-800 shadow-[0_24px_80px_rgba(0,0,0,0.92)] flex flex-col overflow-hidden text-zinc-100"
-        onClick={(e) => e.stopPropagation()}
-      >
+      <div className="h-full w-full bg-zinc-950 flex flex-col overflow-hidden text-zinc-100 select-none">
         {/* Top Studio Header */}
         <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 border-b border-zinc-800 bg-gradient-to-r from-zinc-900 via-zinc-900/95 to-cyan-950/30 shrink-0">
           <div className="flex items-center gap-3 min-w-0">
@@ -124,14 +119,6 @@ export const KinetiFieldSettingsModal: React.FC<KinetiFieldSettingsModalProps> =
               <RotateCcw className="w-3.5 h-3.5" />
               <span>Reset</span>
             </button>
-
-            <button
-              type="button"
-              onClick={onClose}
-              className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-zinc-800 cursor-pointer"
-            >
-              <X className="w-4 h-4" />
-            </button>
           </div>
         </div>
 
@@ -176,7 +163,7 @@ export const KinetiFieldSettingsModal: React.FC<KinetiFieldSettingsModalProps> =
         </div>
 
         {/* Tab Body */}
-        <div className="p-5 overflow-y-auto space-y-5 flex-1">
+        <div className="p-5 overflow-y-auto space-y-5 flex-1 min-h-0">
           {activeTab === "eq-tone" && (
             <>
               {/* Presets Strip */}
@@ -211,6 +198,19 @@ export const KinetiFieldSettingsModal: React.FC<KinetiFieldSettingsModalProps> =
                   })}
                 </div>
               </div>
+
+              {speakers !== null && (
+                <div className="flex items-center gap-2 text-[11px] text-zinc-400">
+                  <Headphones className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+                  <span>
+                    {speakers === 2
+                      ? "Windows sound output: stereo. Every movie channel, voices included, is mixed into left and right before the EQ."
+                      : `Windows sound output: ${speakers === 8 ? "7.1" : "5.1"} surround. The EQ runs on each of the ${speakers} channels${
+                          settings.audio8DEnabled ? ", except while 8D is on, which plays in stereo" : ""
+                        }.`}
+                  </span>
+                </div>
+              )}
 
               {/* 10-Band Vertical Graphic Equalizer */}
               <div className="p-4 rounded-xl bg-zinc-900/55 border border-zinc-800 space-y-3">
@@ -376,11 +376,21 @@ export const KinetiFieldSettingsModal: React.FC<KinetiFieldSettingsModalProps> =
                 <ProcessorCard
                   icon={<Moon className="w-4 h-4 text-indigo-400" />}
                   title="Night Whisper Leveler"
-                  subtitle="Compresses loud explosions, lifts quiet voices"
+                  subtitle="Holds gunfire and explosions near the level of the voices"
                   enabled={settings.nightModeEnabled}
                   onToggle={(v) => update({ nightModeEnabled: v })}
                 >
                   <div className="space-y-2">
+                    <SliderRow
+                      label="Hold Down Loud Sounds"
+                      value={settings.nightModeStrength}
+                      min={0}
+                      max={100}
+                      step={5}
+                      suffix="%"
+                      accent="accent-indigo-400"
+                      onChange={(v) => update({ nightModeStrength: v, nightModeEnabled: true })}
+                    />
                     <SliderRow
                       label="Master Preamp"
                       value={settings.preampDb}
@@ -725,7 +735,6 @@ export const KinetiFieldSettingsModal: React.FC<KinetiFieldSettingsModalProps> =
           )}
         </div>
       </div>
-    </div>
   );
 };
 

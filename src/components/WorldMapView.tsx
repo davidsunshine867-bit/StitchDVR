@@ -1,5 +1,6 @@
 import React, { useMemo, useState, useEffect, useLayoutEffect, useCallback, useRef } from "react";
 import { createPortal } from "react-dom";
+import { refuseWhileLocked, usePlayerLocked } from "../playerLock";
 import AspectLockedFilmstrip from "./AspectLockedFilmstrip";
 import {
   MapPin,
@@ -54,7 +55,7 @@ import {
   Link2Off,
   ArrowLeft,
 } from "lucide-react";
-import { getVideoAbsoluteOrRelativePath } from "../contextMenuTypes";
+import { getVideoAbsoluteOrRelativePath, getVideoFolderFromVideo } from "../contextMenuTypes";
 import { Album, MapAlbumFilterState, VideoFile, isYouTubeAlbum } from "../types";
 import UnifiedPlayer from "./UnifiedPlayer";
 import {
@@ -97,6 +98,7 @@ import {
   CompiledAlbumMatcher,
   compileAlbumEntryMatcher,
   doesVideoMatchCompiledEntries,
+  safeCopyToClipboard,
   isPhoto,
   thumbnailCache,
   filmstripCache,
@@ -363,6 +365,8 @@ export interface PrewarmMapSessionOptions {
   deadlineMs: number;
   shouldCancel: () => boolean;
   maxThumbnails: number;
+  /** The files of the open album, once it is loaded. */
+  videos?: VideoFile[];
   onStatus: (label: string, progress01: number) => void;
 }
 
@@ -409,11 +413,11 @@ export async function prewarmMapSessionCache(
   albums: Album[],
   albumVideosCache: Record<string, VideoFile[]> | undefined,
   calculatedGpsSettings: CalculatedGpsSettings,
-  { deadlineMs, shouldCancel, maxThumbnails, onStatus }: PrewarmMapSessionOptions,
+  { deadlineMs, shouldCancel, maxThumbnails, videos = [], onStatus }: PrewarmMapSessionOptions,
 ): Promise<PrewarmMapSessionResult> {
   const localAlbums = albums.filter((a) => !isYouTubeAlbum(a));
   const built = await prepareMapData(
-    { albums: localAlbums, videos: [], albumVideos: albumVideosCache, calc: calculatedGpsSettings },
+    { albums: localAlbums, videos, albumVideos: albumVideosCache, calc: calculatedGpsSettings },
     { deadlineMs, shouldCancel, onProgress: (fraction) => onStatus("Reading the map...", fraction * 0.8) },
   );
   let thumbsWarmed = 0;
@@ -1441,7 +1445,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
   const fsMouseTrackerRef = useRef<FullscreenMouseBufferTracker>(
     new FullscreenMouseBufferTracker(),
   );
-  const { openModalForTarget, openContextMenu } = useContextMenu();
+  const { openModalForTarget, openContextMenu, isContextMenuBusy } = useContextMenu();
 
   useEffect(() => {
     const syncFsMouse = () => {
@@ -3283,6 +3287,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
       initialCoords?: GpsCoordinates | null,
       clusterTargets: VideoFile[] = [],
     ) => {
+      if (refuseWhileLocked("map")) return;
       if (!targets || targets.length === 0) return;
       const primary = targets[0];
       const manualOv = getManualGpsOverride(primary);
@@ -3585,6 +3590,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
       const { autoPlayMainPlayer, autoPlayMapPlayer } = getMapExpandSettings();
       const isMainOnly =
         isGroup && autoPlayMainPlayer && !autoPlayMapPlayer && Boolean(onPlayGroupInMain);
+      if (refuseWhileLocked(isMainOnly ? "main" : "map")) return;
       if (mapPopup && !mapPlayerPopup && !isMainOnly) onShowMapPlayer?.();
 
       // If Map Player is already open with the exact same source list (e.g. filtered sidebar list), jump directly!
@@ -3719,6 +3725,10 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
     [startMapPlayerStitch],
   );
 
+  const isMapPlayerLocked = usePlayerLocked("map");
+  const closeMapPlayer = () => {
+    if (!refuseWhileLocked("map")) setMapPlayerSession(null);
+  };
   const groupLoop = useGroupLoop();
   const playMapGroup = useCallback(
     (clusterKeys: string[]) => {
@@ -3736,36 +3746,75 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
   );
 
   const handleOpenPointContextMenu = useCallback(
-    (e: React.MouseEvent, pt: PlottedMediaPoint) => {
-      e.preventDefault();
-      e.stopPropagation();
+    (
+      e: React.MouseEvent,
+      pt: PlottedMediaPoint,
+      opts: { offsetSec?: number; isInList?: boolean } = {},
+    ) => {
+      const { offsetSec, isInList = false } = opts;
       const matching = resolveMatchingAlbums(pt);
-      const albId = matching[0]?.id;
-      const rawPath =
-        pt.video.absolutePath ||
-        (pt.video.file as any)?.__tauriPath ||
-        (pt.video.file as any)?.absolutePath ||
-        pt.video.relativePath ||
-        pt.video.name;
+      const path = getVideoAbsoluteOrRelativePath(pt.video);
+      const folder = getVideoFolderFromVideo(pt.video);
+      const copy = (text: string, label: string) =>
+        void safeCopyToClipboard(text).then((ok) =>
+          showAppToast({
+            variant: ok ? "success" : "error",
+            title: ok ? "Copied to Clipboard" : "Clipboard Error",
+            message: ok ? `${label}: ${text}` : "Unable to copy to the clipboard.",
+          }),
+        );
+      const points = isInList ? listPoints : [pt];
       openContextMenu(e, {
         type: "file",
-        path: rawPath,
+        path,
         name: pt.video.name,
         mediaType: pt.isPhotoItem ? "photo" : "video",
         video: pt.video,
-        albumId: albId,
+        albumIds: matching.map((a) => a.id),
+        flagOffsetSec: offsetSec,
+        // From the list, "Open in Map" still goes to the item
+        isOnMap: !isInList,
         sourceView: "WorldMapView",
         onPlayPrimary: () =>
           launchMapPlayerStitch({
-            points: listPoints,
+            points,
             focusPoint: pt,
-            offsetSec: 0,
-            title: `Map Player (${listPoints.length.toLocaleString()} items)`,
+            offsetSec: offsetSec ?? 0,
+            title: isInList ? `Map Player (${points.length.toLocaleString()} items)` : pt.video.name,
           }),
+        extraActions: [
+          ...(folder
+            ? [
+                {
+                  id: "map-copy-folder",
+                  label: "Copy Folder Path",
+                  icon: "copy" as const,
+                  onClick: () => copy(folder, "Folder path"),
+                },
+              ]
+            : []),
+          {
+            id: "map-copy-name",
+            label: "Copy File Name",
+            icon: "copy" as const,
+            onClick: () => copy(pt.video.name, "File name"),
+          },
+        ],
       });
     },
     [openContextMenu, resolveMatchingAlbums, launchMapPlayerStitch, listPoints],
   );
+
+  // Only a pin or thumbnail that stands for one file has a menu; a group has no single file to act on.
+  const handleClusterContextMenu = useCallback(
+    (e: React.MouseEvent, members: OfflineMapPinCluster[]) => {
+      const items = members.flatMap((m) => clusterMap.get(m.key)?.items ?? []);
+      if (items.length === 1) handleOpenPointContextMenu(e, items[0]);
+    },
+    [clusterMap, handleOpenPointContextMenu],
+  );
+  const handleFanoutItemContextMenu = (e: React.MouseEvent, item: FanoutMediaItem, offsetSec?: number) =>
+    handleOpenPointContextMenu(e, { ...item, folderPath: getItemFolderPath(item.video) }, { offsetSec });
 
   const handleAutoDetachMapPlayerConfig = useCallback(() => {
     saveMapPlayerSyncConfigEnabled(false);
@@ -5045,7 +5094,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                             <div
                               key={pt.video.id}
                               onClick={() => handleSelectPoint(pt)}
-                              onContextMenu={(e) => handleOpenPointContextMenu(e, pt)}
+                              onContextMenu={(e) => handleOpenPointContextMenu(e, pt, { isInList: true })}
                               className={`min-w-0 rounded-lg border overflow-hidden cursor-pointer transition-colors flex flex-col ${
                                 isSelected
                                   ? pt.isCalculated
@@ -5140,7 +5189,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                         <div className="px-2 py-0.75">
                           <div
                             onClick={() => handleSelectPoint(pt)}
-                            onContextMenu={(e) => handleOpenPointContextMenu(e, pt)}
+                            onContextMenu={(e) => handleOpenPointContextMenu(e, pt, { isInList: true })}
                             className={`w-full px-2 py-1 rounded-lg border transition-colors cursor-pointer flex items-center gap-2 text-[11px] min-w-0 ${
                               isSelected
                                 ? pt.isCalculated
@@ -5207,7 +5256,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                       <div className="px-2 py-0.75">
                         <div
                           onClick={() => handleSelectPoint(pt)}
-                          onContextMenu={(e) => handleOpenPointContextMenu(e, pt)}
+                          onContextMenu={(e) => handleOpenPointContextMenu(e, pt, { isInList: true })}
                           className={`w-full text-left p-2 rounded-xl border transition-colors cursor-pointer ${
                             isSelected
                               ? pt.isCalculated
@@ -5326,6 +5375,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                 clusters={canvasClusters}
                 selectedClusterKey={selectedClusterKey}
                 onSelectCluster={handleSelectMapCluster}
+            onContextMenuCluster={handleClusterContextMenu}
             onPlayGroup={handlePlayThumbnail}
             hasClusterVideo={hasClusterVideo}
                 cameraTarget={cameraTarget}
@@ -5375,7 +5425,12 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                   const res = formatMediaResolution(det?.width, det?.height);
                   const sz = selectedPoint.video.size || (selectedPoint.video.file as any)?.size || det?.sizeBytes || 0;
                   return (
-                    <MapInfoCard x={x} y={y} width={316}>
+                    <MapInfoCard
+                      x={x}
+                      y={y}
+                      width={316}
+                      onContextMenu={(e) => handleOpenPointContextMenu(e, selectedPoint)}
+                    >
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
                           <div className="text-xs font-semibold text-white truncate">
@@ -5510,6 +5565,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
             selectedClusterKey={selectedClusterKey}
             selectedCoords={activeSpotlight?.cluster.coords ?? null}
             onSelectCluster={handleSelectMapCluster}
+            onContextMenuCluster={handleClusterContextMenu}
             onPlayGroup={handlePlayThumbnail}
             hasClusterVideo={hasClusterVideo}
             cameraTarget={cameraTarget}
@@ -5592,7 +5648,13 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                     onPlay={playFromHere}
                   />
                 )}
-                <MapInfoCard x={x} y={y} width={324} beside={spotlightSize}>
+                <MapInfoCard
+                  x={x}
+                  y={y}
+                  width={324}
+                  beside={spotlightSize}
+                  onContextMenu={(e) => handleOpenPointContextMenu(e, selectedPoint)}
+                >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
                       <div className="text-xs font-semibold text-white break-words leading-snug">
@@ -5853,6 +5915,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
             !fanoutState &&
             pinDisplayMode === "thumbnails" && (
               <MapCycleThumbnailsOverlay
+                onItemContextMenu={handleFanoutItemContextMenu}
                 visibleThumbsGetterRef={visibleThumbsGetterRef}
                 buildItemsForMembers={buildFanoutItemsForMembers}
                 onPlayItem={(item, groupItems, title) => {
@@ -5916,6 +5979,8 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
           {!screensaverActive && fanoutState && !isPinCardOpen && (
             <MapGroupFanoutOverlay
               fanout={fanoutState}
+              onItemContextMenu={handleFanoutItemContextMenu}
+              isMenuOpen={isContextMenuBusy}
               onDismiss={handleDismissFanout}
               isAnimating={Boolean(fanoutState && animateSettings.enabled)}
               animateCycleStep={animateCycleStep}
@@ -6059,6 +6124,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
 
           {/* World View Memory Map Screensaver Overlay (runs in both Full Screen and normal views!) */}
           <MapScreensaverOverlay
+            onItemContextMenu={(e, pt, offsetSec) => handleOpenPointContextMenu(e, pt, { offsetSec })}
             active={screensaverActive}
             paused={screensaverPaused}
             hoverPaused={isFullscreen && screensaverHoverPaused && !historyPanelOpen}
@@ -6132,6 +6198,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
           {/* Memory Show History Panel (compact Current + Last 5 OR Expanded full searchable list) */}
           {historyPanelOpen && (
             <MemoryShowHistoryPanel
+              onItemContextMenu={handleOpenPointContextMenu}
               entries={screensaverHistory}
               expanded={historyExpanded}
               onToggleExpand={setHistoryExpanded}
@@ -6444,6 +6511,9 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
           startOffsetSec={popupTarget.offsetSec}
           matchingAlbums={resolveMatchingAlbums(popupTarget.point)}
           onClose={() => setPopupTarget(null)}
+          onItemContextMenu={(e, offsetSec) =>
+            handleOpenPointContextMenu(e, popupTarget.point, { offsetSec })
+          }
           onOpenInAlbum={handleOpenInAlbumAction}
         />
       )}
@@ -6790,7 +6860,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                 <div className="flex items-center gap-2 min-w-0">
                   <button
                     type="button"
-                    onClick={() => setMapPlayerSession(null)}
+                    onClick={closeMapPlayer}
                     className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-200 text-[11px] font-medium cursor-pointer shrink-0 transition-colors"
                     title={mapPopup ? "Close this and wait for the next pick on the map" : "Return to Map View"}
                   >
@@ -6876,7 +6946,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
 
                   <button
                     type="button"
-                    onClick={() => setMapPlayerSession(null)}
+                    onClick={closeMapPlayer}
                     className="p-1 rounded-md text-zinc-400 hover:text-white hover:bg-zinc-800 cursor-pointer"
                     title="Close Map Player"
                   >
@@ -6890,7 +6960,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                 className="flex-1 min-h-0 relative flex flex-col"
               >
                 <UnifiedPlayer
-                  isActive={isMapViewActive || isMapPlayerUndocked}
+                  isActive={isMapViewActive || isMapPlayerUndocked || isMapPlayerLocked}
                   isVisibleInMainWindow={isMapViewActive && (isMapUndocked || !isMapPlayerUndocked)}
                   undockedPopup={playerSurface}
                   onToggleUndock={isMapPlayerUndocked ? onRedockMapPlayer : onUndockMapPlayer}
@@ -6962,7 +7032,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                   isMobileView={mapPlayerHostProps.isMobileView}
                   onOpenOnMap={(videoId, coords) => {
                     // With the map in its own window both can be seen at once, so keep playing.
-                    if (!mapPopup && !mapPlayerPopup) setMapPlayerSession(null);
+                    if (!mapPopup && !mapPlayerPopup) closeMapPlayer();
                     const pt = findMapPoint(videoId, null, coords);
                     if (pt) showInSpotlight(pt);
                     else if (coords) flyTo(coords, 12);

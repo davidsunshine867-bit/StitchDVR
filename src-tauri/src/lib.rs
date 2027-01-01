@@ -10,6 +10,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 use tauri::{Emitter, Manager};
 
+mod album_watch;
 mod casting;
 mod exiftool;
 #[cfg(windows)]
@@ -25,7 +26,9 @@ mod explorer {
 mod filmstrip;
 mod mp4_dates;
 mod multiscreen;
+mod power;
 mod steam_dash;
+mod startup;
 mod video_repair;
 mod window_watchdog;
 mod youtube;
@@ -2702,7 +2705,8 @@ fn apply_windows_webview2_gpu_flags() {
     let mode = read_persisted_gpu_mode().unwrap_or_else(|| "auto".to_string());
     let persisted_preset = read_persisted_webview2_preset();
     let effective_preset = resolve_effective_webview2_preset(persisted_preset.as_deref());
-    let anti_throttle_base = "--disable-background-timer-throttling --disable-backgrounding-occluded-windows --disable-renderer-backgrounding";
+    // The undocked windows are also opened at startup, without a click.
+    let anti_throttle_base = "--disable-popup-blocking --disable-background-timer-throttling --disable-backgrounding-occluded-windows --disable-renderer-backgrounding";
     let mut args = if mode == "software" {
       let compat_disable = "CalculateNativeWinOcclusion,IntensiveWakeUpThrottling,UseEcoQoSForBackgroundProcess,DirectCompositionPreferOverlays,DCompPresenter,DirectCompositionLetterboxVideoOptimization";
       format!("--disable-gpu --disable-gpu-compositing {anti_throttle_base} --disable-features={compat_disable}")
@@ -4929,6 +4933,31 @@ fn scan_slice_for_iso6709_gps(buf: &[u8]) -> Option<(f64, f64)> {
   None
 }
 
+/// Sony cameras write their model in a small XML part near the start or the end of the video.
+fn scan_video_for_sony_model(path: &Path) -> Option<String> {
+  use std::io::{Read, Seek, SeekFrom};
+  const PART: u64 = 512 * 1024;
+  let mut file = std::fs::File::open(path).ok()?;
+  let len = file.metadata().ok()?.len();
+  for start in [0, len.saturating_sub(PART)] {
+    file.seek(SeekFrom::Start(start)).ok()?;
+    let mut bytes = Vec::new();
+    file.by_ref().take(PART).read_to_end(&mut bytes).ok()?;
+    let text = String::from_utf8_lossy(&bytes);
+    let Some(at) = text.find("<Device manufacturer=\"") else { continue };
+    let device = text[at..].split('>').next().unwrap_or("");
+    let value = |name: &str| {
+      let from = device.find(&format!("{name}=\""))? + name.len() + 2;
+      device[from..].split('"').next().map(str::trim).filter(|v| !v.is_empty())
+    };
+    if let Some(model) = value("modelName") {
+      let maker = value("manufacturer").unwrap_or("");
+      return Some(format!("{maker} {model}").trim().to_string());
+    }
+  }
+  None
+}
+
 fn scan_video_atoms_for_gps(path: &Path) -> Option<String> {
   let mut f = fs::File::open(path).ok()?;
   let total_len = f.metadata().ok()?.len();
@@ -4994,6 +5023,7 @@ async fn get_media_file_details(path: String) -> Result<MediaFileDetailsInfo, St
     let mut creation_time_tag: Option<String> = None;
     let mut gps_coordinates: Option<String> = None;
     let mut camera_model: Option<String> = None;
+    let mut track_camera: Option<&str> = None;
 
     if let Some(ffmpeg) = find_sidecar_binary(&[
       "ffmpeg-x86_64-pc-windows-msvc.exe",
@@ -5106,6 +5136,8 @@ async fn get_media_file_details(path: String) -> Result<MediaFileDetailsInfo, St
             && (lower.starts_with("com.apple.quicktime.model")
               || lower.starts_with("model ")
               || lower.starts_with("model:")
+              || lower.starts_with("model-eng")
+              || lower.starts_with("com.android.model")
               || lower.starts_with("device_model"))
           {
             if let Some((_, val)) = trimmed.split_once(':') {
@@ -5115,8 +5147,22 @@ async fn get_media_file_details(path: String) -> Result<MediaFileDetailsInfo, St
               }
             }
           }
+          // These cameras only give their name to the tracks of the file.
+          if track_camera.is_none() && lower.starts_with("handler_name") {
+            if lower.contains("gopro") {
+              track_camera = Some("GoPro");
+            } else if lower.contains("dji") {
+              track_camera = Some("DJI");
+            } else if lower.contains("insta360") || lower.contains("ins.") {
+              track_camera = Some("Insta360");
+            }
+          }
         }
       }
+    }
+
+    if !is_photo_file && camera_model.is_none() {
+      camera_model = scan_video_for_sony_model(p).or(track_camera.map(str::to_string));
     }
 
     if !is_photo_file && gps_coordinates.is_none() {
@@ -5296,65 +5342,6 @@ fn check_paths_exist(paths: Vec<String>) -> Vec<bool> {
       }
     })
     .collect()
-}
-
-fn percent_encode_query_component(input: &str) -> String {
-  let mut out = String::with_capacity(input.len());
-  for b in input.as_bytes() {
-    match b {
-      b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-        out.push(*b as char);
-      }
-      _ => {
-        out.push_str(&format!("%{:02X}", b));
-      }
-    }
-  }
-  out
-}
-
-#[tauri::command]
-fn open_media_window(
-  app: tauri::AppHandle,
-  media_path: String,
-  title: Option<String>,
-) -> Result<(), String> {
-  let clean = normalize_win_cli_str(media_path.trim());
-  if clean.is_empty() {
-    return Err("Media path is empty.".into());
-  }
-  if !Path::new(&clean).exists() {
-    return Err(format!("Media file not found: {clean}"));
-  }
-  let mut hasher = DefaultHasher::new();
-  clean.hash(&mut hasher);
-  let ts = std::time::SystemTime::now()
-    .duration_since(UNIX_EPOCH)
-    .map(|d| d.as_millis())
-    .unwrap_or(0);
-  let label = format!("media-{:x}-{}", hasher.finish() & 0xFFFFFF, ts % 10000);
-  let url_str = format!(
-    "index.html?standaloneMedia={}",
-    percent_encode_query_component(&clean)
-  );
-  let win_title = title
-    .filter(|t| !t.trim().is_empty())
-    .unwrap_or_else(|| {
-      Path::new(&clean)
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("StitchDVR Media Player")
-        .to_string()
-    });
-
-  tauri::WebviewWindowBuilder::new(&app, label, tauri::WebviewUrl::App(url_str.into()))
-    .title(&format!("{win_title} — StitchDVR"))
-    .inner_size(1120.0, 720.0)
-    .min_inner_size(480.0, 320.0)
-    .build()
-    .map_err(|e| format!("Failed to open new player window: {e}"))?;
-
-  Ok(())
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -6293,7 +6280,7 @@ async fn extract_embedded_audio_track(
 
     let cache_dir = std::env::temp_dir().join("stitchdvr-audio-cache");
     let _ = fs::create_dir_all(&cache_dir);
-    let out_path = cache_dir.join(format!("track_{hash:016x}_s{stream_index}.m4a"));
+    let out_path = cache_dir.join(format!("track2_{hash:016x}_s{stream_index}.m4a"));
 
     if out_path.is_file() {
       if let Ok(cm) = fs::metadata(&out_path) {
@@ -6307,7 +6294,7 @@ async fn extract_embedded_audio_track(
       }
     }
 
-    let tmp_path = cache_dir.join(format!("track_{hash:016x}_s{stream_index}.tmp.m4a"));
+    let tmp_path = cache_dir.join(format!("track2_{hash:016x}_s{stream_index}.tmp.m4a"));
     let mut cmd = Command::new(&ffmpeg);
     cmd.args([
       "-v",
@@ -6320,12 +6307,13 @@ async fn extract_embedded_audio_track(
       "-vn",
       "-sn",
       "-dn",
+      // Keep 5.1 and 7.1 for home theaters; the player folds them to stereo when needed
+      "-af",
+      "aformat=channel_layouts=mono|stereo|5.1|7.1",
       "-c:a",
       "aac",
       "-b:a",
-      "192k",
-      "-ac",
-      "2",
+      "448k",
       "-movflags",
       "+faststart",
       tmp_path.to_str().unwrap_or(""),
@@ -8772,6 +8760,8 @@ pub fn run() {
       scan_native_paths,
       read_native_file_slice,
       first_existing_paths,
+      album_watch::check_album_folders,
+      album_watch::find_posters,
       set_desktop_gpu_mode,
       set_webview2_compositor_preset,
       get_desktop_gpu_capabilities,
@@ -8804,7 +8794,13 @@ pub fn run() {
       rename_filesystem_entry,
       delete_filesystem_entry,
       check_paths_exist,
-      open_media_window,
+      startup::get_startup_info,
+      startup::set_starts_with_windows,
+      startup::load_resume_state,
+      startup::save_resume_state,
+      power::get_power_options,
+      power::run_power_action,
+      power::enable_hibernate,
       discover_local_subtitles,
       probe_media_tracks,
       extract_single_embedded_subtitle,
@@ -8877,6 +8873,9 @@ pub fn run() {
       multiscreen::get_detached_panel_windows,
       multiscreen::get_main_window_geometry,
       multiscreen::set_main_window_geometry,
+      multiscreen::set_main_window_fullscreen,
+      multiscreen::get_captions_window,
+      multiscreen::set_captions_window_place,
       multiscreen::redock_all_panels,
       multiscreen::set_detached_panel_fullscreen,
       multiscreen::is_detached_panel_fullscreen,
@@ -8932,6 +8931,10 @@ pub fn run() {
           ACTIVE_RIFE_EXPORT_GEN.fetch_add(1, Ordering::SeqCst);
           terminate_active_caption_pids();
           multiscreen::close_all_detached_panels(window.app_handle());
+          // It would keep the program running without a main window.
+          if let Some(captions) = window.app_handle().get_webview_window("detached-captions") {
+            let _ = captions.destroy();
+          }
           let _ = window.hide();
         }
       }

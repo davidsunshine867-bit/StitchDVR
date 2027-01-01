@@ -107,6 +107,37 @@ export const firstExistingPaths = async (groups: string[][]): Promise<number[]> 
   return invoke<number[]>("first_existing_paths", { groups });
 };
 
+export interface AlbumFolderChanges {
+  /** The first check of an album only learns what is there. */
+  isFirst: boolean;
+  added: NativeMediaEntry[];
+  hasRemoved: boolean;
+  /** Files that are still being copied; they come as added once they are complete. */
+  busy: string[];
+  missingRoots: number;
+  folders: number;
+  tookMs: number;
+}
+
+/** Which videos came and went in an album's folders since the previous call. */
+export const checkAlbumFolders = async (
+  albumId: string,
+  paths: string[],
+  includeSubfolders: boolean,
+): Promise<AlbumFolderChanges> => {
+  const { invoke } = await getTauriCore();
+  return invoke<AlbumFolderChanges>("check_album_folders", { albumId, paths, includeSubfolders });
+};
+
+/** The poster picture saved beside each video, or null. */
+export const findPosters = async (
+  queries: { file: string; folders: string[] }[],
+): Promise<(string | null)[]> => {
+  if (!isTauriDesktop() || queries.length === 0) return queries.map(() => null);
+  const { invoke } = await getTauriCore();
+  return invoke<(string | null)[]>("find_posters", { queries });
+};
+
 export const readNativeFileSlice = async (
   path: string,
   start: number,
@@ -384,17 +415,6 @@ export const checkPathsExist = async (paths: string[]): Promise<boolean[]> => {
   } catch {
     return paths.map(() => true);
   }
-};
-
-export const openMediaInNewWindow = async (
-  mediaPath: string,
-  title?: string,
-): Promise<void> => {
-  if (!isTauriDesktop()) {
-    throw new Error("Opening standalone windows requires the StitchDVR desktop app.");
-  }
-  const { invoke } = await getTauriCore();
-  await invoke("open_media_window", { mediaPath, title: title ?? null });
 };
 
 export interface SteamDashFolderInfo {

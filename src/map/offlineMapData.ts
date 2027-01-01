@@ -492,6 +492,9 @@ export function subscribeOfflineMapBundle(
   };
 }
 
+/** Loads the drawn map before it is needed. */
+export const preloadOfflineMap = (): void => subscribeOfflineMapBundle(() => {})();
+
 async function loadAllLayers(): Promise<void> {
   // Phase 1: Instant 50m world base + labels + cities (total ~1.8 MB)
   const [c50, s50, l50, r50, cLabelsRaw, mLabelsRaw] = await Promise.all([

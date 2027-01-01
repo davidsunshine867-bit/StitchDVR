@@ -37,6 +37,7 @@ interface MapMediaPopupModalProps {
   matchingAlbums: Album[];
   onClose: () => void;
   onOpenInAlbum: (album: Album, video: VideoFile, startOffsetSec?: number) => void;
+  onItemContextMenu?: (e: React.MouseEvent, offsetSec?: number) => void;
 }
 
 export const MapMediaPopupModal: React.FC<MapMediaPopupModalProps> = ({
@@ -51,6 +52,7 @@ export const MapMediaPopupModal: React.FC<MapMediaPopupModalProps> = ({
   matchingAlbums,
   onClose,
   onOpenInAlbum,
+  onItemContextMenu,
 }) => {
   const [mediaUrl, setMediaUrl] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
@@ -221,7 +223,10 @@ export const MapMediaPopupModal: React.FC<MapMediaPopupModalProps> = ({
         </div>
 
         {/* Media Viewport */}
-        <div className="flex-1 min-h-[280px] bg-black flex items-center justify-center relative overflow-hidden">
+        <div
+          className="flex-1 min-h-[280px] bg-black flex items-center justify-center relative overflow-hidden"
+          onContextMenu={(e) => onItemContextMenu?.(e, e.currentTarget.querySelector("video")?.currentTime)}
+        >
           {!mediaUrl || loadError ? (
             <div className="text-center p-8 text-zinc-400 space-y-2">
               <Play className="w-8 h-8 mx-auto text-zinc-600" />
