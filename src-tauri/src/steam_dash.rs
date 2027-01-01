@@ -9,7 +9,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::Manager;
 
 const DEFAULT_CACHE_LIMIT_GB: u64 = 4;
-const CONFIG_FILE_NAME: &str = "steam_dash_config.json";
+pub const CONFIG_FILE_NAME: &str = "steam_dash_config.json";
 const MAX_CHUNK_SCAN_BYTES: u64 = 64 * 1024;
 const BASE64_TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
@@ -387,7 +387,7 @@ pub fn steam_cache_root(app: &tauri::AppHandle) -> PathBuf {
     .path()
     .app_cache_dir()
     .unwrap_or_else(|_| std::env::temp_dir().join("stitchdvr_cache"));
-  let dir = base.join("steam_dash");
+  let dir = crate::storage::place_for("steam_dash", base.join("steam_dash"));
   let _ = fs::create_dir_all(&dir);
   dir
 }

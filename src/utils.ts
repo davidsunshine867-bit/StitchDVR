@@ -3087,6 +3087,34 @@ export const getRuntimeResourceSnapshot = (): RuntimeResourceSnapshot => {
   };
 };
 
+export const PICTURES_RELEASED_EVENT = "stitch-pictures-released";
+
+/** Lets go of thumbnails and filmstrips that are not on screen. Returns how many. */
+export const releaseHiddenPictures = (): number => {
+  const T = ThumbnailPrioritization;
+  const kept = new Set<string | undefined | null>([
+    ...T.visibleVideos.flatMap((v) => [v.id, v.originalId, ...(v.clusterVideos?.map((c: { id: string }) => c.id) || [])]),
+    T.hoveredVideo?.id,
+    T.activeVideo?.id,
+    T.lastInteractedId,
+    ...T.userPriorityIds,
+  ]);
+  let released = 0;
+  for (const cache of [filmstripCache, thumbnailCache]) {
+    for (const [id, url] of cache) {
+      // A blob address would have to be revoked, and a view that still shows it would go blank
+      if (kept.has(id) || !url.startsWith("data:")) continue;
+      cache.delete(id);
+      if (cache === thumbnailCache) thumbnailStageMap.delete(id);
+      released += 1;
+    }
+  }
+  invalidateThumbnailCount();
+  window.dispatchEvent(new CustomEvent("thumbnail_count_change", { detail: getTotalGeneratedThumbnailCount(true) }));
+  window.dispatchEvent(new CustomEvent(PICTURES_RELEASED_EVENT));
+  return released;
+};
+
 export const clearAllBackgroundMediaQueuesAndCaches = (options?: { clearCaches?: boolean }) => {
   const clearCaches = options?.clearCaches !== false;
 

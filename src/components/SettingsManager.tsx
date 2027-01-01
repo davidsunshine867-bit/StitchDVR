@@ -811,18 +811,11 @@ const SETTINGS_SEARCH_SECTIONS: SettingsSectionMeta[] = [
     keywords: "logical drive authorities permissions mount filesystem export import config txt album directories",
   },
   {
-    id: "st_pruner",
-    tabId: "storage",
-    tabLabel: "Drive & Storage Caches",
-    title: "Adaptive Memory Management (Pruner Settings)",
-    keywords: "adaptive memory management pruner aggressiveness minimal medium aggressive custom max thumbnails filmstrips object urls ram",
-  },
-  {
     id: "st_clear_cache",
     tabId: "storage",
     tabLabel: "Drive & Storage Caches",
     title: "Memory, Storage & Cache Manager",
-    keywords: "memory storage cache manager clear local storage indexeddb gps map coordinates temp rife steam youtube installers updater audit linked albums sizes bar chart filmstrips flush erase purge",
+    keywords: "memory storage cache manager clear local storage indexeddb gps map coordinates temp rife steam youtube installers updater audit linked albums sizes bar chart filmstrips flush erase purge ram pruner folder location drive space",
   },
   {
     id: "st_steam_remux_cache",
@@ -1848,20 +1841,6 @@ export default function SettingsManager({
     () =>
       safeLocalStorage.getItem("engine_task_cache_pruner_paused") === "true",
   );
-  const [taskCachePrunerMode, setTaskCachePrunerMode] = useState(
-    () =>
-      safeLocalStorage.getItem("engine_task_cache_pruner_mode") || "Medium",
-  );
-  const [cacheMaxThumbnails, setCacheMaxThumbnails] = useState(
-    () => parseInt(safeLocalStorage.getItem("engine_task_cache_max_thumb") || "1000", 10)
-  );
-  const [cacheMaxFilmstrips, setCacheMaxFilmstrips] = useState(
-    () => parseInt(safeLocalStorage.getItem("engine_task_cache_max_film") || "200", 10)
-  );
-  const [cacheMaxUrls, setCacheMaxUrls] = useState(
-    () => parseInt(safeLocalStorage.getItem("engine_task_cache_max_url") || "500", 10)
-  );
-
   const [historianLogs, setHistorianLogs] = useState<string[]>(() => {
     const val = safeLocalStorage.getItem("stitch_dvr_historian_logs");
     if (val) {
@@ -1922,7 +1901,7 @@ export default function SettingsManager({
     "STATUS: Active | Standby (Idle) - Storyboard buffer holding",
   );
   const [statusCachePruner, setStatusCachePruner] = useState(
-    "STATUS: Active | Standby (Idle) - Cache size inside bounds",
+    "STATUS: Waiting for the first count",
   );
 
   const [uptimeSeconds, setUptimeSeconds] = useState(0);
@@ -2012,21 +1991,6 @@ export default function SettingsManager({
     );
     window.dispatchEvent(new CustomEvent("engine-options-changed"));
   }, [taskCachePrunerPaused]);
-
-  useEffect(() => {
-    safeLocalStorage.setItem(
-      "engine_task_cache_pruner_mode",
-      taskCachePrunerMode,
-    );
-    window.dispatchEvent(new CustomEvent("engine-options-changed"));
-  }, [taskCachePrunerMode]);
-
-  useEffect(() => {
-    safeLocalStorage.setItem("engine_task_cache_max_thumb", cacheMaxThumbnails.toString());
-    safeLocalStorage.setItem("engine_task_cache_max_film", cacheMaxFilmstrips.toString());
-    safeLocalStorage.setItem("engine_task_cache_max_url", cacheMaxUrls.toString());
-    window.dispatchEvent(new CustomEvent("engine-options-changed"));
-  }, [cacheMaxThumbnails, cacheMaxFilmstrips, cacheMaxUrls]);
 
   useEffect(() => {
     try {
@@ -2219,97 +2183,17 @@ export default function SettingsManager({
             );
           }, 2000);
         } else if (selectedTask === "cache_pruner") {
-          const totalThumbs = getTotalGeneratedThumbnailCount();
-          const threshold = getThumbnailLimit();
-          if (totalThumbs <= threshold) {
-            newLog = `[Album: ${activeAlbumName}] [${timeStr}] [Pruner] Memory limit check: Active thumbnails (${totalThumbs}) well within threshold (${threshold}). No cache pruning required.`;
-            setStatusCachePruner(
-              `STATUS: Standby | Threshold not reached (${totalThumbs}/${threshold} thumbnails) - Cache intact`,
-            );
-            setTaskQueue((prev) => {
-              const hasTask = prev.some((t) => t.task === "cache_pruner");
-              if (hasTask) {
-                return prev.map((t) =>
-                  t.task === "cache_pruner"
-                    ? {
-                        ...t,
-                        name: "Memory cache pruner [Holding]",
-                        status: `Standby (${totalThumbs}/${threshold})`,
-                        priority: "Low",
-                      }
-                    : t,
-                );
-              }
-              return [
-                ...prev,
-                {
-                  id: `T-${Math.floor(Math.random() * 900) + 100}`,
-                  name: "Memory cache pruner [Holding]",
-                  task: "cache_pruner",
-                  status: `Standby (${totalThumbs}/${threshold})`,
-                  priority: "Low",
-                },
-              ];
-            });
-          } else {
-            const slots = [
-              "IndexedDB Store #2",
-              "Session Storage Block B",
-              "Browser Local Cache",
-              "SVG Filmstrip Buffer",
-            ];
-            const selectedSlot = slots[Math.floor(Math.random() * slots.length)];
-            const freed = [1.2, 0.8, 2.4, 4.1];
-            const size = freed[Math.floor(Math.random() * freed.length)];
-            newLog = `[Album: ${activeAlbumName}] [${timeStr}] [Pruner] Threshold exceeded (${totalThumbs}/${threshold}). Garbage collection sweep on ${selectedSlot}: Purged ${size} MB of excess off-screen indices.`;
-
-            setStatusCachePruner(
-              `STATUS: Active | Excess sweep on ${selectedSlot} (purged ${size} MB)`,
-            );
-
-            setTaskQueue((prev) => {
-              const hasTask = prev.some((t) => t.task === "cache_pruner");
-              if (hasTask) {
-                return prev.map((t) =>
-                  t.task === "cache_pruner"
-                    ? {
-                        ...t,
-                        name: `Prune inactive segments [${selectedSlot}]`,
-                        status: `Purging [${size}MB]`,
-                        priority: "Low",
-                      }
-                    : t,
-                );
-              }
-              return [
-                ...prev,
-                {
-                  id: `T-${Math.floor(Math.random() * 900) + 100}`,
-                  name: `Prune inactive segments [${selectedSlot}]`,
-                  task: "cache_pruner",
-                  status: `Purging [${size}MB]`,
-                  priority: "Low",
-                },
-              ];
-            });
-          }
-
-          setTimeout(() => {
-            setStatusCachePruner(
-              "STATUS: Active | Standby (Idle) - Cache size inside bounds",
-            );
-            setTaskQueue((prev) =>
-              prev.map((t) =>
-                t.task === "cache_pruner"
-                  ? {
-                      ...t,
-                      name: "Prune inactive thumbnail segments",
-                      status: "Idle",
-                    }
-                  : t,
-              ),
-            );
-          }, 1500);
+          // The player does this work itself. This only reports the real numbers.
+          const held = getTotalGeneratedThumbnailCount();
+          const limit = getThumbnailLimit();
+          const report = `${held.toLocaleString()} of ${limit.toLocaleString()} pictures in memory`;
+          const next = held > limit ? "over the limit, hidden ones go while nothing plays" : "nothing to let go";
+          newLog = `[Album: ${activeAlbumName}] [${timeStr}] [Pruner] ${report}, ${next}.`;
+          setStatusCachePruner(`STATUS: ${report}, ${next}`);
+          setTaskQueue((prev) => [
+            ...prev.filter((t) => t.task !== "cache_pruner"),
+            { id: "T-911", name: "Keep pictures within the limit", task: "cache_pruner", status: report, priority: "Low" },
+          ]);
         }
 
         if (newLog) {
@@ -3260,7 +3144,7 @@ export default function SettingsManager({
                       Memory Cache Pruner
                       <SettingInfoTooltip
                         title="Memory Cache Pruner Worker"
-                        description="Monitors browser heap allocation and releases off-screen canvas textures to prevent memory leaks."
+                        description="Lets go of thumbnails and filmstrips that are not on screen when there are more than the Thumbnail Generation Threshold."
                         defaultValue="Active"
                       />
                     </span>
@@ -3281,8 +3165,8 @@ export default function SettingsManager({
                     </span>
                   </div>
                   <p className="text-[10px] text-zinc-500 max-w-lg font-semibold">
-                    Garbage collects browser RAM, freeing up unused canvas
-                    buffers and old database records.
+                    Lets go of hidden thumbnails and filmstrips above the
+                    Thumbnail Generation Threshold, while nothing plays.
                   </p>
                   <div className="pt-1 flex items-center gap-1.5 font-mono text-[9px] truncate">
                     <span className="text-zinc-500 font-semibold uppercase tracking-wider">
@@ -9941,125 +9825,6 @@ export default function SettingsManager({
                 )}
               </div>
             </div>
-            </div>
-            </SearchableSettingCard>
-
-            {/* Adaptive Memory Management */}
-            <SearchableSettingCard sectionId="st_pruner" isSearching={isSettingsSearching} isMatched={matchingSectionIds.has("st_pruner")} onOpenTab={handleSelectSettingsTab}>
-            <div className="bg-zinc-900/40 p-5 rounded-2xl border border-zinc-800/80 space-y-4">
-              <div>
-                <h3 className="text-sm font-semibold text-zinc-200 flex items-center gap-2">
-                  <Database className="w-4 h-4 text-emerald-400" />
-                  <span>Adaptive Memory Management (Pruner Settings)</span>
-                  <SettingInfoTooltip
-                    title="Adaptive Memory Management"
-                    description="Automatically cleans up off-screen thumbnail blobs, filmstrip canvas contexts, and revoked object URLs from browser memory to prevent RAM exhaustion."
-                    defaultValue="Minimal"
-                    recommendation="Set to Aggressive or Medium if running on systems with 8GB RAM or less."
-                  />
-                </h3>
-                <p className="text-xs text-zinc-500 mt-0.5">
-                  Manage how aggressively the engine clears off-screen thumbnails, filmstrips, and object URLs to save RAM.
-                </p>
-              </div>
-              <div className="bg-zinc-950 p-4 rounded-xl border border-zinc-800 space-y-4">
-                <div className="flex flex-col gap-2">
-                  <div className="flex flex-col gap-4 font-mono text-[11px] font-bold text-zinc-200">
-                    <div className="flex items-center justify-between">
-                      <span className="whitespace-nowrap flex items-center">
-                        Aggressiveness Mode:
-                        <SettingInfoTooltip
-                          title="Memory Pruner Aggressiveness"
-                          description="Controls how aggressively off-screen thumbnails, filmstrip canvases, and object URLs are evicted from browser memory to prevent RAM exhaustion."
-                          defaultValue="Minimal"
-                        />
-                      </span>
-                      <span className="text-emerald-400 text-xs px-2 py-0.5 bg-emerald-950/40 border border-emerald-900/40 rounded">{taskCachePrunerMode}</span>
-                    </div>
-                    
-                    <div className="px-1">
-                      <input
-                        type="range"
-                        min="0"
-                        max="3"
-                        step="1"
-                        value={taskCachePrunerMode === "Minimal" ? 0 : taskCachePrunerMode === "Medium" ? 1 : taskCachePrunerMode === "Aggressive" ? 2 : 3}
-                        onChange={(e) => {
-                          const val = parseInt(e.target.value);
-                          setTaskCachePrunerMode(val === 0 ? "Minimal" : val === 1 ? "Medium" : val === 2 ? "Aggressive" : "Custom");
-                        }}
-                        className="w-full appearance-none bg-transparent [&::-webkit-slider-runnable-track]:rounded-full [&::-webkit-slider-runnable-track]:h-1 [&::-webkit-slider-runnable-track]:bg-zinc-800 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:h-3.5 [&::-webkit-slider-thumb]:w-3.5 [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-emerald-400 [&::-webkit-slider-thumb]:-translate-y-[5px] cursor-pointer"
-                      />
-                      <div className="flex justify-between text-[9px] text-zinc-500 mt-2 font-semibold tracking-wide uppercase">
-                        <span>Minimal</span>
-                        <span>Medium</span>
-                        <span>Aggressive</span>
-                        <span>Custom</span>
-                      </div>
-                    </div>
-                    
-                    <p className="text-[10px] text-zinc-400 font-mono font-normal leading-snug">
-                      {taskCachePrunerMode === "Minimal" && "Designed to only prune when RAM usage exceeds a large threshold (~5000 items), acting as a flexible safety limit that prioritizes cache retention unless resources are critically exhausted."}
-                      {taskCachePrunerMode === "Medium" && "A balanced threshold (keeping ~1000 items) for standard workloads."}
-                      {taskCachePrunerMode === "Aggressive" && "The previous rigid behavior, immediately purging any off-screen data."}
-                      {taskCachePrunerMode === "Custom" && "Manually define RAM asset limitations below."}
-                    </p>
-                  </div>
-                  
-                  {taskCachePrunerMode === "Custom" && (
-                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3 mt-2">
-                      <div className="flex flex-col gap-1">
-                        <label className="text-[10px] font-mono text-zinc-400 uppercase font-semibold tracking-wider flex items-center">
-                          Max Thumbnails
-                          <SettingInfoTooltip
-                            title="Max Thumbnails in RAM"
-                            description="Upper limit of thumbnail bitmap image elements kept in browser memory before the pruner cleans up old items."
-                            defaultValue="5000"
-                          />
-                        </label>
-                        <input
-                          type="number"
-                          value={cacheMaxThumbnails}
-                          onChange={(e) => setCacheMaxThumbnails(parseInt(e.target.value) || 0)}
-                          className="bg-zinc-900 border border-zinc-800 text-zinc-200 text-xs font-mono rounded px-2 py-1.5 outline-none focus:border-blue-500"
-                        />
-                      </div>
-                      <div className="flex flex-col gap-1">
-                        <label className="text-[10px] font-mono text-zinc-400 uppercase font-semibold tracking-wider flex items-center">
-                          Max Filmstrips
-                          <SettingInfoTooltip
-                            title="Max Filmstrips in RAM"
-                            description="Upper limit of filmstrip canvas context objects kept in memory."
-                            defaultValue="1000"
-                          />
-                        </label>
-                        <input
-                          type="number"
-                          value={cacheMaxFilmstrips}
-                          onChange={(e) => setCacheMaxFilmstrips(parseInt(e.target.value) || 0)}
-                          className="bg-zinc-900 border border-zinc-800 text-zinc-200 text-xs font-mono rounded px-2 py-1.5 outline-none focus:border-blue-500"
-                        />
-                      </div>
-                      <div className="flex flex-col gap-1">
-                        <label className="text-[10px] font-mono text-zinc-400 uppercase font-semibold tracking-wider flex items-center">
-                          Max Object URLs
-                          <SettingInfoTooltip
-                            title="Max Object URLs in RAM"
-                            description="Upper limit of active blob URLs registered in browser memory before URL.revokeObjectURL is invoked."
-                            defaultValue="10000"
-                          />
-                        </label>
-                        <input
-                          type="number"
-                          value={cacheMaxUrls}
-                          onChange={(e) => setCacheMaxUrls(parseInt(e.target.value) || 0)}
-                          className="bg-zinc-900 border border-zinc-800 text-zinc-200 text-xs font-mono rounded px-2 py-1.5 outline-none focus:border-blue-500"
-                        />
-                      </div>
-                    </div>
-                  )}
-                </div>
-              </div>
             </div>
             </SearchableSettingCard>
 

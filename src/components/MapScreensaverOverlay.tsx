@@ -134,6 +134,24 @@ interface SavedMainShowState {
   prevPoint: PlottedMediaPoint | null;
 }
 
+/** One memory the show has presented, with what is needed to go back to it and carry on from there. */
+interface ShowStep extends Omit<SavedMainShowState, "prevPoint"> {
+  point: PlottedMediaPoint;
+  /** The Explore Memory story as it was when this memory came up, if it was part of one. */
+  explore: ExploreState | null;
+  savedMain: SavedMainShowState | null;
+  counter: { index: number; total: number; cycle: number };
+  zoomHint?: number;
+  keepConnected: boolean;
+  holdMs: number;
+  /** How long it was on screen. */
+  playedMs: number;
+}
+
+const MAX_SHOW_STEPS = 500;
+/** What a memory is still shown for, at least, after going back into it. */
+const MIN_REST_AFTER_REWIND_MS = 1500;
+
 interface ActiveChapterCard {
   phrase: string;
   cityLabel: string;
@@ -168,6 +186,8 @@ interface MapScreensaverOverlayProps {
   points: PlottedMediaPoint[];
   navSeq: number;
   navDir: 1 | -1;
+  /** With navDir -1: go back this many seconds of the show. 0 or absent goes back one memory. */
+  navBackSec?: number;
   pulseScreenPosRef?: React.MutableRefObject<{ x: number; y: number } | null>;
   onFocusMemory: (
     point: PlottedMediaPoint,
@@ -205,6 +225,7 @@ export const MapScreensaverOverlay: React.FC<MapScreensaverOverlayProps> = ({
   points,
   navSeq,
   navDir,
+  navBackSec = 0,
   pulseScreenPosRef,
   onFocusMemory,
   onPhaseChange,
@@ -266,6 +287,13 @@ export const MapScreensaverOverlay: React.FC<MapScreensaverOverlayProps> = ({
 
   const exploreRef = useRef<ExploreState | null>(null);
   const savedMainRef = useRef<SavedMainShowState | null>(null);
+
+  const stepsRef = useRef<ShowStep[]>([]);
+  const counterRef = useRef({ index: 0, total: 0, cycle: 1 });
+  /** Runs the time a memory is on screen, from a given point in it. */
+  const runHoldRef = useRef<(fromMs: number) => void>(() => {});
+  /** Seconds into the snippet at which the next video should start. */
+  const videoStartSecRef = useRef<number>(0);
 
   const prevPointRef = useRef<PlottedMediaPoint | null>(null);
   const blobUrlRef = useRef<string | null>(null);
@@ -401,6 +429,7 @@ export const MapScreensaverOverlay: React.FC<MapScreensaverOverlayProps> = ({
       chaptersRef.current = buildDiscoveryChapters(list, home);
       chapterIdxRef.current = -1;
       chapterItemIdxRef.current = 0;
+      stepsRef.current = [];
       pointsSigRef.current = sig;
     }
   }, [onHomeBaseDetected]);
@@ -430,9 +459,9 @@ export const MapScreensaverOverlay: React.FC<MapScreensaverOverlayProps> = ({
   }, []);
 
   const startProgressLoop = useCallback(
-    (durationMs: number, isExploreSlide: boolean) => {
+    (durationMs: number, isExploreSlide: boolean, fromMs: number = 0) => {
       if (progressRafRef.current) cancelAnimationFrame(progressRafRef.current);
-      holdElapsedRef.current = 0;
+      holdElapsedRef.current = fromMs;
       holdLastTickRef.current = performance.now();
       holdDurationRef.current = Math.max(1000, durationMs);
       let exploreLastSec = -1;
@@ -516,14 +545,73 @@ export const MapScreensaverOverlay: React.FC<MapScreensaverOverlayProps> = ({
         seamless?: boolean;
         photoHoldOverrideMs?: number;
         videoMaxOverrideMs?: number;
+        /** Going back: show this earlier memory at once, from this far into it. */
+        rewind?: { step: ShowStep; fromMs: number };
         onAfterFade: () => void;
       },
     ) => {
-      const canSeamless =
-        Boolean(opts.seamless) &&
-        !opts.showChapterIntro &&
+      const photoHold = opts.photoHoldOverrideMs ?? timings.photoHoldMs;
+      const vidMax = opts.videoMaxOverrideMs ?? timings.videoMaxHoldMs;
+      const holdMs =
+        opts.rewind?.step.holdMs ??
+        (target.isPhotoItem
+          ? photoHold
+          : target.video.duration > 0
+            ? Math.max(3000, Math.min(vidMax, target.video.duration * 1000))
+            : vidMax);
+      const keepConnectedAfterHold = opts.rewind?.step.keepConnected ?? Boolean(opts.seamless);
+
+      let step: ShowStep;
+      if (opts.rewind) {
+        step = opts.rewind.step;
+      } else {
+        const last = stepsRef.current[stepsRef.current.length - 1];
+        if (last) last.playedMs = Math.min(last.holdMs, holdElapsedRef.current);
+        step = {
+          point: target,
+          deck: deckRef.current,
+          cursor: cursorRef.current,
+          cycle: cycleRef.current,
+          chapters: chaptersRef.current,
+          chapterIdx: chapterIdxRef.current,
+          chapterItemIdx: chapterItemIdxRef.current,
+          explore: exploreRef.current ? { ...exploreRef.current } : null,
+          savedMain: savedMainRef.current,
+          counter: counterRef.current,
+          zoomHint: opts.focusMeta?.zoomHint,
+          keepConnected: keepConnectedAfterHold,
+          holdMs,
+          playedMs: 0,
+        };
+        stepsRef.current.push(step);
+        if (stepsRef.current.length > MAX_SHOW_STEPS) stepsRef.current.shift();
+      }
+      holdElapsedRef.current = 0;
+      videoStartSecRef.current = (opts.rewind?.fromMs ?? 0) / 1000;
+
+      runHoldRef.current = (fromMs: number) => {
+        startProgressLoop(holdMs, Boolean(opts.isExplore), fromMs);
+        schedulePhase(holdMs - fromMs, () => {
+          // The loop above stands still in a hidden window, so set it: this memory was seen in full.
+          holdElapsedRef.current = holdMs;
+          if (keepConnectedAfterHold) {
+            opts.onAfterFade();
+            return;
+          }
+          setPhase("fade");
+          onPhaseChange?.("fade", target);
+          schedulePhase(timings.fadeMs, () => {
+            releaseActiveMedia();
+            schedulePhase(timings.gapMs, opts.onAfterFade);
+          });
+        });
+      };
+
+      const isOnScreen =
         Boolean(currentPointRef.current) &&
         (phaseRef.current === "hold" || phaseRef.current === "reveal");
+      const canSeamless = Boolean(opts.seamless) && !opts.showChapterIntro && isOnScreen;
+      if (opts.rewind && !isOnScreen) releaseActiveMedia();
 
       if (canSeamless && currentPointRef.current) {
         const outPt = currentPointRef.current;
@@ -549,7 +637,9 @@ export const MapScreensaverOverlay: React.FC<MapScreensaverOverlayProps> = ({
           videoFailed: outVidFailed,
           kenBurnsDir: kenBurnsDirRef.current,
         });
+      }
 
+      if (canSeamless || opts.rewind) {
         setIsSeamlessSwap(true);
         setIncomingReady(false);
         setVideoFailed(false);
@@ -572,18 +662,7 @@ export const MapScreensaverOverlay: React.FC<MapScreensaverOverlayProps> = ({
           markIncomingReady();
         }, hadImmediateSource ? 1200 : 1800);
 
-        const photoHold = opts.photoHoldOverrideMs ?? timings.photoHoldMs;
-        const vidMax = opts.videoMaxOverrideMs ?? timings.videoMaxHoldMs;
-        const holdMs = target.isPhotoItem
-          ? photoHold
-          : target.video.duration > 0
-            ? Math.max(3000, Math.min(vidMax, target.video.duration * 1000))
-            : vidMax;
-
-        startProgressLoop(holdMs, Boolean(opts.isExplore));
-        schedulePhase(holdMs, () => {
-          opts.onAfterFade();
-        });
+        runHoldRef.current(opts.rewind?.fromMs ?? 0);
         return;
       }
 
@@ -611,39 +690,16 @@ export const MapScreensaverOverlay: React.FC<MapScreensaverOverlayProps> = ({
       prepareMediaForPoint(target, true);
       onFocusMemory(target, prev, opts.flyMs, opts.focusMeta);
 
-      const keepConnectedAfterHold = Boolean(opts.seamless);
-
       const startMediaReveal = () => {
         setChapterCard(null);
         setFlightBanner(null);
         setPhase("reveal");
         onPhaseChange?.("reveal", target);
 
-        const photoHold = opts.photoHoldOverrideMs ?? timings.photoHoldMs;
-        const vidMax = opts.videoMaxOverrideMs ?? timings.videoMaxHoldMs;
-        const holdMs = target.isPhotoItem
-          ? photoHold
-          : target.video.duration > 0
-            ? Math.max(3000, Math.min(vidMax, target.video.duration * 1000))
-            : vidMax;
-
         schedulePhase(timings.revealMs, () => {
           setPhase("hold");
           onPhaseChange?.("hold", target);
-          startProgressLoop(holdMs, Boolean(opts.isExplore));
-
-          schedulePhase(holdMs, () => {
-            if (keepConnectedAfterHold) {
-              opts.onAfterFade();
-              return;
-            }
-            setPhase("fade");
-            onPhaseChange?.("fade", target);
-            schedulePhase(timings.fadeMs, () => {
-              releaseActiveMedia();
-              schedulePhase(timings.gapMs, opts.onAfterFade);
-            });
-          });
+          runHoldRef.current(0);
         });
       };
 
@@ -669,6 +725,20 @@ export const MapScreensaverOverlay: React.FC<MapScreensaverOverlayProps> = ({
       startProgressLoop,
     ],
   );
+
+  const reportCounter = useCallback(
+    (index: number, total: number, cycle: number) => {
+      counterRef.current = { index, total, cycle };
+      onCounterChange?.(index, total, cycle);
+    },
+    [onCounterChange],
+  );
+
+  const continueExplore = useCallback(() => {
+    const ex = exploreRef.current;
+    if (ex && ex.elapsedMs >= ex.targetDurationMs - 400) exitExploreRef.current();
+    else playNextRef.current(1);
+  }, []);
 
   const playNext = useCallback(
     (dir: 1 | -1, forceChapterIntro: boolean = false) => {
@@ -709,7 +779,7 @@ export const MapScreensaverOverlay: React.FC<MapScreensaverOverlayProps> = ({
         const distKm = prev ? Math.round(haversineKm(prev.coords, target.coords)) : 0;
         const isFlight = isFirstIntro && distKm >= 280;
 
-        onCounterChange?.(nextIdx + 1, ex.items.length, 1);
+        reportCounter(nextIdx + 1, ex.items.length, 1);
 
         presentSlideAndContinue(target, prev, timings, {
           flyMs: isFirstIntro ? (isFlight ? 2600 : 1800) : 950,
@@ -734,13 +804,7 @@ export const MapScreensaverOverlay: React.FC<MapScreensaverOverlayProps> = ({
           seamless: true,
           photoHoldOverrideMs: Math.min(remainingMs, perSlideBudget),
           videoMaxOverrideMs: Math.min(remainingMs, Math.max(perSlideBudget, 6500)),
-          onAfterFade: () => {
-            if (exploreRef.current && exploreRef.current.elapsedMs >= exploreRef.current.targetDurationMs - 400) {
-              exitExploreRef.current();
-            } else {
-              playNextRef.current(1);
-            }
-          },
+          onAfterFade: continueExplore,
         });
         return;
       }
@@ -801,7 +865,7 @@ export const MapScreensaverOverlay: React.FC<MapScreensaverOverlayProps> = ({
           ? (prev ? getShortPlace(prev.locationLabel) : ch.originLabel)
           : null;
 
-        onCounterChange?.(chIdx + 1, chaptersRef.current.length, cycleRef.current);
+        reportCounter(chIdx + 1, chaptersRef.current.length, cycleRef.current);
 
         const subParts: string[] = [];
         if (ch.isHomeBase) subParts.push("Home Base");
@@ -857,7 +921,7 @@ export const MapScreensaverOverlay: React.FC<MapScreensaverOverlayProps> = ({
       prevPointRef.current = target;
 
       const distKm = prev ? Math.round(haversineKm(prev.coords, target.coords)) : 0;
-      onCounterChange?.(nextIdx + 1, deckRef.current.length, cycleRef.current);
+      reportCounter(nextIdx + 1, deckRef.current.length, cycleRef.current);
 
       presentSlideAndContinue(target, prev, timings, {
         flyMs: timings.flyMs,
@@ -874,15 +938,101 @@ export const MapScreensaverOverlay: React.FC<MapScreensaverOverlayProps> = ({
     [
       active,
       clearTimers,
+      continueExplore,
       ensureDataPrepared,
-      onCounterChange,
       onPhaseChange,
       presentSlideAndContinue,
       releaseActiveMedia,
+      reportCounter,
     ],
   );
 
   playNextRef.current = playNext;
+
+  /**
+   * Goes back through the memories that were shown: one memory (backSec 0), or a number of seconds
+   * of the show, landing in the middle of a memory if that is where it falls. Only the time that
+   * memories were on screen counts, not the flights between them. The first one starts over.
+   */
+  const goBack = (backSec: number) => {
+    const steps = stepsRef.current;
+    const current = steps[steps.length - 1];
+    if (!active || !current) return;
+
+    let index = steps.length - 1;
+    let fromMs = 0;
+    if (backSec > 0) {
+      fromMs = Math.min(current.holdMs, holdElapsedRef.current) - backSec * 1000;
+      while (fromMs < 0 && index > 0) {
+        index -= 1;
+        fromMs += steps[index].playedMs;
+      }
+    } else if (index > 0) {
+      index -= 1;
+    }
+
+    const step = steps[index];
+    fromMs = Math.max(0, Math.min(fromMs, step.holdMs - MIN_REST_AFTER_REWIND_MS));
+
+    // Still within the memory on screen: only its clock and its video go back.
+    if (step === current && phaseRef.current === "hold") {
+      const backMs = Math.max(0, holdElapsedRef.current - fromMs);
+      if (exploreRef.current) {
+        exploreRef.current.elapsedMs = Math.max(0, exploreRef.current.elapsedMs - backMs);
+      }
+      videoStartSecRef.current = fromMs / 1000;
+      const vid = videoElRef.current;
+      if (vid && !step.point.isPhotoItem) {
+        try {
+          vid.currentTime = Math.max(0, vid.currentTime - backMs / 1000);
+        } catch {
+          // ignore seek error
+        }
+        if (!effectivePausedRef.current) void vid.play().catch(() => {});
+      }
+      runHoldRef.current(fromMs);
+      return;
+    }
+
+    clearTimers();
+    steps.length = index + 1;
+    deckRef.current = step.deck;
+    cursorRef.current = step.cursor;
+    cycleRef.current = step.cycle;
+    chaptersRef.current = step.chapters;
+    chapterIdxRef.current = step.chapterIdx;
+    chapterItemIdxRef.current = step.chapterItemIdx;
+    savedMainRef.current = step.savedMain;
+    exploreRef.current = step.explore
+      ? { ...step.explore, elapsedMs: step.explore.elapsedMs + fromMs }
+      : null;
+    const ex = exploreRef.current;
+    const status: ExploreModeStatus | null = ex
+      ? {
+          active: true,
+          label: ex.cityLabel,
+          phrase: ex.phrase,
+          remainingSec: Math.max(0, Math.ceil((ex.targetDurationMs - ex.elapsedMs) / 1000)),
+          totalSec: Math.round(ex.targetDurationMs / 1000),
+        }
+      : null;
+    setExploreStatus(status);
+    onExploreStateChange?.(status);
+    reportCounter(step.counter.index, step.counter.total, step.counter.cycle);
+
+    const prev = prevPointRef.current;
+    prevPointRef.current = step.point;
+    presentSlideAndContinue(step.point, prev, PACE_CONFIG[ex ? "discovery" : paceRef.current], {
+      flyMs: 950,
+      focusMeta: { isFlight: false, zoomHint: step.zoomHint },
+      isExplore: Boolean(ex),
+      seamless: true,
+      rewind: { step, fromMs },
+      onAfterFade: ex ? continueExplore : () => playNextRef.current(1),
+    });
+  };
+  const goBackRef = useRef(goBack);
+  goBackRef.current = goBack;
 
   const startExploreMemory = useCallback(
     (seed: PlottedMediaPoint) => {
@@ -965,6 +1115,7 @@ export const MapScreensaverOverlay: React.FC<MapScreensaverOverlayProps> = ({
       releaseActiveMedia();
       exploreRef.current = null;
       savedMainRef.current = null;
+      stepsRef.current = [];
       setExploreStatus(null);
       onExploreStateChange?.(null);
       setCurrentPoint(null);
@@ -1026,8 +1177,9 @@ export const MapScreensaverOverlay: React.FC<MapScreensaverOverlayProps> = ({
     if (!active) return;
     if (navSeq === lastNavSeqRef.current) return;
     lastNavSeqRef.current = navSeq;
-    playNextRef.current(navDir);
-  }, [active, navSeq, navDir]);
+    if (navDir === -1) goBackRef.current(navBackSec);
+    else playNextRef.current(1);
+  }, [active, navSeq, navDir, navBackSec]);
 
   // Sync mute & pause state directly to live <video> element
   useEffect(() => {
@@ -1631,9 +1783,11 @@ export const MapScreensaverOverlay: React.FC<MapScreensaverOverlayProps> = ({
                       aspect: v.videoWidth / v.videoHeight,
                     });
                   }
-                  if (Number.isFinite(v.duration) && v.duration > 12) {
+                  const isLong = Number.isFinite(v.duration) && v.duration > 12;
+                  const startSec = (isLong ? Math.min(v.duration * 0.15, 5) : 0) + videoStartSecRef.current;
+                  if (startSec > 0 && startSec < v.duration) {
                     try {
-                      v.currentTime = Math.min(v.duration * 0.15, 5);
+                      v.currentTime = startSec;
                     } catch {
                       // ignore seek error
                     }

@@ -29,6 +29,7 @@ mod multiscreen;
 mod power;
 mod steam_dash;
 mod startup;
+mod storage;
 mod video_repair;
 mod thumb_store;
 mod window_watchdog;
@@ -1038,9 +1039,17 @@ fn default_rife_cache_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
   Ok(normalize_win_pathbuf(base.join("rife_interpolated")))
 }
 
+/// Everything in the RIFE work folder is deleted when the program opens and closes, so it is always a
+/// folder of its own inside the one the user picked, which may hold other files.
+const RIFE_WORK_FOLDER: &str = "StitchDVR RIFE Cache";
+
+fn rife_work_folder_in(picked: &Path) -> PathBuf {
+  normalize_win_pathbuf(picked.join(RIFE_WORK_FOLDER))
+}
+
 fn resolve_rife_cache_dir(app: &tauri::AppHandle) -> Result<(PathBuf, bool, PathBuf), String> {
   let default_dir = default_rife_cache_dir(app)?;
-  if let Some(custom_dir) = read_persisted_cache_dir() {
+  if let Some(custom_dir) = read_persisted_cache_dir().map(|dir| rife_work_folder_in(&dir)) {
     if fs::create_dir_all(&custom_dir).is_ok() {
       return Ok((custom_dir, true, default_dir));
     }
@@ -1309,7 +1318,7 @@ fn cleanup_all_rife_caches_lifecycle(app: &tauri::AppHandle) {
   if let Ok(def_dir) = default_rife_cache_dir(app) {
     dirs.push(def_dir);
   }
-  if let Some(custom_dir) = read_persisted_cache_dir() {
+  if let Some(custom_dir) = read_persisted_cache_dir().map(|dir| rife_work_folder_in(&dir)) {
     if !dirs.iter().any(|d| normalize_win_path_str(d).eq_ignore_ascii_case(&normalize_win_path_str(&custom_dir))) {
       dirs.push(custom_dir);
     }
@@ -2305,6 +2314,54 @@ mod win_instance_isolation {
     result
   }
 
+  /// Program file and private memory of this process and of everything it started.
+  pub fn own_process_memory() -> Vec<(String, u64)> {
+    #[repr(C)]
+    struct MemoryCounters {
+      size: u32,
+      page_faults: u32,
+      peak_working_set: usize,
+      working_set: usize,
+      quota: [usize; 4],
+      pagefile: usize,
+      peak_pagefile: usize,
+      private_usage: usize,
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+      fn K32GetProcessMemoryInfo(process: *mut c_void, counters: *mut MemoryCounters, size: u32) -> i32;
+    }
+    let procs = snapshot_processes();
+    let my_pid = std::process::id();
+    let mut own = vec![my_pid];
+    let mut next = 0;
+    while next < own.len() {
+      let parent = own[next];
+      next += 1;
+      for (pid, ppid, _) in &procs {
+        if *ppid == parent && *pid != 0 && !own.contains(pid) {
+          own.push(*pid);
+        }
+      }
+    }
+    let size = std::mem::size_of::<MemoryCounters>() as u32;
+    procs
+      .iter()
+      .filter(|(pid, _, _)| own.contains(pid))
+      .filter_map(|(pid, _, exe)| unsafe {
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, *pid);
+        if process.is_null() {
+          return None;
+        }
+        let mut counters: MemoryCounters = std::mem::zeroed();
+        counters.size = size;
+        let is_read = K32GetProcessMemoryInfo(process, &mut counters, size) != 0;
+        let _ = CloseHandle(process);
+        is_read.then(|| (exe.clone(), counters.private_usage as u64))
+      })
+      .collect()
+  }
+
   fn marker_path(root: &Path, pid: u32) -> PathBuf {
     root.join("instances").join(format!("inst_{pid}.txt"))
   }
@@ -2685,6 +2742,7 @@ mod win_instance_isolation {
 mod win_instance_isolation {
   use std::path::PathBuf;
   pub fn terminate_pid(_pid: u32) {}
+  pub fn own_process_memory() -> Vec<(String, u64)> { Vec::new() }
   pub fn session_disk_cache_dir() -> Option<PathBuf> { None }
   pub fn is_isolated() -> bool { false }
   pub fn prepare_on_launch() {}
@@ -4117,7 +4175,11 @@ async fn set_liquidflow_cache_dir(
     if cleaned.is_empty() {
       let _ = fs::remove_file(&cfg_path);
     } else {
-      let target = normalize_win_pathbuf(PathBuf::from(&cleaned));
+      let mut target = normalize_win_pathbuf(PathBuf::from(&cleaned));
+      // The work folder itself was picked again: keep the folder it is in
+      if target.file_name().is_some_and(|n| n.eq_ignore_ascii_case(RIFE_WORK_FOLDER)) {
+        target.pop();
+      }
       fs::create_dir_all(&target)
         .map_err(|e| format!("Cannot create or access folder '{}': {e}", cleaned))?;
       // Verify write permission
@@ -4166,7 +4228,7 @@ async fn pick_liquidflow_cache_folder(
       let ps_script = format!(
         "Add-Type -AssemblyName System.Windows.Forms; \
          $dlg = New-Object System.Windows.Forms.FolderBrowserDialog; \
-         $dlg.Description = 'Select RIFE Cache Folder (Choose a drive with ample free space)'; \
+         $dlg.Description = 'Choose a folder for this cache, on a drive with plenty of free space'; \
          $dlg.UseDescriptionForTitle = $true; \
          $dlg.ShowNewFolderButton = $true; \
          {} \
@@ -8173,477 +8235,6 @@ async fn remix_export_video(
   .map_err(|e| format!("Remix export worker failed: {e}"))?
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct DesktopDiskBucketDto {
-  id: String,
-  label: String,
-  path: String,
-  bytes: u64,
-  file_count: u64,
-  clearable: bool,
-  is_subdir_of_app_cache: bool,
-  disk_free_bytes: Option<u64>,
-  disk_total_bytes: Option<u64>,
-  notes: Option<String>,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct DesktopStorageOverviewDto {
-  buckets: Vec<DesktopDiskBucketDto>,
-  total_internal_bytes: u64,
-  app_cache_free_bytes: Option<u64>,
-  app_cache_total_bytes: Option<u64>,
-  rife_free_bytes: Option<u64>,
-  rife_total_bytes: Option<u64>,
-  temp_root_path: String,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct ClearDiskBucketResult {
-  deleted_files: u64,
-  freed_bytes: u64,
-}
-
-fn dir_stats_recursive_capped(path: &Path, max_depth: u32) -> (u64, u64) {
-  fn walk(dir: &Path, depth: u32, max_depth: u32, bytes: &mut u64, files: &mut u64) {
-    if depth > max_depth || !dir.exists() {
-      return;
-    }
-    let Ok(entries) = fs::read_dir(dir) else {
-      return;
-    };
-    for entry in entries.flatten() {
-      let p = entry.path();
-      let Ok(meta) = entry.metadata() else {
-        continue;
-      };
-      if meta.is_file() {
-        *bytes = bytes.saturating_add(meta.len());
-        *files = files.saturating_add(1);
-      } else if meta.is_dir() && depth < max_depth {
-        walk(&p, depth + 1, max_depth, bytes, files);
-      }
-    }
-  }
-  let mut bytes = 0u64;
-  let mut files = 0u64;
-  walk(path, 0, max_depth, &mut bytes, &mut files);
-  (bytes, files)
-}
-
-fn count_updater_temp_files(temp_root: &Path) -> (u64, u64) {
-  let mut bytes = 0u64;
-  let mut files = 0u64;
-  let Ok(entries) = fs::read_dir(temp_root) else {
-    return (0, 0);
-  };
-  for entry in entries.flatten() {
-    let name = entry.file_name().to_string_lossy().to_lowercase();
-    let matches_stitch_installer = (name.contains("stitchdvr") || name.contains("stitch-dvr"))
-      && (name.ends_with(".exe")
-        || name.ends_with(".msi")
-        || name.ends_with(".dmg")
-        || name.ends_with(".appimage")
-        || name.ends_with(".download")
-        || name.contains("updater")
-        || name.contains("setup")
-        || name.contains("update"));
-    if !matches_stitch_installer {
-      continue;
-    }
-    if let Ok(meta) = entry.metadata() {
-      if meta.is_file() {
-        bytes = bytes.saturating_add(meta.len());
-        files = files.saturating_add(1);
-      } else if meta.is_dir() {
-        let (b, f) = dir_stats_recursive_capped(&entry.path(), 3);
-        bytes = bytes.saturating_add(b);
-        files = files.saturating_add(f);
-      }
-    }
-  }
-  (bytes, files)
-}
-
-fn delete_dir_contents_safe(dir: &Path) -> (u64, u64) {
-  let mut deleted = 0u64;
-  let mut freed = 0u64;
-  if !dir.exists() {
-    return (0, 0);
-  }
-  let Ok(entries) = fs::read_dir(dir) else {
-    return (0, 0);
-  };
-  for entry in entries.flatten() {
-    let p = entry.path();
-    let (b, f) = if p.is_dir() {
-      dir_stats_recursive_capped(&p, 6)
-    } else {
-      (entry.metadata().map(|m| m.len()).unwrap_or(0), 1)
-    };
-    let ok = if p.is_dir() {
-      fs::remove_dir_all(&p).is_ok()
-    } else {
-      fs::remove_file(&p).is_ok()
-    };
-    if ok {
-      deleted = deleted.saturating_add(f.max(1));
-      freed = freed.saturating_add(b);
-    }
-  }
-  (deleted, freed)
-}
-
-#[tauri::command]
-async fn get_app_storage_overview(
-  app: tauri::AppHandle,
-) -> Result<DesktopStorageOverviewDto, String> {
-  let app_clone = app.clone();
-  tauri::async_runtime::spawn_blocking(move || {
-    let mut buckets: Vec<DesktopDiskBucketDto> = Vec::new();
-    let mut total_internal_bytes: u64 = 0;
-
-    let temp_root = std::env::temp_dir();
-    let temp_root_str = normalize_win_path_str(&temp_root);
-
-    // 1. App install folder (executable parent)
-    if let Ok(exe) = std::env::current_exe() {
-      if let Some(install_dir) = exe.parent() {
-        let (bytes, file_count) = dir_stats_recursive_capped(install_dir, 3);
-        let (df, dt) = get_disk_space_for_path(install_dir);
-        total_internal_bytes = total_internal_bytes.saturating_add(bytes);
-        buckets.push(DesktopDiskBucketDto {
-          id: "app_install".into(),
-          label: "StitchDVR Program Files".into(),
-          path: normalize_win_path_str(install_dir),
-          bytes,
-          file_count,
-          clearable: false,
-          is_subdir_of_app_cache: false,
-          disk_free_bytes: df,
-          disk_total_bytes: dt,
-          notes: Some("Application executable and bundled runtime libraries (read-only).".into()),
-        });
-      }
-    }
-
-    // 2. App Data folder
-    let app_data_dir = app_clone
-      .path()
-      .app_data_dir()
-      .unwrap_or_else(|_| temp_root.join("stitchdvr_data"));
-    let (ad_bytes, ad_files) = dir_stats_recursive_capped(&app_data_dir, 4);
-    let (ad_free, ad_total) = get_disk_space_for_path(&app_data_dir);
-    total_internal_bytes = total_internal_bytes.saturating_add(ad_bytes);
-    buckets.push(DesktopDiskBucketDto {
-      id: "app_data".into(),
-      label: "App Data & WebView Profile".into(),
-      path: normalize_win_path_str(&app_data_dir),
-      bytes: ad_bytes,
-      file_count: ad_files,
-      clearable: false,
-      is_subdir_of_app_cache: false,
-      disk_free_bytes: ad_free,
-      disk_total_bytes: ad_total,
-      notes: Some("Persistent desktop profile, WebView2 IndexedDB storage, and app configuration.".into()),
-    });
-
-    // 3. App Cache root
-    let app_cache_dir = app_clone
-      .path()
-      .app_cache_dir()
-      .unwrap_or_else(|_| temp_root.join("stitchdvr_cache"));
-    let (ac_bytes, ac_files) = dir_stats_recursive_capped(&app_cache_dir, 4);
-    let (ac_free, ac_total) = get_disk_space_for_path(&app_cache_dir);
-    let steam_dir = app_cache_dir.join("steam_dash");
-    let (st_bytes, st_files) = count_dir_bytes_and_files(&steam_dir);
-    // Avoid double-counting steam_dash and the thumbnails inside app_cache
-    let thumbs_dir = thumb_store::store_dir(&app_clone);
-    let (thumb_bytes, thumb_files) = count_dir_bytes_and_files(&thumbs_dir);
-    let app_cache_net = ac_bytes.saturating_sub(st_bytes).saturating_sub(thumb_bytes);
-    total_internal_bytes = total_internal_bytes
-      .saturating_add(app_cache_net)
-      .saturating_add(st_bytes)
-      .saturating_add(thumb_bytes);
-
-    buckets.push(DesktopDiskBucketDto {
-      id: "app_cache".into(),
-      label: "App Cache Root".into(),
-      path: normalize_win_path_str(&app_cache_dir),
-      bytes: app_cache_net,
-      file_count: ac_files.saturating_sub(st_files).saturating_sub(thumb_files),
-      clearable: false,
-      is_subdir_of_app_cache: false,
-      disk_free_bytes: ac_free,
-      disk_total_bytes: ac_total,
-      notes: Some("OS-managed desktop cache folder (excludes Steam Remux and Map Thumbnails, shown separately).".into()),
-    });
-
-    // 4. Steam Recordings Remux Cache
-    buckets.push(DesktopDiskBucketDto {
-      id: "steam_remux".into(),
-      label: "Steam Recordings and Repaired Videos Cache".into(),
-      path: normalize_win_path_str(&steam_dir),
-      bytes: st_bytes,
-      file_count: st_files,
-      clearable: true,
-      is_subdir_of_app_cache: true,
-      disk_free_bytes: ac_free,
-      disk_total_bytes: ac_total,
-      notes: Some("Temporary MP4 copies of Steam recordings and of damaged videos, made by FFmpeg. The originals are untouched.".into()),
-    });
-
-    // Finished map thumbnails
-    buckets.push(DesktopDiskBucketDto {
-      id: "media_thumbs".into(),
-      label: "Map Thumbnails".into(),
-      path: normalize_win_path_str(&thumbs_dir),
-      bytes: thumb_bytes,
-      file_count: thumb_files,
-      clearable: true,
-      is_subdir_of_app_cache: true,
-      disk_free_bytes: ac_free,
-      disk_total_bytes: ac_total,
-      notes: Some("Finished thumbnails of the map, up to 30 GB. The longest unused ones are cleared first. Safe to clear, they are made again when needed.".into()),
-    });
-
-    // 5. RIFE / LiquidFlow Temp Cache & Rendered RIFE Videos
-    let (rife_cache_dir, _, _) = resolve_rife_cache_dir(&app_clone)?;
-    let (rife_bytes, rife_files) = count_dir_bytes_and_files(&rife_cache_dir);
-    let (rife_free, rife_total) = get_disk_space_for_path(&rife_cache_dir);
-    total_internal_bytes = total_internal_bytes.saturating_add(rife_bytes);
-    buckets.push(DesktopDiskBucketDto {
-      id: "rife_temp".into(),
-      label: "RIFE / LiquidFlow Temp Workspace".into(),
-      path: normalize_win_path_str(&rife_cache_dir),
-      bytes: rife_bytes,
-      file_count: rife_files,
-      clearable: true,
-      is_subdir_of_app_cache: false,
-      disk_free_bytes: rife_free,
-      disk_total_bytes: rife_total,
-      notes: Some("Temporary extracted PNG frames and active interpolation workspace. Preserves any running export.".into()),
-    });
-
-    if let Ok(rife_vids_dir) = resolve_rife_videos_dir(&app_clone) {
-      let (rv_bytes, rv_files) = count_dir_bytes_and_files(&rife_vids_dir);
-      total_internal_bytes = total_internal_bytes.saturating_add(rv_bytes);
-      buckets.push(DesktopDiskBucketDto {
-        id: "rife_videos".into(),
-        label: "Rendered RIFE Videos".into(),
-        path: normalize_win_path_str(&rife_vids_dir),
-        bytes: rv_bytes,
-        file_count: rv_files,
-        clearable: false,
-        is_subdir_of_app_cache: false,
-        disk_free_bytes: rife_free,
-        disk_total_bytes: rife_total,
-        notes: Some("Finished high-FPS RIFE video outputs saved locally. Manage individually inside the RIFE panel.".into()),
-      });
-    }
-
-    // 6. YouTube Durable Cache + Legacy Temp
-    let yt_cache_dir = youtube::youtube_cache_dir();
-    let yt_legacy_dir = temp_root.join("stitchdvr-youtube-cache");
-    let (yt_b1, yt_f1) = dir_stats_recursive_capped(&yt_cache_dir, 3);
-    let (yt_b2, yt_f2) = if yt_legacy_dir != yt_cache_dir {
-      dir_stats_recursive_capped(&yt_legacy_dir, 3)
-    } else {
-      (0, 0)
-    };
-    let (yt_free, yt_total) = get_disk_space_for_path(&yt_cache_dir);
-    total_internal_bytes = total_internal_bytes.saturating_add(yt_b1).saturating_add(yt_b2);
-    buckets.push(DesktopDiskBucketDto {
-      id: "youtube_cache".into(),
-      label: "YouTube Offline Video Cache".into(),
-      path: normalize_win_path_str(&yt_cache_dir),
-      bytes: yt_b1.saturating_add(yt_b2),
-      file_count: yt_f1.saturating_add(yt_f2),
-      clearable: true,
-      is_subdir_of_app_cache: false,
-      disk_free_bytes: yt_free,
-      disk_total_bytes: yt_total,
-      notes: Some("Locally cached YouTube MP4 downloads & metadata (includes legacy temp folder).".into()),
-    });
-
-    // 7. Downloaded helper binaries (yt-dlp, ffmpeg, etc.)
-    let yt_bin_dir = youtube::youtube_bin_dir();
-    let (bin_bytes, bin_files) = dir_stats_recursive_capped(&yt_bin_dir, 2);
-    total_internal_bytes = total_internal_bytes.saturating_add(bin_bytes);
-    buckets.push(DesktopDiskBucketDto {
-      id: "youtube_bin".into(),
-      label: "Downloaded Helper Binaries".into(),
-      path: normalize_win_path_str(&yt_bin_dir),
-      bytes: bin_bytes,
-      file_count: bin_files,
-      clearable: false,
-      is_subdir_of_app_cache: false,
-      disk_free_bytes: get_disk_space_for_path(&yt_bin_dir).0,
-      disk_total_bytes: get_disk_space_for_path(&yt_bin_dir).1,
-      notes: Some("Downloaded yt-dlp / helper executables used for YouTube streaming & caching.".into()),
-    });
-
-    // 8. Subtitle Cache
-    let sub_dir = temp_root.join("stitchdvr-subtitle-cache");
-    let (sub_bytes, sub_files) = count_dir_bytes_and_files(&sub_dir);
-    total_internal_bytes = total_internal_bytes.saturating_add(sub_bytes);
-    buckets.push(DesktopDiskBucketDto {
-      id: "subtitle_cache".into(),
-      label: "Extracted Subtitle Cache".into(),
-      path: normalize_win_path_str(&sub_dir),
-      bytes: sub_bytes,
-      file_count: sub_files,
-      clearable: true,
-      is_subdir_of_app_cache: false,
-      disk_free_bytes: get_disk_space_for_path(&sub_dir).0,
-      disk_total_bytes: get_disk_space_for_path(&sub_dir).1,
-      notes: Some("Cached WebVTT captions extracted from embedded video tracks.".into()),
-    });
-
-    // 9. Downloaded Installer / Updater Temp Staging
-    let (upd_bytes, upd_files) = count_updater_temp_files(&temp_root);
-    total_internal_bytes = total_internal_bytes.saturating_add(upd_bytes);
-    buckets.push(DesktopDiskBucketDto {
-      id: "updater_temp".into(),
-      label: "Downloaded Installers & Temp Files".into(),
-      path: temp_root_str.clone(),
-      bytes: upd_bytes,
-      file_count: upd_files,
-      clearable: true,
-      is_subdir_of_app_cache: false,
-      disk_free_bytes: get_disk_space_for_path(&temp_root).0,
-      disk_total_bytes: get_disk_space_for_path(&temp_root).1,
-      notes: Some("Leftover StitchDVR updater installers (.exe/.msi/.download) staged in system Temp.".into()),
-    });
-
-    // 10. Diagnostics Rolling Temp Logs
-    if let Ok(diag_dir) = resolve_diag_temp_dir(None) {
-      let (dg_bytes, dg_files) = count_dir_bytes_and_files(&diag_dir);
-      total_internal_bytes = total_internal_bytes.saturating_add(dg_bytes);
-      buckets.push(DesktopDiskBucketDto {
-        id: "diag_temp".into(),
-        label: "Diagnostics Rolling Log Temp".into(),
-        path: normalize_win_path_str(&diag_dir),
-        bytes: dg_bytes,
-        file_count: dg_files,
-        clearable: true,
-        is_subdir_of_app_cache: false,
-        disk_free_bytes: get_disk_space_for_path(&diag_dir).0,
-        disk_total_bytes: get_disk_space_for_path(&diag_dir).1,
-        notes: Some("Rolling live diagnostic log files captured for troubleshooting.".into()),
-      });
-    }
-
-    Ok(DesktopStorageOverviewDto {
-      buckets,
-      total_internal_bytes,
-      app_cache_free_bytes: ac_free,
-      app_cache_total_bytes: ac_total,
-      rife_free_bytes: rife_free,
-      rife_total_bytes: rife_total,
-      temp_root_path: temp_root_str,
-    })
-  })
-  .await
-  .map_err(|e| format!("Storage overview probe failed: {e}"))?
-}
-
-#[tauri::command]
-async fn clear_app_disk_bucket(
-  app: tauri::AppHandle,
-  bucket: String,
-) -> Result<ClearDiskBucketResult, String> {
-  let app_clone = app.clone();
-  tauri::async_runtime::spawn_blocking(move || {
-    let temp_root = std::env::temp_dir();
-    match bucket.as_str() {
-      "rife_temp" => {
-        let (cache_root, _, default_dir) = resolve_rife_cache_dir(&app_clone)?;
-        let (mut deleted_files, mut freed_bytes, _) = cleanup_rife_cache_dir(&cache_root, true);
-        if !normalize_win_path_str(&cache_root).eq_ignore_ascii_case(&normalize_win_path_str(&default_dir)) {
-          let (d2, f2, _) = cleanup_rife_cache_dir(&default_dir, true);
-          deleted_files = deleted_files.saturating_add(d2);
-          freed_bytes = freed_bytes.saturating_add(f2);
-        }
-        Ok(ClearDiskBucketResult { deleted_files, freed_bytes })
-      }
-      "steam_remux" => {
-        let app_cache_dir = app_clone
-          .path()
-          .app_cache_dir()
-          .unwrap_or_else(|_| temp_root.join("stitchdvr_cache"));
-        let (deleted_files, freed_bytes) = delete_dir_contents_safe(&app_cache_dir.join("steam_dash"));
-        Ok(ClearDiskBucketResult { deleted_files, freed_bytes })
-      }
-      "media_thumbs" => {
-        let (deleted_files, freed_bytes) = delete_dir_contents_safe(&thumb_store::store_dir(&app_clone));
-        thumb_store::forget_usage();
-        Ok(ClearDiskBucketResult { deleted_files, freed_bytes })
-      }
-      "youtube_cache" => {
-        let (d1, f1) = delete_dir_contents_safe(&youtube::youtube_cache_dir());
-        let (d2, f2) = delete_dir_contents_safe(&temp_root.join("stitchdvr-youtube-cache"));
-        Ok(ClearDiskBucketResult {
-          deleted_files: d1.saturating_add(d2),
-          freed_bytes: f1.saturating_add(f2),
-        })
-      }
-      "subtitle_cache" => {
-        let (deleted_files, freed_bytes) = delete_dir_contents_safe(&temp_root.join("stitchdvr-subtitle-cache"));
-        Ok(ClearDiskBucketResult { deleted_files, freed_bytes })
-      }
-      "diag_temp" => {
-        let dir = resolve_diag_temp_dir(None)?;
-        let (deleted_files, freed_bytes) = delete_dir_contents_safe(&dir);
-        Ok(ClearDiskBucketResult { deleted_files, freed_bytes })
-      }
-      "updater_temp" => {
-        let mut deleted_files = 0u64;
-        let mut freed_bytes = 0u64;
-        if let Ok(entries) = fs::read_dir(&temp_root) {
-          for entry in entries.flatten() {
-            let name = entry.file_name().to_string_lossy().to_lowercase();
-            let matches_stitch_installer = (name.contains("stitchdvr") || name.contains("stitch-dvr"))
-              && (name.ends_with(".exe")
-                || name.ends_with(".msi")
-                || name.ends_with(".dmg")
-                || name.ends_with(".appimage")
-                || name.ends_with(".download")
-                || name.contains("updater")
-                || name.contains("setup")
-                || name.contains("update"));
-            if !matches_stitch_installer {
-              continue;
-            }
-            let p = entry.path();
-            let (b, f) = if p.is_dir() {
-              dir_stats_recursive_capped(&p, 3)
-            } else {
-              (entry.metadata().map(|m| m.len()).unwrap_or(0), 1)
-            };
-            let ok = if p.is_dir() {
-              fs::remove_dir_all(&p).is_ok()
-            } else {
-              fs::remove_file(&p).is_ok()
-            };
-            if ok {
-              deleted_files = deleted_files.saturating_add(f.max(1));
-              freed_bytes = freed_bytes.saturating_add(b);
-            }
-          }
-        }
-        Ok(ClearDiskBucketResult { deleted_files, freed_bytes })
-      }
-      _ => Err(format!("Unsupported or read-only storage bucket: {bucket}")),
-    }
-  })
-  .await
-  .map_err(|e| format!("Disk bucket cleanup failed: {e}"))?
-}
-
 fn persisted_user_state_dir() -> Option<PathBuf> {
   #[cfg(target_os = "windows")]
   {
@@ -8804,8 +8395,12 @@ pub fn run() {
       get_liquidflow_cache_stats,
       set_liquidflow_cache_dir,
       pick_liquidflow_cache_folder,
-      get_app_storage_overview,
-      clear_app_disk_bucket,
+      storage::get_app_storage_overview,
+      storage::clear_app_disk_bucket,
+      storage::set_cache_place,
+      storage::set_thumbs_limit_gb,
+      storage::get_drives_space,
+      storage::get_program_memory,
       export_rife_video,
       cancel_rife_export_job,
       pick_rife_save_path,

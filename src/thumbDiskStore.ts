@@ -28,6 +28,12 @@ const getKnown = (variant: string): Map<string, boolean> => {
 
 let isDriveFull = false;
 
+/** Call after the store was cleared or moved: each picture is looked up again. */
+export const forgetStoredThumbs = (): void => {
+  knownByVariant.clear();
+  isDriveFull = false;
+};
+
 /** False without the desktop program, and while the drive has too little space left. */
 export const canStoreThumbs = (): boolean => isTauriDesktop() && !isDriveFull;
 

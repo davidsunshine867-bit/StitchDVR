@@ -10,7 +10,6 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::ipc::{InvokeBody, Request, Response};
 use tauri::Manager;
 
-const LIMIT_BYTES: u64 = 30 * 1024 * 1024 * 1024;
 /// The drive itself is never filled up, whatever the limit says.
 const KEEP_FREE_BYTES: u64 = 5 * 1024 * 1024 * 1024;
 /// The date of a file is its last use. It is only renewed once a day, to save writing.
@@ -28,11 +27,12 @@ struct Usage {
 static USAGE: Mutex<Usage> = Mutex::new(Usage { total: None, written_since_check: 0, is_drive_full: false });
 
 pub fn store_dir(app: &tauri::AppHandle) -> PathBuf {
-  app
+  let default_dir = app
     .path()
     .app_cache_dir()
     .unwrap_or_else(|_| std::env::temp_dir().join("stitchdvr_cache"))
-    .join("media_thumbs")
+    .join("media_thumbs");
+  crate::storage::place_for("media_thumbs", default_dir)
 }
 
 /// Call after the store was cleared from outside.
@@ -80,6 +80,14 @@ fn prune(root: &Path, limit: u64) -> u64 {
     }
   }
   total
+}
+
+/// Call after the limit was changed.
+pub fn apply_limit(root: &Path, limit: u64) {
+  if let Ok(mut usage) = USAGE.lock() {
+    let total: u64 = list_files(root).iter().map(|f| f.1).sum();
+    usage.total = Some(if total > limit { prune(root, limit) } else { total });
+  }
 }
 
 fn write_file(path: &Path, bytes: &[u8]) -> std::io::Result<u64> {
@@ -193,7 +201,7 @@ pub async fn thumb_store_write(app: tauri::AppHandle, request: Request<'_>) -> R
       .chunks_exact(2)
       .map(|pair| (String::from_utf8_lossy(pair[0]).into_owned(), pair[1]))
       .collect();
-    write_all(&root, &items, LIMIT_BYTES)
+    write_all(&root, &items, crate::storage::thumbs_limit_bytes())
   })
   .await?
 }

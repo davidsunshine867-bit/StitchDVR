@@ -230,6 +230,10 @@ pub fn youtube_bin_dir() -> PathBuf {
 }
 
 pub fn youtube_cache_dir() -> PathBuf {
+  crate::storage::place_for("youtube_cache", default_youtube_cache_dir())
+}
+
+pub fn default_youtube_cache_dir() -> PathBuf {
   #[cfg(target_os = "windows")]
   {
     if let Some(local) = std::env::var_os("LOCALAPPDATA") {

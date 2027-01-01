@@ -105,6 +105,7 @@ import React, {
 import { createPortal } from "react-dom";
 import { MediaMirrorCanvas } from "./MediaMirrorCanvas";
 import { useIsPreviewOver } from "./mapPreviewPlayback";
+import { SkipButtons } from "./SkipButtons";
 import { setGroupMirror, setGroupPlaying, useGroupMirror } from "./mapGroupPlayback";
 import { SavedPositionMarker } from "./SavedPositionMarker";
 import {
@@ -170,6 +171,7 @@ import {
   filmstripCache,
   getThumbnailLimit,
   getTotalGeneratedThumbnailCount,
+  PICTURES_RELEASED_EVENT,
   globalFocusTime,
   setGlobalFocusTime,
   generateFilmstrip,
@@ -9729,6 +9731,83 @@ function UnifiedPlayerCore({
     }
   }, [activeVideo, isPlaying, continuousMap, findContigBlockBinarySearch, getCurrentContigTimeMs, setLastManualScrubTime, scrubSpeedMode, scrubFrameCount, performFastVideoSeek, clearGapHold, scheduleWheelSeekFlush]);
 
+  /** Moves the playback to a place in this or another clip, and carries on playing if it was. */
+  const jumpToSpot = useCallback((
+    targetVideo: VideoFile,
+    targetTime: number,
+    targetOffsetSec: number,
+    dir: 1 | -1,
+    keepPlaying: boolean,
+  ) => {
+    if (!activeVideo) return;
+    const isSameVideo = targetVideo.id === activeVideo.id;
+    currentTimestampRef.current = targetTime;
+    setLastManualScrubTime(targetTime);
+    setCurrentTimestamp(targetTime);
+    setGlobalFocusTime(targetTime);
+
+    // Reset watch history candidate when skipping to a new position/video
+    currentWatchCandidateRef.current = {
+      video: targetVideo,
+      timestamp: targetTime,
+      fromSearch: false,
+    };
+    watchPlaybackMsRef.current = 0;
+    watchRecordedRef.current = false;
+
+    if (isSameVideo && !isPhoto(targetVideo.file as unknown as File)) {
+      const baseOffset = (targetVideo as any)?.flagStartOffsetSec || 0;
+      const activeEl = videoRef.current;
+      if (activeEl && activeEl.dataset.videoId === targetVideo.id && activeEl.readyState >= 1) {
+        performFastVideoSeek(baseOffset + targetOffsetSec, targetVideo.id, dir);
+        if (keepPlaying && activeEl.paused) {
+          activeEl.play().catch(() => {});
+        }
+      } else {
+        pendingJumpRef.current = {
+          timestamp: targetTime,
+          videoId: targetVideo.id,
+          videoName: targetVideo.name,
+          offsetSec: targetOffsetSec,
+          reqId: Date.now() + Math.random(),
+          requestedAt: Date.now(),
+          autoPlay: keepPlaying,
+          fromSearch: false,
+        };
+        lastJumpTimeRef.current = performance.now();
+        executeJumpRef.current(dir === -1 ? "skip-back-start" : "skip-forward-same");
+      }
+    } else {
+      setActiveVideoId(targetVideo.id);
+      pendingJumpRef.current = {
+        timestamp: targetTime,
+        videoId: targetVideo.id,
+        videoName: targetVideo.name,
+        offsetSec: targetOffsetSec,
+        reqId: Date.now() + Math.random(),
+        requestedAt: Date.now(),
+        autoPlay: keepPlaying,
+        fromSearch: false,
+      };
+      lastJumpTimeRef.current = performance.now();
+      executeJumpRef.current(dir === -1 ? "skip-back-prev" : "skip-forward-next");
+    }
+
+    if (continuousZoomStateRef.current) {
+      const block = continuousMap.blockById.get(targetVideo.id);
+      if (block) {
+        const offset = Math.max(0, Math.min(targetTime - block.startTime, block.duration * 1000));
+        const newContig = block.contigStart + offset;
+        const { spanContig } = continuousZoomStateRef.current;
+        const newStart = newContig - spanContig / 2;
+        const newEnd = newContig + spanContig / 2;
+        const updated = { startContig: newStart, endContig: newEnd, spanContig, centerContig: newContig };
+        setContinuousZoomState(updated);
+        continuousZoomStateRef.current = updated;
+      }
+    }
+  }, [activeVideo, setLastManualScrubTime, performFastVideoSeek, continuousMap]);
+
   const handleSkip = useCallback((dir: 1 | -1) => {
     if (!activeVideo) return;
     const timelineList = sortedVideos.length > 0 ? sortedVideos : videos;
@@ -9800,73 +9879,55 @@ function UnifiedPlayerCore({
       }
     }
 
-    const isSameVideo = targetVideo.id === activeVideo.id;
-    currentTimestampRef.current = targetTime;
-    setLastManualScrubTime(targetTime);
-    setCurrentTimestamp(targetTime);
-    setGlobalFocusTime(targetTime);
+    jumpToSpot(targetVideo, targetTime, targetOffsetSec, dir, keepPlaying);
+  }, [activeVideo, sortedVideos, videos, clearGapHold, jumpToSpot]);
 
-    // Reset watch history candidate when skipping to a new position/video
-    currentWatchCandidateRef.current = {
-      video: targetVideo,
-      timestamp: targetTime,
-      fromSearch: false,
-    };
-    watchPlaybackMsRef.current = 0;
-    watchRecordedRef.current = false;
+  // Back or forward by a length of time, running on into the clips before and after (gaps in the
+  // recording are not counted). Looping one clip keeps it inside that clip.
+  const skipSeconds = useCallback((seconds: number) => {
+    if (!activeVideo || !seconds || refuseWhileLocked(playerId)) return;
+    const dir: 1 | -1 = seconds > 0 ? 1 : -1;
+    const list = sortedVideos.length > 0 ? sortedVideos : videos;
+    let index = findExactSortedIndex(list, activeVideo);
+    if (index === -1) return;
 
-    if (isSameVideo && !isPhoto(targetVideo.file as unknown as File)) {
-      const baseOffset = (targetVideo as any)?.flagStartOffsetSec || 0;
-      const activeEl = videoRef.current;
-      if (activeEl && activeEl.dataset.videoId === targetVideo.id && activeEl.readyState >= 1) {
-        performFastVideoSeek(baseOffset + targetOffsetSec, targetVideo.id, dir);
-        if (keepPlaying && activeEl.paused) {
-          activeEl.play().catch(() => {});
-        }
-      } else {
-        pendingJumpRef.current = {
-          timestamp: targetTime,
-          videoId: targetVideo.id,
-          videoName: targetVideo.name,
-          offsetSec: targetOffsetSec,
-          reqId: Date.now() + Math.random(),
-          requestedAt: Date.now(),
-          autoPlay: keepPlaying,
-          fromSearch: false,
-        };
-        lastJumpTimeRef.current = performance.now();
-        executeJumpRef.current(dir === -1 ? "skip-back-start" : "skip-forward-same");
-      }
-    } else {
-      setActiveVideoId(targetVideo.id);
-      pendingJumpRef.current = {
-        timestamp: targetTime,
-        videoId: targetVideo.id,
-        videoName: targetVideo.name,
-        offsetSec: targetOffsetSec,
-        reqId: Date.now() + Math.random(),
-        requestedAt: Date.now(),
-        autoPlay: keepPlaying,
-        fromSearch: false,
-      };
-      lastJumpTimeRef.current = performance.now();
-      executeJumpRef.current(dir === -1 ? "skip-back-prev" : "skip-forward-next");
+    clearGapHold();
+    notifyActiveVideoInteraction(600);
+
+    const lengthMsOf = (v: VideoFile) => Math.max(0, getEffectiveDurationSec(v) * 1000);
+    const stayInClip = isRepeatingActiveVideoRef.current;
+    let target = list[index];
+    let offsetMs =
+      Math.max(0, Math.min(lengthMsOf(target), currentTimestampRef.current - target.startTime)) +
+      seconds * 1000;
+
+    while (!stayInClip && offsetMs < 0 && target.startTime > timeRangeStart) {
+      let i = index - 1;
+      while (i >= 0 && isVideoUnplayable(list[i].id)) i--;
+      if (i < 0) break;
+      index = i;
+      target = list[i];
+      offsetMs += lengthMsOf(target);
+    }
+    while (
+      !stayInClip &&
+      offsetMs >= lengthMsOf(target) &&
+      (timeRangeEnd <= 0 || target.startTime + lengthMsOf(target) < timeRangeEnd)
+    ) {
+      let i = index + 1;
+      while (i < list.length && isVideoUnplayable(list[i].id)) i++;
+      if (i >= list.length) break;
+      offsetMs -= lengthMsOf(target);
+      index = i;
+      target = list[i];
     }
 
-    if (continuousZoomStateRef.current) {
-      const block = continuousMap.blockById.get(targetVideo.id);
-      if (block) {
-        const offset = Math.max(0, Math.min(targetTime - block.startTime, block.duration * 1000));
-        const newContig = block.contigStart + offset;
-        const { spanContig } = continuousZoomStateRef.current;
-        const newStart = newContig - spanContig / 2;
-        const newEnd = newContig + spanContig / 2;
-        const updated = { startContig: newStart, endContig: newEnd, spanContig, centerContig: newContig };
-        setContinuousZoomState(updated);
-        continuousZoomStateRef.current = updated;
-      }
-    }
-  }, [activeVideo, sortedVideos, videos, clearGapHold, setLastManualScrubTime, performFastVideoSeek, continuousMap]);
+    const firstMs = Math.max(0, timeRangeStart - target.startTime);
+    const endMs = timeRangeEnd > 0 ? timeRangeEnd - target.startTime : Infinity;
+    const lastMs = Math.max(0, Math.min(lengthMsOf(target), endMs) - 50);
+    offsetMs = Math.min(lastMs, Math.max(firstMs, offsetMs));
+    jumpToSpot(target, target.startTime + offsetMs, offsetMs / 1000, dir, isPlayingRef.current);
+  }, [activeVideo, sortedVideos, videos, timeRangeStart, timeRangeEnd, getEffectiveDurationSec, clearGapHold, jumpToSpot, playerId]);
 
   const handleVideoMouseDown = (e: React.MouseEvent) => {
     if (e.button !== 0) return;
@@ -11418,6 +11479,27 @@ function UnifiedPlayerCore({
     };
   }, [queueThumbStateUpdate]);
 
+  const dropReleasedPictures = useCallback(() => {
+    setThumbnails((prev) => {
+      const next = { ...prev };
+      for (const id in next) {
+        if (!thumbnailCache.has(id)) delete next[id];
+      }
+      return next;
+    });
+    setFilmstrips((prev) => {
+      const next = { ...prev };
+      for (const id in next) {
+        if (!filmstripCache.has(id)) delete next[id];
+      }
+      return next;
+    });
+  }, []);
+  useEffect(() => {
+    window.addEventListener(PICTURES_RELEASED_EVENT, dropReleasedPictures);
+    return () => window.removeEventListener(PICTURES_RELEASED_EVENT, dropReleasedPictures);
+  }, [dropReleasedPictures]);
+
   // Background Memory Cache Pruner (strictly governed by Thumbnail Generation Threshold)
   useEffect(() => {
     if (!isActive || videos.length === 0) return;
@@ -11510,21 +11592,7 @@ function UnifiedPlayerCore({
       }
 
       if (pruned > 0) {
-        setThumbnails((prev) => {
-          const next = { ...prev };
-          for (const id in next) {
-            if (!thumbnailCache.has(id)) delete next[id];
-          }
-          return next;
-        });
-
-        setFilmstrips((prev) => {
-          const next = { ...prev };
-          for (const id in next) {
-            if (!filmstripCache.has(id)) delete next[id];
-          }
-          return next;
-        });
+        dropReleasedPictures();
 
         const newCount = getTotalGeneratedThumbnailCount();
         window.dispatchEvent(new CustomEvent("thumbnail_count_change", { detail: newCount }));
@@ -20054,6 +20122,8 @@ function UnifiedPlayerCore({
                   <FastForward className="w-3.5 h-3.5" />
                 </button>
               </div>
+
+              <SkipButtons onSkip={skipSeconds} />
 
               <div className="flex items-center gap-1.5 w-full justify-center relative">
                 <div

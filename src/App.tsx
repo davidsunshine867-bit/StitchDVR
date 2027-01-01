@@ -21,9 +21,9 @@ import {
 import {
   flushUserStateBackupSave,
   hydrateUserStateFromNativeBackup,
-  isPersistentUserStateKey,
   scheduleUserStateBackupSave,
 } from "./services/userStateBackup";
+import { clearAllRebuildable } from "./services/storageCacheManager";
 import { RemixStudioView } from "./components/RemixStudioView";
 import AlbumManager from "./components/AlbumManager";
 import { ReadyView } from "./readyViews/ReadyView";
@@ -7778,40 +7778,9 @@ export default function App() {
     albumVideosCacheRef.current = {};
     albumLruOrderRef.current = [];
 
-    // Preserve user albums and settings when clearing temporary caches
-    const preservedEntries: Array<[string, string]> = [];
-    for (const key of safeLocalStorage.getKeys()) {
-      if (isPersistentUserStateKey(key) || key === "stitch_dvr_version") {
-        const val = safeLocalStorage.getItem(key);
-        if (val !== null) {
-          preservedEntries.push([key, val]);
-        }
-      }
-    }
-    safeLocalStorage.clear();
-    for (const [key, val] of preservedEntries) {
-      safeLocalStorage.setItem(key, val);
-    }
-
-    const wipePromises: Promise<any>[] = [];
-    wipePromises.push(
-      keys().then((dbKeys) => Promise.all(dbKeys.map((k) => del(k))))
-    );
-    if (window.caches) {
-      wipePromises.push(
-        window.caches.keys().then((names) => Promise.all(names.map((name) => window.caches.delete(name))))
-      );
-    }
-
-    Promise.all(wipePromises)
-      .then(() => {
-        safeLocalStorage.setItem("stitch_dvr_version", getCurrentDisplayVersion());
-        window.location.reload();
-      })
-      .catch(() => {
-        safeLocalStorage.setItem("stitch_dvr_version", getCurrentDisplayVersion());
-        window.location.reload();
-      });
+    void clearAllRebuildable()
+      .catch((err) => console.warn("The caches could not be cleared:", err))
+      .finally(() => window.location.reload());
   };
 
   const handleResetAllSettings = () => {
