@@ -1410,6 +1410,8 @@ export interface FilmstripMeta {
   frameWidth: number;
   frameHeight: number;
   frameAspect: number;
+  /** Length of the whole file the pictures are spread over. */
+  durationSec?: number;
 }
 
 export const SCRUB_THUMB_WIDTH_EVENT = "stitch-dvr-scrub-thumb-width";
@@ -2128,6 +2130,46 @@ const pumpForcedThumbQueue = () => {
   }
 };
 
+/**
+ * How many extra scrub bar pictures (detailFrames.ts) may be made at once. Those the mouse asked for
+ * follow the rules of pumpForcedThumbQueue, the others those of the thumbnails on screen.
+ */
+export const getDetailFrameWorkers = (isForMouse: boolean): { cpu: number; gpu: number } => {
+  const none = { cpu: 0, gpu: 0 };
+  if (isBackgroundProcessingPaused() || ThumbnailPrioritization.isScrubbing) return none;
+  const hasFreeGpu = areBothEnginesFree() && !isFilmstripOnGpu();
+  if (isForMouse) {
+    const room = forcedThumbQueue.length > 0 ? 0 : getForcedThumbWorkers() - forcedThumbsRunning;
+    if (room <= 0) return none;
+    return isForcedThumbOnGpu() ? { cpu: 0, gpu: 1 } : { cpu: room, gpu: hasFreeGpu ? 1 : 0 };
+  }
+  // Every clip gets its first thumbnail before any clip gets more
+  if (hasForcedThumbWork() || hasVisibleThumbWork()) return none;
+  if (ThumbnailPrioritization.isPlaying) return canMakeVisibleThumbsWhilePlaying() ? { cpu: 1, gpu: 0 } : none;
+
+  const idleCfg = getThumbIdleConfig();
+  const waitsForMouse =
+    idleCfg.mouseIdleHaltEnabled && idleCfg.pauseVisibleDuringMouseMove && isMouseMoving(idleCfg.mouseIdleDelayMs);
+  if (waitsForMouse || isQueuesPausedForUiOrPlayback() || isUiBusy() || isActiveVideoFilmstripHeldOff()) return none;
+  if (!areBothEnginesFree() && activeFilmstripWorkers > 0) return none;
+  if (!isThumbCpuEngineSelected()) return { cpu: 0, gpu: 1 };
+  const cores = navigator.hardwareConcurrency || 4;
+  return { cpu: cores >= 12 ? 4 : cores >= 8 ? 3 : 1, gpu: hasFreeGpu ? 1 : 0 };
+};
+
+/** Notes an extra scrub bar picture, for the choppy playback check. Returns how long to rest after it. */
+export const noteDetailFrame = (tookMs: number): number => {
+  if (!ThumbnailPrioritization.isPlaying) return 0;
+  lastPlaybackThumbAt = performance.now();
+  return getPlaybackThumbRestMs(tookMs);
+};
+
+const clearCacheListeners = new Set<() => void>();
+/** For picture stores outside this file, when all media caches are cleared. */
+export const onClearMediaCaches = (listener: () => void): void => {
+  clearCacheListeners.add(listener);
+};
+
 export const pumpVideoThumbQueue = () => {
   if (videoThumbQueue.length === 0) return;
 
@@ -2691,7 +2733,7 @@ interface FilmstripQueueItem {
   reportError?: (error: string) => void;
 }
 
-const getFileDedupeKey = (file: File): string => `${file.name}_${file.size}_${file.lastModified}`;
+export const getFileDedupeKey = (file: File): string => `${file.name}_${file.size}_${file.lastModified}`;
 const filmstripQueue: FilmstripQueueItem[] = [];
 const filmstripInFlightPromises = new Map<string, Promise<string>>();
 const preemptedFilmstripKeys = new Set<string>();
@@ -3113,6 +3155,7 @@ export const clearAllBackgroundMediaQueuesAndCaches = (options?: { clearCaches?:
     filmstripMetaCache.clear();
     filmstripMetaByUrl.clear();
     filmstripFailCountMap.clear();
+    clearCacheListeners.forEach((listener) => listener());
     invalidateThumbnailCount();
     if (typeof window !== "undefined") {
       window.dispatchEvent(new CustomEvent("thumbnail_count_change", { detail: 0 }));
@@ -3268,6 +3311,7 @@ const finishFilmstripWork = (fileKey: string, work: FilmstripWork): string => {
       frameWidth: work.frameWidth,
       frameHeight: work.frameHeight,
       frameAspect: work.frameWidth / Math.max(1, work.frameHeight),
+      durationSec: work.timestamps[0] * 2 * work.frames,
     };
     filmstripMetaCache.set(fileKey, meta);
     filmstripMetaByUrl.set(dataUrl, meta);
@@ -3285,7 +3329,7 @@ const isFilmstripCpuEngineSelected = (): boolean => {
   return engine === "cpu" || (engine === "auto" && ThumbnailPrioritization.isPlaying);
 };
 
-const getFilmstripSourcePath = (file: File): string => {
+export const getFilmstripSourcePath = (file: File): string => {
   const f = file as any;
   return f.__steamDashCachedPath || f.__tauriPath || f.absolutePath || '';
 };

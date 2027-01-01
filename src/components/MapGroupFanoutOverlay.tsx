@@ -1025,7 +1025,7 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
     slotCount: slots.length,
     total,
     settings: animateSettings,
-    isHeld: hoveredIdx !== null || previewIdx !== null || isOnCyclePanel,
+    isHeld: hoveredIdx !== null || previewIdx !== null || isOnCyclePanel || Boolean(isMenuOpen),
     resumeDelayMs: expandSettings.previewHideDelayMs,
     progressRef,
   });

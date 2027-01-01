@@ -86,6 +86,9 @@ import {
   isSteamDashVideo,
 } from "../types";
 import { FilmstripLoadingText } from "./FilmstripLoadingText";
+import { DetailFilmstrip } from "./DetailFilmstrip";
+import { EqButton } from "./EqButton";
+import { canHaveDetailFrames, DetailBar, hasDetailFrames, wakeDetailFrames } from "../detailFrames";
 import { getFilmstripSettings, useFilmstripSettings } from "../filmstripSettings";
 import AspectLockedFilmstrip, {
   getNeededFilmstripFrameCount,
@@ -318,6 +321,7 @@ import {
 } from "../videoAdjustments";
 import { WebGLVideoCanvas, type WebGLPresenterStats } from "./WebGLVideoCanvas";
 import { MAX_SCRUB_LAG_MS, ScrubPreview } from "../scrubPreview";
+import { getScrubQuality } from "../scrubQuality";
 import { PictureModePopover, AdvancedVideoStudio } from "./PictureModeControls";
 import {
   AdvancedZoomModal,
@@ -7329,6 +7333,7 @@ function UnifiedPlayerCore({
           const b = renderableContinuousBlocks[idx];
           const fileToPlay = b.file || b.originalVideo?.file;
           if (!fileToPlay) continue;
+          if (b.isSlice && canHaveDetailFrames(b.originalVideo || b, b.file)) continue;
 
           const cached = thumbnailCache.get(b.id);
           if (!cached || cached === "error") {
@@ -7399,6 +7404,8 @@ function UnifiedPlayerCore({
     const id = block?.id || block?.originalId;
     return (
       Boolean(id) &&
+      // Parts of a zoomed video get their pictures from gaplessDetail
+      !(block.isSlice && canHaveDetailFrames(block.originalVideo || block, block.file)) &&
       thumbnailCache.get(id) !== "error" &&
       !getBlockThumbnailRef.current(block) &&
       !getBlockFilmstripRef.current(block)
@@ -7413,6 +7420,114 @@ function UnifiedPlayerCore({
     continuousMap.totalContig > 0;
   const isGaplessBarShownRef = useRef(isGaplessBarShown);
   isGaplessBarShownRef.current = isGaplessBarShown;
+
+  // Extra pictures, so that every place on these bars shows its own moment. Positions on the Current
+  // Video bar go from 0 to 1, on the Gapless bar they are times along the bar.
+  const currentDetail = useRef<DetailBar>(null as unknown as DetailBar);
+  const gaplessDetail = useRef<DetailBar>(null as unknown as DetailBar);
+  if (!currentDetail.current) currentDetail.current = new DetailBar();
+  if (!gaplessDetail.current) gaplessDetail.current = new DetailBar();
+  const isCurrentBarShown =
+    isActive &&
+    coreTimelineConstruction &&
+    !isPlayerLocked &&
+    Boolean(activeVideo) &&
+    (scrubBarMode === "detailed" || scrubBarMode === "advanced" || compactScrubSource === "current");
+  currentDetail.current.isShown = isCurrentBarShown;
+  gaplessDetail.current.isShown = isGaplessBarShown;
+  useEffect(() => {
+    const removeCurrent = currentDetail.current.register();
+    const removeGapless = gaplessDetail.current.register();
+    return () => {
+      removeCurrent();
+      removeGapless();
+    };
+  }, []);
+  useEffect(() => wakeDetailFrames(), [isCurrentBarShown, isGaplessBarShown]);
+
+  // The Current Video bar follows the mouse like the Gapless bar below
+  const [currentFillPercent, setCurrentFillPercent] = useState<number | null>(null);
+  const currentMouseRef = useRef({
+    isInside: false,
+    since: 0,
+    leftAt: -Infinity,
+    isFilling: false,
+    timer: null as ReturnType<typeof setInterval> | null,
+  });
+
+  const stopCurrentMouseWork = useCallback(() => {
+    const mouse = currentMouseRef.current;
+    if (mouse.timer) clearInterval(mouse.timer);
+    mouse.timer = null;
+    mouse.isFilling = false;
+    mouse.isInside = false;
+    currentDetail.current.stopMouseWork();
+    setCurrentFillPercent(null);
+  }, []);
+
+  const runCurrentMouseWork = () => {
+    const mouse = currentMouseRef.current;
+    const bar = currentDetail.current;
+    const isPaused = isBackgroundProcessingPaused();
+    if (!bar.isShown || (isPaused && !mouse.isFilling)) {
+      stopCurrentMouseWork();
+      return;
+    }
+    if (isPaused || shouldAutoHideControlsRef.current || scrubStateRef.current !== null) {
+      mouse.isInside = false;
+      bar.stopMouseWork();
+      return;
+    }
+    const { total, missing } = bar.count();
+    if (!mouse.isFilling && mouse.isInside && performance.now() - mouse.since >= GAPLESS_FILL_DELAY_MS) {
+      // Without a filmstrip there are no places yet: they appear once the fill has begun
+      mouse.isFilling = missing > 0 || (total === 0 && canFillCurrentBarRef.current);
+      if (mouse.isFilling && total === 0) {
+        setCurrentFillPercent(0);
+        bar.isFilling = true;
+        return;
+      }
+    }
+    if (mouse.isFilling && total > 0) {
+      setCurrentFillPercent(Math.floor(((total - missing) / total) * 100));
+      if (missing === 0) {
+        mouse.isFilling = false;
+        setTimeout(() => {
+          if (!currentMouseRef.current.isFilling) setCurrentFillPercent(null);
+        }, 900);
+      }
+    }
+    bar.isFilling = mouse.isFilling;
+    if (!mouse.isInside) bar.mousePos = null;
+    if (!mouse.isInside && !mouse.isFilling) {
+      if (mouse.timer) clearInterval(mouse.timer);
+      mouse.timer = null;
+    }
+  };
+  const runCurrentMouseWorkRef = useRef(runCurrentMouseWork);
+  runCurrentMouseWorkRef.current = runCurrentMouseWork;
+  const canFillCurrentBarRef = useRef(false);
+
+  const noteCurrentBarMouse = (pos: number) => {
+    const mouse = currentMouseRef.current;
+    const now = performance.now();
+    if (!mouse.isInside && now - mouse.leftAt > 500) mouse.since = now;
+    mouse.isInside = true;
+    currentDetail.current.mousePos = pos;
+    currentDetail.current.lastMousePos = pos;
+    wakeDetailFrames();
+    if (!mouse.timer) mouse.timer = setInterval(() => runCurrentMouseWorkRef.current(), 100);
+  };
+
+  const leaveCurrentBar = () => {
+    const mouse = currentMouseRef.current;
+    if (!mouse.isInside) return;
+    mouse.isInside = false;
+    mouse.leftAt = performance.now();
+  };
+
+  // Another video is another bar
+  useEffect(() => stopCurrentMouseWork, [activeVideo?.id, stopCurrentMouseWork]);
 
   // Thumbnails under the mouse on the Gapless bar are made at once, whatever the video does. Once the
   // mouse has been on the bar for GAPLESS_FILL_DELAY_MS, the whole bar is filled, outward from the mouse.
@@ -7438,6 +7553,7 @@ function UnifiedPlayerCore({
     mouse.isFilling = false;
     mouse.isInside = false;
     mouse.recentIds = [];
+    gaplessDetail.current.stopMouseWork();
     setGaplessFillPercent(null);
   }, []);
 
@@ -7452,6 +7568,7 @@ function UnifiedPlayerCore({
     // choppy playback is always on screen
     if (isPaused || shouldAutoHideControlsRef.current || scrubStateRef.current !== null) {
       mouse.isInside = false;
+      gaplessDetail.current.stopMouseWork();
       return;
     }
 
@@ -7461,19 +7578,25 @@ function UnifiedPlayerCore({
       isBlockBlank(block) &&
       ((forcedThumbTriesRef.current.get(idOf(block)) || 0) < 2 || generatingThumbIdsRef.current.has(idOf(block)));
     const missing = blocks.filter(isMissing);
+    const detail = gaplessDetail.current.count();
+    const missingCount = missing.length + detail.missing;
+    const totalCount = blocks.length + detail.total;
 
-    if (!mouse.isFilling && mouse.isInside && performance.now() - mouse.since >= GAPLESS_FILL_DELAY_MS && missing.length > 0) {
+    if (!mouse.isFilling && mouse.isInside && performance.now() - mouse.since >= GAPLESS_FILL_DELAY_MS && missingCount > 0) {
       mouse.isFilling = true;
     }
     if (mouse.isFilling) {
-      setGaplessFillPercent(Math.floor(((blocks.length - missing.length) / Math.max(1, blocks.length)) * 100));
-      if (missing.length === 0) {
+      setGaplessFillPercent(Math.floor(((totalCount - missingCount) / Math.max(1, totalCount)) * 100));
+      if (missingCount === 0) {
         mouse.isFilling = false;
         setTimeout(() => {
           if (!gaplessMouseRef.current.isFilling) setGaplessFillPercent(null);
         }, 900);
       }
     }
+
+    gaplessDetail.current.isFilling = mouse.isFilling;
+    if (!mouse.isInside) gaplessDetail.current.mousePos = null;
 
     const underMouse = mouse.recentIds.map((id) => missing.find((b: any) => idOf(b) === id)).filter(Boolean);
     mouse.recentIds = underMouse.map(idOf);
@@ -7510,6 +7633,9 @@ function UnifiedPlayerCore({
     if (!mouse.isInside && now - mouse.leftAt > 500) mouse.since = now;
     mouse.isInside = true;
     mouse.contigMs = contigMs;
+    gaplessDetail.current.mousePos = contigMs;
+    gaplessDetail.current.lastMousePos = contigMs;
+    wakeDetailFrames();
     const block = (renderableContinuousBlocksRef.current || []).find(
       (b: any) => contigMs >= b.contigStart && contigMs < b.contigEnd,
     );
@@ -7768,7 +7894,7 @@ function UnifiedPlayerCore({
     setScrubHeldVideo(video);
   }, []);
   const scrubPreviewRef = useRef<ScrubPreview | null>(null);
-  if (!scrubPreviewRef.current) scrubPreviewRef.current = new ScrubPreview();
+  if (!scrubPreviewRef.current) scrubPreviewRef.current = new ScrubPreview(undefined, getScrubQuality);
   const scrubPreview = scrubPreviewRef.current;
   const attachScrubPreview = useCallback((el: HTMLDivElement | null) => scrubPreview.attach(el), [scrubPreview]);
   const scrubRestTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -8286,6 +8412,11 @@ function UnifiedPlayerCore({
       noteGaplessMouse(
         (zoom?.startContig ?? 0) + ((rowIndex + across) / footageScrubRows) * (zoom?.spanContig ?? continuousMap.totalContig),
       );
+    }
+
+    if (barType === "active" && !scrubState) {
+      const bar = e.currentTarget.getBoundingClientRect();
+      noteCurrentBarMouse(Math.max(0, Math.min(1, (e.clientX - bar.left) / bar.width)));
     }
 
     if (!hoverPreviewEn) {
@@ -10215,7 +10346,7 @@ function UnifiedPlayerCore({
       ? Math.max(150, fsMouseSettingsRef.current.hideDurationMs)
       : 2500;
     popupSleepTimerRef.current = setTimeout(() => {
-      if (gaplessMouseRef.current.isInside) {
+      if (gaplessMouseRef.current.isInside || currentMouseRef.current.isInside) {
         wakePopupControls();
         return;
       }
@@ -10772,8 +10903,9 @@ function UnifiedPlayerCore({
         isWheelScrubbingActiveRef.current ||
         isDraggingLowerPanelRef.current ||
         activeGripResizeRef.current !== null ||
-        // Resting on the Gapless bar asks for its thumbnails
+        // Resting on one of these bars asks for its thumbnails
         gaplessMouseRef.current.isInside ||
+        currentMouseRef.current.isInside ||
         hasActivePlayerMenuRef.current
       ) {
         triggerPlayerActivityRef.current();
@@ -11096,11 +11228,16 @@ function UnifiedPlayerCore({
     let thumbsLeft = Infinity;
     let thumbsStalledAt = 0;
     const isThumbsTurn = () => {
-      if (gaplessMouseRef.current.isFilling) return true;
+      if (gaplessMouseRef.current.isFilling || currentMouseRef.current.isFilling) return true;
       if (areThumbsRuledOutWhilePlaying()) return false;
-      const missing = (renderableContinuousBlocksRef.current || []).filter(
+      const blank = (renderableContinuousBlocksRef.current || []).filter(
         (b: any) => isBlockBlank(b) && !(isPlaying && (playbackThumbTriesRef.current.get(b.id || b.originalId) || 0) >= 2),
       ).length;
+      const missing =
+        blank +
+        [currentDetail.current, gaplessDetail.current]
+          .filter((bar) => bar.isShown)
+          .reduce((sum, bar) => sum + bar.count().missing, 0);
       if (missing === 0 && !hasVisibleThumbWork()) return false;
       const now = performance.now();
       // Only time in which thumbnails could be made counts as standing still
@@ -16052,27 +16189,28 @@ function UnifiedPlayerCore({
   const handleMouseLeave = () => {
     hoveredZoomIndexRef.current = null;
     leaveGaplessBar();
+    leaveCurrentBar();
     scheduleHoverState(null);
   };
 
-  const renderGaplessFillProgress = () =>
-    gaplessFillPercent !== null && (
+  const renderFillProgress = (percent: number | null) =>
+    percent !== null && (
       <div
         role="progressbar"
         aria-label="Thumbnail Generation In Progress"
-        aria-valuenow={gaplessFillPercent}
+        aria-valuenow={percent}
         aria-valuemin={0}
         aria-valuemax={100}
         className="absolute inset-0 z-20 pointer-events-none select-none flex items-center justify-center"
       >
         <span className="px-2 py-0.5 rounded-full bg-black/85 border border-blue-400/60 text-[10px] leading-tight font-semibold text-white whitespace-nowrap tabular-nums shadow">
-          Thumbnail Generation In Progress: {gaplessFillPercent}%
+          Thumbnail Generation In Progress: {percent}%
         </span>
         <span className="absolute inset-x-0 bottom-0 h-1 bg-black/70 rounded-b overflow-hidden">
           <span
             className="block h-full transition-[width] duration-300"
             style={{
-              width: `${gaplessFillPercent}%`,
+              width: `${percent}%`,
               background: "linear-gradient(90deg, #2563eb, #93c5fd, #2563eb)",
               backgroundSize: "200% 100%",
               animation: "ds867ShimmerBar 1.4s linear infinite",
@@ -16671,6 +16809,61 @@ function UnifiedPlayerCore({
     );
   };
 
+  /** One clip on the Gapless bar, or the part of it between two times along the bar. */
+  const renderGaplessClipPictures = (
+    v: any,
+    fromContig: number,
+    toContig: number,
+    filmstripUrl: string | null,
+    thumbnailUrl: string | null,
+  ) => {
+    const clip = v.originalVideo || v;
+    if (!v.isCluster && toContig > fromContig && canHaveDetailFrames(clip, v.file)) {
+      // Parts of a zoomed clip know their own moment; a whole clip starts where it starts on the bar
+      const clipStartSec =
+        (clip.flagStartOffsetSec || 0) + (v.isSlice ? v.seekTimeSeconds - (v.contigEnd - v.contigStart) / 2000 : 0);
+      return (
+        <DetailFilmstrip
+          file={v.file}
+          fromSec={clipStartSec + (fromContig - v.contigStart) / 1000}
+          toSec={clipStartSec + (toContig - v.contigStart) / 1000}
+          bar={gaplessDetail.current}
+          fromPos={fromContig}
+          toPos={toContig}
+          filmstripUrl={filmstripUrl}
+          thumbnailUrl={thumbnailUrl}
+          preferredTileWidth={minScrubThumbnailSize}
+          tileCount={v.isSlice ? 1 : undefined}
+        />
+      );
+    }
+    if (filmstripUrl) {
+      return (
+        <AspectLockedFilmstrip
+          src={filmstripUrl}
+          preferredTileWidth={minScrubThumbnailSize}
+          slicePositionFrac={
+            v.isSlice && v.totalSlices && v.totalSlices > 1 ? v.sliceIndex / (v.totalSlices - 1) : undefined
+          }
+        />
+      );
+    }
+    return thumbnailUrl ? <AspectLockedFilmstrip src={thumbnailUrl} isSingleFrame /> : null;
+  };
+
+  const currentBarVideo = activeVideo ? resolveVideoFile(activeVideo) || activeVideo : null;
+  const currentBarFile = ((currentBarVideo?.file || activeVideo?.file) as unknown as File | undefined) || null;
+  const canDetailCurrentBar =
+    Boolean(activeVideo && activeVideo.duration > 0) && canHaveDetailFrames(currentBarVideo, currentBarFile);
+  canFillCurrentBarRef.current = canDetailCurrentBar && !(isFlagActive && activeFlagSegments.length > 1);
+  currentDetail.current.getPlayheadPos = () =>
+    isFlagActive
+      ? activeFlagElapsedSec / Math.max(0.01, activeFlagDurationSec)
+      : activeVideo
+        ? (currentTimestamp - activeVideo.startTime) / Math.max(1, activeVideo.duration * 1000)
+        : 0;
+  gaplessDetail.current.getPlayheadPos = getCurrentContigTimeMs;
+
   const renderCurrentVideoTrackBody = () => {
     if (!activeVideo) return null;
 
@@ -16681,6 +16874,9 @@ function UnifiedPlayerCore({
             const segWidthPct = Math.max(1, (seg.duration / Math.max(0.01, activeFlagDurationSec)) * 100);
             const segFilmstrip = getBlockFilmstrip(seg) || filmstripCache.get(seg.id);
             const segThumb = getBlockThumbnail(seg) || thumbnailCache.get(seg.id);
+            const segFile = (resolveVideoFile(seg) || seg).file;
+            const segStart = activeFlagSegments.slice(0, idx).reduce((sum: number, s: any) => sum + s.duration, 0);
+            const segOffset = seg.flagStartOffsetSec || 0;
             return (
               <div
                 key={seg.id || idx}
@@ -16688,7 +16884,21 @@ function UnifiedPlayerCore({
                 style={{ width: `${segWidthPct}%` }}
                 title={`Flag Segment ${idx + 1}: ${seg.name} (${seg.duration.toFixed(1)}s)`}
               >
-                {segFilmstrip ? (
+                {(segFilmstrip || segThumb) && seg.duration > 0 && canHaveDetailFrames(seg, segFile) ? (
+                  <div className="w-full h-full opacity-70 group-hover:opacity-100 transition-opacity">
+                    <DetailFilmstrip
+                      file={segFile}
+                      fromSec={segOffset}
+                      toSec={segOffset + seg.duration}
+                      bar={currentDetail.current}
+                      fromPos={segStart / Math.max(0.01, activeFlagDurationSec)}
+                      toPos={(segStart + seg.duration) / Math.max(0.01, activeFlagDurationSec)}
+                      filmstripUrl={segFilmstrip}
+                      thumbnailUrl={segThumb}
+                      preferredTileWidth={minScrubThumbnailSize}
+                    />
+                  </div>
+                ) : segFilmstrip ? (
                   <AspectLockedFilmstrip
                     src={segFilmstrip}
                     preferredTileWidth={minScrubThumbnailSize}
@@ -16729,6 +16939,29 @@ function UnifiedPlayerCore({
             alt={activeVideo.name}
             className="w-full h-full object-contain pointer-events-none select-none"
             draggable={false}
+          />
+        </div>
+      );
+    }
+
+    const activeOffsetSec = (activeVideo as any).flagStartOffsetSec || 0;
+    if (canDetailCurrentBar && (activeFilmstrip || currentFillPercent !== null || hasDetailFrames(currentBarFile!))) {
+      return (
+        <div
+          className="absolute inset-0 w-full h-full opacity-60 group-hover:opacity-100 transition-opacity rounded overflow-hidden select-none"
+          draggable={false}
+          onDragStart={(e) => e.preventDefault()}
+        >
+          <DetailFilmstrip
+            file={currentBarFile!}
+            fromSec={activeOffsetSec}
+            toSec={activeOffsetSec + activeVideo.duration}
+            bar={currentDetail.current}
+            fromPos={0}
+            toPos={1}
+            filmstripUrl={activeFilmstrip}
+            thumbnailUrl={getBlockThumbnail(activeVideo)}
+            preferredTileWidth={minScrubThumbnailSize}
           />
         </div>
       );
@@ -16815,6 +17048,7 @@ function UnifiedPlayerCore({
             <div className="absolute inset-0 rounded-lg overflow-hidden">
               {renderCurrentVideoTrackBody()}
             </div>
+            {renderFillProgress(currentFillPercent)}
             {renderSavedPosition()}
             {renderPlayhead(pct, "#4ADE80", isOverlay)}
           </div>
@@ -16963,29 +17197,13 @@ function UnifiedPlayerCore({
                       }
                     }}
                   >
-                    {blockFilmstrip ? (
+                    {blockFilmstrip || hasValidThumb || v.isSlice ? (
                       <div
                         className="w-full h-full brightness-85 hover:brightness-110 transition-all select-none overflow-hidden"
                         draggable={false}
                         onDragStart={(e) => e.preventDefault()}
                       >
-                        <AspectLockedFilmstrip
-                          src={blockFilmstrip}
-                          preferredTileWidth={minScrubThumbnailSize}
-                          slicePositionFrac={
-                            v.isSlice && v.totalSlices && v.totalSlices > 1
-                              ? v.sliceIndex / (v.totalSlices - 1)
-                              : undefined
-                          }
-                        />
-                      </div>
-                    ) : hasValidThumb ? (
-                      <div
-                        className="w-full h-full brightness-85 hover:brightness-110 transition-all select-none overflow-hidden"
-                        draggable={false}
-                        onDragStart={(e) => e.preventDefault()}
-                      >
-                        <AspectLockedFilmstrip src={thumbUrl} isSingleFrame />
+                        {renderGaplessClipPictures(v, blockStartInRow, blockEndInRow, blockFilmstrip, hasValidThumb ? thumbUrl : null)}
                       </div>
                     ) : (
                       <div className="w-full h-full flex items-center justify-center opacity-10">
@@ -17002,7 +17220,7 @@ function UnifiedPlayerCore({
             const rowPct = Math.max(0, Math.min(100, (currentContigOffset / continuousMap.totalContig) * 100));
             return renderPlayhead(rowPct, "#FACC15", isOverlay);
           })()}
-          {renderGaplessFillProgress()}
+          {renderFillProgress(gaplessFillPercent)}
         </div>
       </div>
     );
@@ -19879,31 +20097,15 @@ function UnifiedPlayerCore({
                 </div>
 
                 {/* KinetiField™ EQ / Spatial Audio Enable Button immediately beside Volume */}
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
+                <EqButton
+                  isOn={audioDspSettings.eqEnabled}
+                  onToggle={() => {
                     kinetiFieldEngine.resumeIfNeeded();
                     // Only the sound: the waveform window stays open or closed, as the user left it
                     updateAudioDspSettings((prev) => ({ ...prev, eqEnabled: !prev.eqEnabled }));
                   }}
-                  className={`relative flex items-center gap-1 px-2 h-[26px] rounded-lg border text-[10px] font-mono font-semibold transition-colors shrink-0 cursor-pointer ${
-                    audioDspSettings.eqEnabled
-                      ? "bg-cyan-950/70 border-cyan-500/75 text-cyan-200 shadow-[0_0_10px_rgba(34,211,238,0.22)]"
-                      : "bg-zinc-950/80 border-zinc-800/60 text-zinc-400 hover:text-white hover:border-zinc-700"
-                  }`}
-                  title={
-                    audioDspSettings.eqEnabled
-                      ? "KinetiField EQ / 3D / 8D is ON, click to turn OFF (or use Waveform settings)"
-                      : "Turn on KinetiField EQ and 3D/8D Audio (the waveform window stays as it is)"
-                  }
-                >
-                  <AudioWaveform className="w-3.5 h-3.5" />
-                  <span>EQ</span>
-                  {audioDspSettings.eqEnabled && (
-                    <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 shadow-[0_0_5px_#22d3ee]" />
-                  )}
-                </button>
+                  onOpenSettings={audioEqWindow.open}
+                />
 
                 {/* Closed Captions (CC) Quick-Select Button immediately beside EQ & Volume */}
                 <div className="relative shrink-0">
@@ -21182,6 +21384,7 @@ function UnifiedPlayerCore({
                   }}
                 >
                   {renderCurrentVideoTrackBody()}
+                  {renderFillProgress(currentFillPercent)}
                   {renderSavedPosition()}
 
                   {/* SponsorBlock Overlay Segments */}
@@ -21539,7 +21742,7 @@ function UnifiedPlayerCore({
 
                         return (
                           <div
-                            key={v.isCluster ? `cluster_${v.originalIndex !== undefined ? v.originalIndex : i}_${rowIndex}` : `${v.id}_${v.originalIndex !== undefined ? v.originalIndex : i}_${rowIndex}`}
+                            key={v.isCluster || v.isSlice ? `${v.isCluster ? "cluster" : "slice"}_${v.originalIndex !== undefined ? v.originalIndex : i}_${rowIndex}` : `${v.id}_${v.originalIndex !== undefined ? v.originalIndex : i}_${rowIndex}`}
                             className={`absolute h-full border-r border-black/80 transition-all select-none cursor-pointer rounded-sm ${!hasValidThumb && !blockFilmstrip ? "bg-zinc-700" : ""}`}
                             draggable={false}
                             onDragStart={(e) => e.preventDefault()}
@@ -21564,29 +21767,19 @@ function UnifiedPlayerCore({
                               }
                             }}
                           >
-                            {blockFilmstrip ? (
+                            {blockFilmstrip || hasValidThumb || v.isSlice ? (
                               <div
                                 className="w-full h-full brightness-75 group-hover:brightness-100 transition-all rounded-sm overflow-hidden select-none"
                                 draggable={false}
                                 onDragStart={(e) => e.preventDefault()}
                               >
-                                <AspectLockedFilmstrip
-                                  src={blockFilmstrip}
-                                  preferredTileWidth={minScrubThumbnailSize}
-                                  slicePositionFrac={
-                                    v.isSlice && v.totalSlices && v.totalSlices > 1
-                                      ? v.sliceIndex / (v.totalSlices - 1)
-                                      : undefined
-                                  }
-                                />
-                              </div>
-                            ) : hasValidThumb ? (
-                              <div
-                                className="w-full h-full brightness-75 group-hover:brightness-100 transition-all rounded-sm overflow-hidden select-none"
-                                draggable={false}
-                                onDragStart={(e) => e.preventDefault()}
-                              >
-                                <AspectLockedFilmstrip src={thumbUrl} isSingleFrame />
+                                {renderGaplessClipPictures(
+                                  v,
+                                  rowStart + blockStartInRow,
+                                  rowStart + blockEndInRow,
+                                  blockFilmstrip,
+                                  hasValidThumb ? thumbUrl : null,
+                                )}
                               </div>
                             ) : (
                               <div className="w-full h-full flex items-center justify-center opacity-10">
@@ -21621,7 +21814,7 @@ function UnifiedPlayerCore({
                         }
                         return null;
                       })()}
-                      {rowIndex === 0 && renderGaplessFillProgress()}
+                      {rowIndex === 0 && renderFillProgress(gaplessFillPercent)}
                     </div>
                     {/* Ticks container below the row */}
                     <div data-font-group="scrub_footage_ticks" className="relative w-full h-6 mt-1.5 select-none pointer-events-none overflow-visible font-group-hover-highlight">

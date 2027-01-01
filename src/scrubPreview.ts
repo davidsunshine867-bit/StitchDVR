@@ -1,10 +1,9 @@
 import { isTauriDesktop } from "./platformFs";
+import { getScrubTiming } from "./scrubQuality";
 import { applyMediaCorsForUrl, createPlayableMediaUrl, filmstripMetaByUrl, revokePlayableMediaUrl } from "./utils";
 
 /** A picture further behind the pointer than this is skipped: work jumps to where the pointer is now. */
 export const MAX_SCRUB_LAG_MS = 500;
-/** The picture after such a jump gets this long, or on a slow drive no picture would ever appear. */
-const MAX_JUMP_LAG_MS = 1500;
 /** Without movement for this long, the pointer counts as held still. */
 const HOLD_STILL_MS = 120;
 const MAX_OPEN_CLIPS = 3;
@@ -41,7 +40,7 @@ interface Job {
 }
 
 /** In a web browser the file itself is at hand, while its path on the drive cannot be opened. */
-const openMediaUrl = (file: File): string | null =>
+export const openMediaUrl = (file: File): string | null =>
   !isTauriDesktop() && file instanceof File && (file as any).absolutePath && !(file as any).initSegment
     ? URL.createObjectURL(file)
     : createPlayableMediaUrl(file);
@@ -52,8 +51,8 @@ const openMediaUrl = (file: File): string | null =>
  *
  * One picture is decoded at a time. When it is done, the next one is always the newest position, so
  * at a steady speed the pictures trail the pointer by one decode. Work that falls more than
- * MAX_SCRUB_LAG_MS behind is cancelled for the newest position, which then gets
- * MAX_JUMP_LAG_MS. Holding still cancels work for any other clip.
+ * maxLagMs behind is cancelled for the newest position, which then gets maxJumpLagMs. Both, and how
+ * soon a small stand-in may appear, follow the Scrub Picture Quality setting. Holding still cancels work for any other clip.
  */
 export class ScrubPreview {
   private canvas: HTMLCanvasElement | null = null;
@@ -65,6 +64,7 @@ export class ScrubPreview {
   private job: Job | null = null;
   private lagTimer = 0;
   private stillTimer = 0;
+  private standInTimer = 0;
   private sharpClipId: string | null = null;
   private shown: TimedTarget | null = null;
   private visible = false;
@@ -72,7 +72,14 @@ export class ScrubPreview {
   version = 0;
 
   /** `onUnreadable` hears about files that give no picture here. */
-  constructor(private readonly onUnreadable?: (clipId: string) => void) {}
+  constructor(
+    private readonly onUnreadable?: (clipId: string) => void,
+    private readonly getQuality: () => number = () => 0,
+  ) {}
+
+  private get timing() {
+    return getScrubTiming(this.getQuality());
+  }
 
   attach(layer: HTMLElement | null) {
     this.layer = layer;
@@ -105,7 +112,7 @@ export class ScrubPreview {
 
   request(target: ScrubTarget) {
     this.latest = { ...target, at: performance.now() };
-    this.showQuickPicture(this.latest);
+    this.showQuickPictureWhenDue();
     window.clearTimeout(this.stillTimer);
     this.stillTimer = window.setTimeout(this.onHeldStill, HOLD_STILL_MS);
     if (!this.job) this.startNewest();
@@ -117,6 +124,7 @@ export class ScrubPreview {
     if (this.layer) this.layer.style.visibility = "hidden";
     this.sharpClipId = null;
     this.shown = null;
+    this.stopStandInTimer();
   }
 
   /** Nothing is wanted any more; the files stay open for the next request. */
@@ -170,7 +178,8 @@ export class ScrubPreview {
 
   private watchLag(job: Job) {
     window.clearTimeout(this.lagTimer);
-    const maxLag = job.isJump ? MAX_JUMP_LAG_MS : MAX_SCRUB_LAG_MS;
+    const { maxLagMs, maxJumpLagMs } = this.timing;
+    const maxLag = job.isJump ? maxJumpLagMs : maxLagMs;
     const check = () => {
       if (this.job !== job) return;
       // Still wanted when the pointer has not moved since: then it only needs more time.
@@ -192,11 +201,13 @@ export class ScrubPreview {
         draw();
         this.sharpClipId = job.target.clipId;
         this.shown = job.target;
+        this.stopStandInTimer();
       }
     } else {
       this.broken.add(job.target.clipId);
       this.onUnreadable?.(job.target.clipId);
     }
+    if (this.latest) this.showQuickPictureWhenDue();
     if (this.latest !== job.target) this.startNewest();
   }
 
@@ -298,6 +309,28 @@ export class ScrubPreview {
     el.removeAttribute("src");
     el.load();
     revokePlayableMediaUrl(url);
+  }
+
+  private stopStandInTimer() {
+    window.clearTimeout(this.standInTimer);
+    this.standInTimer = 0;
+  }
+
+  /** The last picture may stay a while, in the hope that a sharp one comes in time. */
+  private showQuickPictureWhenDue() {
+    const target = this.latest;
+    if (!target || this.sharpClipId === target.clipId) return;
+    const { standInDelayMs } = this.timing;
+    const isAlreadyStandIn = this.shown !== null && this.sharpClipId === null && this.shown.clipId === target.clipId;
+    if (standInDelayMs === 0 || !this.visible || isAlreadyStandIn || this.broken.has(target.clipId)) {
+      this.showQuickPicture(target);
+      return;
+    }
+    if (this.standInTimer || standInDelayMs === Infinity) return;
+    this.standInTimer = window.setTimeout(() => {
+      this.standInTimer = 0;
+      if (this.latest) this.showQuickPicture(this.latest);
+    }, standInDelayMs);
   }
 
   /** Until the sharp picture is there: the nearest filmstrip picture, or else the thumbnail. */

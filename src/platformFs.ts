@@ -482,18 +482,22 @@ export const probeFilmstripDuration = async (sourcePath: string): Promise<number
   return (await invoke<{ durationSec: number }>("filmstrip_probe", { sourcePath })).durationSec;
 };
 
-/** One filmstrip picture, decoded on the processor by the bundled FFmpeg. */
-export const readFilmstripFrame = async (
+/** One filmstrip picture as a JPEG, decoded on the processor by the bundled FFmpeg. */
+export const readFilmstripJpeg = async (
   sourcePath: string,
   timeSec: number,
   width: number,
   threads: number,
   keyframeOnly: boolean,
-): Promise<ImageBitmap> => {
+): Promise<Blob> => {
   const { invoke } = await getTauriCore();
   const bytes = await invoke<ArrayBuffer>("filmstrip_frame", { sourcePath, timeSec, width, threads, keyframeOnly });
-  return await createImageBitmap(new Blob([bytes], { type: "image/jpeg" }));
+  return new Blob([bytes], { type: "image/jpeg" });
 };
+
+export const readFilmstripFrame = async (
+  ...args: Parameters<typeof readFilmstripJpeg>
+): Promise<ImageBitmap> => await createImageBitmap(await readFilmstripJpeg(...args));
 
 export const extractSteamDashThumbnail = async (
   folderPath: string,

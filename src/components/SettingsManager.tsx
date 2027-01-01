@@ -99,6 +99,7 @@ import {
 import AiVisionSettingsModal from "./AiVisionSettingsModal";
 import { RifeExportPanel } from "./RifeExportModal";
 import { FilmstripSettingsCard } from "./FilmstripSettingsCard";
+import { ScrubQualityCard } from "./ScrubQualityCard";
 import { DecoderSwitchSettingsCard } from "./DecoderSwitchSettingsCard";
 import { GpsInferenceSettingsCard } from "./GpsInferenceSettingsCard";
 import { StorageCacheManager } from "./StorageCacheManager";
@@ -710,6 +711,13 @@ const SETTINGS_SEARCH_SECTIONS: SettingsSectionMeta[] = [
     tabLabel: "Engine Options",
     title: "Filmstrip Creation Priority, Start Delay & Buffers",
     keywords: "filmstrip creation priority aggressive balanced passive off while playing auto tune start delay seconds playback buffer idle buffer ahead cpu gpu ffmpeg loading percent",
+  },
+  {
+    id: "eng_scrub_quality",
+    tabId: "engine_options",
+    tabLabel: "Engine Options",
+    title: "Scrub Picture Quality",
+    keywords: "scrub picture quality scrubbing sharp sharpness blurry low resolution preview drag gapless faster",
   },
   {
     id: "eng_search",
@@ -7825,6 +7833,10 @@ export default function SettingsManager({
 
             <SearchableSettingCard sectionId="eng_filmstrip" isSearching={isSettingsSearching} isMatched={matchingSectionIds.has("eng_filmstrip")} onOpenTab={handleSelectSettingsTab}>
               <FilmstripSettingsCard />
+            </SearchableSettingCard>
+
+            <SearchableSettingCard sectionId="eng_scrub_quality" isSearching={isSettingsSearching} isMatched={matchingSectionIds.has("eng_scrub_quality")} onOpenTab={handleSelectSettingsTab}>
+              <ScrubQualityCard />
             </SearchableSettingCard>
 
             {/* V6.02: SEARCH ENGINE & CAR DVR ACTION DETECTION SECTION */}
