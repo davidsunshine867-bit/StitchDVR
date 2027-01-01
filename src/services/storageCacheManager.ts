@@ -547,6 +547,7 @@ export async function runFullStorageAudit(): Promise<StorageAuditSnapshot> {
         rife_temp: "#f97316",
         rife_videos: "#fb923c",
         steam_remux: "#38bdf8",
+        media_thumbs: "#06b6d4",
         youtube_cache: "#ef4444",
         youtube_bin: "#f43f5e",
         subtitle_cache: "#a855f7",
@@ -618,6 +619,7 @@ export async function clearStorageBucket(bucketId: string): Promise<{ deletedCou
     [
       "rife_temp",
       "steam_remux",
+      "media_thumbs",
       "youtube_cache",
       "subtitle_cache",
       "updater_temp",

@@ -30,6 +30,7 @@ mod power;
 mod steam_dash;
 mod startup;
 mod video_repair;
+mod thumb_store;
 mod window_watchdog;
 mod youtube;
 
@@ -8359,21 +8360,26 @@ async fn get_app_storage_overview(
     let (ac_free, ac_total) = get_disk_space_for_path(&app_cache_dir);
     let steam_dir = app_cache_dir.join("steam_dash");
     let (st_bytes, st_files) = count_dir_bytes_and_files(&steam_dir);
-    // Avoid double-counting steam_dash inside app_cache
-    let app_cache_net = ac_bytes.saturating_sub(st_bytes);
-    total_internal_bytes = total_internal_bytes.saturating_add(app_cache_net).saturating_add(st_bytes);
+    // Avoid double-counting steam_dash and the thumbnails inside app_cache
+    let thumbs_dir = thumb_store::store_dir(&app_clone);
+    let (thumb_bytes, thumb_files) = count_dir_bytes_and_files(&thumbs_dir);
+    let app_cache_net = ac_bytes.saturating_sub(st_bytes).saturating_sub(thumb_bytes);
+    total_internal_bytes = total_internal_bytes
+      .saturating_add(app_cache_net)
+      .saturating_add(st_bytes)
+      .saturating_add(thumb_bytes);
 
     buckets.push(DesktopDiskBucketDto {
       id: "app_cache".into(),
       label: "App Cache Root".into(),
       path: normalize_win_path_str(&app_cache_dir),
       bytes: app_cache_net,
-      file_count: ac_files.saturating_sub(st_files),
+      file_count: ac_files.saturating_sub(st_files).saturating_sub(thumb_files),
       clearable: false,
       is_subdir_of_app_cache: false,
       disk_free_bytes: ac_free,
       disk_total_bytes: ac_total,
-      notes: Some("OS-managed desktop cache folder (excludes Steam Remux shown separately).".into()),
+      notes: Some("OS-managed desktop cache folder (excludes Steam Remux and Map Thumbnails, shown separately).".into()),
     });
 
     // 4. Steam Recordings Remux Cache
@@ -8388,6 +8394,20 @@ async fn get_app_storage_overview(
       disk_free_bytes: ac_free,
       disk_total_bytes: ac_total,
       notes: Some("Temporary MP4 copies of Steam recordings and of damaged videos, made by FFmpeg. The originals are untouched.".into()),
+    });
+
+    // Finished map thumbnails
+    buckets.push(DesktopDiskBucketDto {
+      id: "media_thumbs".into(),
+      label: "Map Thumbnails".into(),
+      path: normalize_win_path_str(&thumbs_dir),
+      bytes: thumb_bytes,
+      file_count: thumb_files,
+      clearable: true,
+      is_subdir_of_app_cache: true,
+      disk_free_bytes: ac_free,
+      disk_total_bytes: ac_total,
+      notes: Some("Finished thumbnails of the map, up to 30 GB. The longest unused ones are cleared first. Safe to clear, they are made again when needed.".into()),
     });
 
     // 5. RIFE / LiquidFlow Temp Cache & Rendered RIFE Videos
@@ -8556,6 +8576,11 @@ async fn clear_app_disk_bucket(
           .app_cache_dir()
           .unwrap_or_else(|_| temp_root.join("stitchdvr_cache"));
         let (deleted_files, freed_bytes) = delete_dir_contents_safe(&app_cache_dir.join("steam_dash"));
+        Ok(ClearDiskBucketResult { deleted_files, freed_bytes })
+      }
+      "media_thumbs" => {
+        let (deleted_files, freed_bytes) = delete_dir_contents_safe(&thumb_store::store_dir(&app_clone));
+        thumb_store::forget_usage();
         Ok(ClearDiskBucketResult { deleted_files, freed_bytes })
       }
       "youtube_cache" => {
@@ -8859,6 +8884,9 @@ pub fn run() {
       casting::cast_get_live_mirror_status,
       filmstrip::filmstrip_probe,
       filmstrip::filmstrip_frame,
+      thumb_store::thumb_store_has,
+      thumb_store::thumb_store_read,
+      thumb_store::thumb_store_write,
       exiftool::check_exiftool_sidecar,
       exiftool::write_gps_metadata,
       exiftool::write_date_metadata,

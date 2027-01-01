@@ -12,6 +12,7 @@ import {
   setThumbnailCacheEntry,
   thumbnailCache,
 } from "../utils";
+import { isThumbStored, mayThumbBeStored, readStoredThumb, storeThumb } from "../thumbDiskStore";
 
 import {
   getMediaQualitySettings,
@@ -44,6 +45,12 @@ function getPreviewQualityConfig() {
     nativePhotos: Boolean(s.previewNativePhotos),
     maxCache: Math.max(6, Math.round(s.previewCacheCount || 24)),
   };
+}
+
+/** Thumbnails of another size or quality are stored separately. */
+export function getMapThumbVariant(): string {
+  const { thumbW, jpegQuality } = getThumbQualityConfig();
+  return `map${thumbW}q${Math.round(jpegQuality * 100)}`;
 }
 
 export type MapThumbPriority = "normal" | "high";
@@ -151,81 +158,15 @@ export function focusMapThumbnails(videos: VideoFile[], batchTag: string): void 
   highQueue.splice(0, highQueue.length, ...first, ...rest);
 }
 
-/**
- * Makes the thumbnails of a whole expanded group in the background: first the next cards, then the
- * previous ones, then the rest in order. Waits while a video plays. Returns a function to stop it,
- * and one to call when other cards are shown.
- */
-export function fillMapGroupThumbnails(
-  videos: VideoFile[],
-  batchTag: string,
-  getWindow: () => { start: number; end: number },
-): { stop: () => void; wake: () => void } {
-  const waiting = new Set<string>();
-  // In order, each file is asked for once: in a huge group the oldest pictures leave the memory again
-  let frontier = 0;
-  let isStopped = false;
-  let retryTimer: number | null = null;
+/** True while thumbnails that are on screen still wait for their turn. */
+export const isMapThumbQueueBusy = (): boolean => highQueue.length > 0 || normalQueue.length > 0;
 
-  const isMissing = (video: VideoFile | undefined): video is VideoFile =>
-    Boolean(video?.file) && !waiting.has(video!.id) && !failedIds.has(video!.id) && !getCachedMapThumbUrl(video);
+/** True while a card or pin is already getting this thumbnail. */
+export const isMapThumbRequested = (video: VideoFile): boolean => pendingPromises.has(video.id);
 
-  const pickNext = (): VideoFile | null => {
-    const { start, end } = getWindow();
-    const size = end - start;
-    for (let i = Math.max(0, start); i < Math.min(videos.length, end + size); i++) {
-      if (isMissing(videos[i])) return videos[i];
-    }
-    for (let i = Math.min(videos.length, start) - 1; i >= Math.max(0, start - size); i--) {
-      if (isMissing(videos[i])) return videos[i];
-    }
-    while (frontier < videos.length) {
-      const video = videos[frontier++];
-      if (isMissing(video)) return video;
-    }
-    return null;
-  };
-
-  const retryLater = () => {
-    if (retryTimer !== null || isStopped) return;
-    retryTimer = window.setTimeout(() => {
-      retryTimer = null;
-      wake();
-    }, 700);
-  };
-
-  const wake = () => {
-    while (!isStopped && waiting.size < getThumbQualityConfig().maxConcurrentHigh) {
-      if (ThumbnailPrioritization.isPlaying || isPreviewPlaybackActive() || isBackgroundProcessingPaused()) {
-        retryLater();
-        return;
-      }
-      const video = pickNext();
-      if (!video) return;
-      waiting.add(video.id);
-      void requestMapThumbUrl(video, { allowWhileBackgroundPaused: true, priority: "high", batchTag }).then((url) => {
-        waiting.delete(video.id);
-        if (url || failedIds.has(video.id)) {
-          wake();
-        } else {
-          // Taken off the list for something more urgent
-          frontier = Math.min(frontier, Math.max(0, videos.indexOf(video)));
-          retryLater();
-        }
-      });
-    }
-  };
-
-  wake();
-  return {
-    wake,
-    stop: () => {
-      isStopped = true;
-      if (retryTimer !== null) window.clearTimeout(retryTimer);
-      cancelHighPriorityBatch(batchTag);
-    },
-  };
-}
+/** In memory or on disk, so that it can be shown at once. */
+export const isMapThumbReady = (video: VideoFile): boolean =>
+  getCachedMapThumbUrl(video) !== null || isThumbStored(video, getMapThumbVariant());
 
 function promoteQueuedJob(
   id: string,
@@ -233,6 +174,12 @@ function promoteQueuedJob(
   batchTag?: string,
   front?: boolean,
 ): void {
+  const lookup = lookups.get(id);
+  if (lookup) {
+    if (priority === "high") lookup.priority = "high";
+    if (batchTag) lookup.batchTag = batchTag;
+    if (front) lookup.front = true;
+  }
   const job = queuedJobsById.get(id);
   if (!job) return;
   if (batchTag && priority === "high") {
@@ -258,7 +205,8 @@ function promoteQueuedJob(
 export function getCachedMapThumbUrl(video: VideoFile | null | undefined): string | null {
   if (!video) return null;
   const cached = thumbnailCache.get(video.id);
-  if (cached) return cached;
+  // Other views note a failed file there
+  if (cached && cached !== "error") return cached;
   if (isPhoto(video)) return null;
   const strip = filmstripCache.get(video.id);
   if (strip) return strip;
@@ -266,7 +214,7 @@ export function getCachedMapThumbUrl(video: VideoFile | null | undefined): strin
 }
 
 function drawImageToThumbDataUrl(
-  source: HTMLImageElement | HTMLVideoElement,
+  source: HTMLImageElement | HTMLVideoElement | ImageBitmap,
   srcW: number,
   srcH: number,
 ): string | null {
@@ -323,6 +271,26 @@ function loadPhotoElement(url: string, withCors: boolean, timeoutMs: number): Pr
   });
 }
 
+/** Decodes and shrinks the photo on another thread, so that the map stays smooth. */
+async function drawPhotoInBackground(url: string): Promise<string | null> {
+  try {
+    const response = await fetch(url, { signal: AbortSignal.timeout(6000) });
+    if (!response.ok) return null;
+    const bitmap = await createImageBitmap(await response.blob(), {
+      resizeWidth: Math.round(getThumbQualityConfig().thumbW * 1.25),
+      resizeQuality: "medium",
+    });
+    try {
+      return drawImageToThumbDataUrl(bitmap, bitmap.width, bitmap.height);
+    } finally {
+      bitmap.close();
+    }
+  } catch {
+    // Not every photo can be read this way; the page itself loads the rest
+    return null;
+  }
+}
+
 async function generateThumbFromPhoto(video: VideoFile): Promise<string | null> {
   if (!video.file) return null;
   const url = createPlayableMediaUrl(video.file);
@@ -330,6 +298,8 @@ async function generateThumbFromPhoto(video: VideoFile): Promise<string | null> 
   const isBlob = url.startsWith("blob:") || url.startsWith("data:");
   let keepUrl = false;
   try {
+    const quick = await drawPhotoInBackground(url);
+    if (quick) return quick;
     // First attempt with proper CORS so canvas.toDataURL() can export without tainting
     let img = await loadPhotoElement(url, true, 6000);
     // Some desktop asset protocols reject CORS headers — retry without crossOrigin if needed
@@ -337,15 +307,13 @@ async function generateThumbFromPhoto(video: VideoFile): Promise<string | null> 
       img = await loadPhotoElement(url, false, 6000);
     }
     if (!img) return null;
+    // Decodes in the background; drawing would do it on the spot and hold up the map
+    await img.decode().catch(() => undefined);
     const dataUrl = drawImageToThumbDataUrl(img, img.naturalWidth, img.naturalHeight);
-    if (dataUrl) {
-      setThumbnailCacheEntry(video.id, dataUrl);
-      return dataUrl;
-    }
+    if (dataUrl) return dataUrl;
     // If canvas export is blocked by tainting, return the stable playable URL for non-blob sources
     if (!isBlob) {
       keepUrl = true;
-      setThumbnailCacheEntry(video.id, url);
       return url;
     }
     return null;
@@ -407,6 +375,10 @@ function waitForVideo(
   });
 }
 
+/** The moment whose frame stands for the video. */
+const getPosterTimeSec = (duration: number): number =>
+  duration > 4 ? Math.min(duration * 0.2, 6) : duration > 0.6 ? 0.3 : 0;
+
 /** Loads the video and goes to the frame that stands for it. */
 async function loadPosterFrame(vid: HTMLVideoElement, url: string, metadataTimeoutMs: number): Promise<boolean> {
   const loadedMeta = await waitForVideo(vid, "loadedmetadata", metadataTimeoutMs, () => {
@@ -414,7 +386,7 @@ async function loadPosterFrame(vid: HTMLVideoElement, url: string, metadataTimeo
   });
   if (!loadedMeta || vid.videoWidth <= 0 || vid.videoHeight <= 0) return false;
   const dur = Number.isFinite(vid.duration) && vid.duration > 0 ? vid.duration : 0;
-  const seekSec = dur > 4 ? Math.min(dur * 0.2, 6) : dur > 0.6 ? 0.3 : 0;
+  const seekSec = getPosterTimeSec(dur);
   if (seekSec > 0.05) {
     await waitForVideo(vid, "seeked", 3500, () => {
       vid.currentTime = seekSec;
@@ -439,12 +411,7 @@ async function generateThumbFromVideo(video: VideoFile): Promise<string | null> 
   try {
     if (!(await loadPosterFrame(vid, url, 7000))) return null;
 
-    const dataUrl = drawImageToThumbDataUrl(vid, vid.videoWidth, vid.videoHeight);
-    if (dataUrl) {
-      setThumbnailCacheEntry(video.id, dataUrl);
-      return dataUrl;
-    }
-    return null;
+    return drawImageToThumbDataUrl(vid, vid.videoWidth, vid.videoHeight);
   } finally {
     try {
       vid.pause();
@@ -456,6 +423,101 @@ async function generateThumbFromVideo(video: VideoFile): Promise<string | null> 
     if (isBlob) revokePlayableMediaUrl(url);
   }
 }
+
+/** The same picture made by the bundled FFmpeg on the processor, next to the graphics card. */
+async function generateThumbOnProcessor(video: VideoFile): Promise<string | null> {
+  const sourcePath = video.absolutePath || (video.file as { __tauriPath?: string } | undefined)?.__tauriPath;
+  if (!sourcePath) return null;
+  const { invoke } = await import("@tauri-apps/api/core");
+  const bytes = await invoke<ArrayBuffer>("filmstrip_frame", {
+    sourcePath,
+    timeSec: getPosterTimeSec(video.duration || 0),
+    width: Math.min(640, Math.round(getThumbQualityConfig().thumbW * 1.25)),
+    threads: 1,
+    keyframeOnly: true,
+  });
+  const url = URL.createObjectURL(new Blob([bytes], { type: "image/jpeg" }));
+  try {
+    const img = await loadPhotoElement(url, false, 6000);
+    return img && drawImageToThumbDataUrl(img, img.naturalWidth, img.naturalHeight);
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+const isStorable = (url: string): boolean => url.startsWith("data:");
+
+async function generateThumb(video: VideoFile): Promise<string | null> {
+  const variant = getMapThumbVariant();
+  const url = await (isPhoto(video) ? generateThumbFromPhoto(video) : generateThumbFromVideo(video));
+  if (url && isStorable(url)) storeThumb(video, variant, url);
+  if (url) setThumbnailCacheEntry(video.id, url);
+  return url;
+}
+
+type AheadResult = "done" | "failed" | "retry";
+/** A card that comes on screen meanwhile waits for these instead of making the same picture again. */
+const aheadJobs = new Map<string, Promise<AheadResult>>();
+
+/**
+ * Makes a thumbnail ahead of time, outside the queue of the ones on screen. Returns "retry" when it
+ * had to make way for a video.
+ */
+export function makeMapThumbAhead(
+  video: VideoFile,
+  engine: "cpu" | "gpu",
+  keepInMemory: boolean,
+): Promise<AheadResult> {
+  const job = runAhead(video, engine, keepInMemory).finally(() => aheadJobs.delete(video.id));
+  aheadJobs.set(video.id, job);
+  return job;
+}
+
+async function runAhead(video: VideoFile, engine: "cpu" | "gpu", keepInMemory: boolean): Promise<AheadResult> {
+  const variant = getMapThumbVariant();
+  try {
+    let url: string | null = null;
+    if (isPhoto(video)) url = await generateThumbFromPhoto(video);
+    else if (engine === "cpu") url = await generateThumbOnProcessor(video).catch(() => null);
+    // Also the second try for a file that FFmpeg could not read
+    if (!url && !isPhoto(video)) {
+      if (isPreviewPlaybackActive() || ThumbnailPrioritization.isPlaying) return "retry";
+      url = await generateThumbFromVideo(video);
+    }
+    if (!url) {
+      failedIds.add(video.id);
+      return "failed";
+    }
+    if (isStorable(url)) storeThumb(video, variant, url);
+    if (keepInMemory || lookups.has(video.id) || !isStorable(url)) setThumbnailCacheEntry(video.id, url);
+    return "done";
+  } catch (err) {
+    if (err instanceof CaptureInterrupted) return "retry";
+    failedIds.add(video.id);
+    return "failed";
+  }
+}
+
+/** Reads stored thumbnails into memory. */
+export async function loadStoredMapThumbs(videos: VideoFile[]): Promise<void> {
+  const variant = getMapThumbVariant();
+  await Promise.all(
+    videos.map(async (video) => {
+      if (getCachedMapThumbUrl(video)) return;
+      const url = await readStoredThumb(video, variant);
+      if (url) setThumbnailCacheEntry(video.id, url);
+    }),
+  );
+}
+
+interface ThumbRequest {
+  priority: MapThumbPriority;
+  batchTag?: string;
+  front?: boolean;
+}
+
+/** Requests that wait for the disk or for a picture in progress; they can still become more urgent. */
+const lookups = new Map<string, ThumbRequest>();
 
 export function requestMapThumbUrl(
   video: VideoFile | null | undefined,
@@ -491,9 +553,33 @@ export function requestMapThumbUrl(
     return inflight;
   }
 
+  const request: ThumbRequest = { priority, batchTag: options?.batchTag, front: options?.front };
+  let p: Promise<string | null>;
+  const variant = getMapThumbVariant();
+  const ahead = aheadJobs.get(video.id);
+  if (ahead || mayThumbBeStored(video, variant)) {
+    lookups.set(video.id, request);
+    const found = ahead
+      ? ahead.then(() => getCachedMapThumbUrl(video))
+      : readStoredThumb(video, variant);
+    p = found.then((url) => {
+      lookups.delete(video.id);
+      if (!url) return enqueueThumb(video, request);
+      pendingPromises.delete(video.id);
+      setThumbnailCacheEntry(video.id, url);
+      return url;
+    });
+  } else {
+    p = enqueueThumb(video, request);
+  }
+  pendingPromises.set(video.id, p);
+  return p;
+}
+
+function enqueueThumb(video: VideoFile, { priority, batchTag, front }: ThumbRequest): Promise<string | null> {
   const isPhotoJob = isPhoto(video);
 
-  const p = new Promise<string | null>((resolve) => {
+  return new Promise<string | null>((resolve) => {
     let settled = false;
     const finish = (res: string | null) => {
       if (settled) return;
@@ -506,8 +592,7 @@ export function requestMapThumbUrl(
       activeCount++;
       if (!isPhotoJob) activeVideoCount++;
       let isInterrupted = false;
-      const task = isPhotoJob ? generateThumbFromPhoto(video) : generateThumbFromVideo(video);
-      task
+      generateThumb(video)
         .then((res) => {
           if (!res) failedIds.add(video.id);
           else failedIds.delete(video.id);
@@ -543,7 +628,7 @@ export function requestMapThumbUrl(
       id: video.id,
       isPhotoJob,
       priority,
-      batchTag: options?.batchTag,
+      batchTag,
       run,
       cancel,
     };
@@ -568,7 +653,7 @@ export function requestMapThumbUrl(
             evicted.cancel();
           }
         }
-        if (options?.front) highQueue.unshift(job);
+        if (front) highQueue.unshift(job);
         else highQueue.push(job);
       } else {
         // Evict oldest normal job cleanly if cap exceeded (never touch highQueue!)
@@ -585,9 +670,6 @@ export function requestMapThumbUrl(
       drainQueue();
     }
   });
-
-  pendingPromises.set(video.id, p);
-  return p;
 }
 
 /**

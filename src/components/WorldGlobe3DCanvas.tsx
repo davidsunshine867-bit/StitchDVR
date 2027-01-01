@@ -66,6 +66,8 @@ interface WorldGlobe3DCanvasProps {
   /** Whether a video is among the items, which puts a triangle on the thumbnail. */
   hasClusterVideo?: (clusterKey: string) => boolean;
   cameraTarget?: OfflineMapCameraTarget | null;
+  /** Lets cameraTarget place the globe beside the middle, as Memory Show does. Otherwise it stays centered. */
+  allowOffCenter?: boolean;
   /** Orbit position to start from (restores the previous view) */
   initialOrbit?: GlobeOrbitSnapshot | null;
   /** Reports the orbit position when the globe is closed */
@@ -703,6 +705,7 @@ const WorldGlobe3DCanvas: React.FC<WorldGlobe3DCanvasProps> = ({
   onPlayGroup,
   hasClusterVideo,
   cameraTarget,
+  allowOffCenter = false,
   initialOrbit = null,
   onOrbitSave,
   pinDisplayMode,
@@ -1428,12 +1431,27 @@ const WorldGlobe3DCanvas: React.FC<WorldGlobe3DCanvasProps> = ({
     refs.requestRender();
   }, [activePulseCoords]);
 
+  // Back to the middle when Memory Show ends, also while a GPS search still marks a place
+  const allowOffCenterRef = useRef(allowOffCenter);
+  allowOffCenterRef.current = allowOffCenter;
+  useEffect(() => {
+    if (allowOffCenter) return;
+    viewFocusFracRef.current = { x: 0.5, y: 0.5 };
+    const refs = sceneRefs.current;
+    if (!refs) return;
+    refs.camera.clearViewOffset();
+    refs.camera.updateProjectionMatrix();
+    refs.requestRender();
+  }, [allowOffCenter]);
+
   // External camera fly-to target
   useEffect(() => {
     if (!cameraTarget || cameraTarget.seq === lastCameraSeqRef.current) return;
     lastCameraSeqRef.current = cameraTarget.seq;
-    const fx = cameraTarget.focusXFrac ?? 0.5;
-    const fy = cameraTarget.focusYFrac ?? 0.5;
+    // A new globe gets the last target again, which can be left over from Memory Show or the 2D map
+    const offCenter = allowOffCenterRef.current;
+    const fx = (offCenter && cameraTarget.focusXFrac) || 0.5;
+    const fy = (offCenter && cameraTarget.focusYFrac) || 0.5;
     viewFocusFracRef.current = { x: fx, y: fy };
     const refs = sceneRefs.current;
     const el = containerRef.current;

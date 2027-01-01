@@ -32,7 +32,6 @@ import {
   HighResMapPreviewEntry,
   getCachedHighResMapPreview,
   getCachedMapThumbUrl,
-  fillMapGroupThumbnails,
   focusMapThumbnails,
   cancelHighPriorityBatch,
   requestHighResMapPreview,
@@ -57,6 +56,7 @@ import {
   type PreviewPlayers,
 } from "./mapPreviewPlayback";
 import { useMapAnimateSettings } from "./mapAnimateSettings";
+import { setOpenGroup, wakeMapThumbWarmup } from "./mapThumbWarmup";
 import { useGroupTour } from "./mapGroupTour";
 import { AutoTourControl, GroupCyclePanel, getCyclePanelRect } from "./MapGroupTourControls";
 import { useMediaQualitySettings } from "./mediaQualitySettings";
@@ -1075,7 +1075,7 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
 
   const batchTag = fanout ? `group:${fanout.clusterKey}` : "";
 
-  // The cards on screen first, then the rest of the group while the tour runs
+  // The cards on screen first, then the rest of the group
   useEffect(() => {
     if (cards.length > 0) focusMapThumbnails(cards.map((c) => c.item.video), batchTag);
   }, [cards, batchTag]);
@@ -1086,18 +1086,11 @@ export const MapGroupFanoutOverlay: React.FC<MapGroupFanoutOverlayProps> = ({
   const groupVideos = useMemo(() => fanout?.items.map((it) => it.video) ?? [], [fanout]);
   const tourWindowRef = useRef({ start: 0, end: 0 });
   tourWindowRef.current = { start: tourState.end - tourState.indices.length, end: tourState.end };
-  const fillRef = useRef<ReturnType<typeof fillMapGroupThumbnails> | null>(null);
   useEffect(() => {
-    if (!isCycling) return;
-    const fill = fillMapGroupThumbnails(groupVideos, `${batchTag}:rest`, () => tourWindowRef.current);
-    fillRef.current = fill;
-    return () => {
-      fillRef.current = null;
-      fill.stop();
-    };
-  }, [isCycling, groupVideos, batchTag]);
+    if (groupVideos.length > 0) return setOpenGroup(groupVideos, () => tourWindowRef.current);
+  }, [groupVideos]);
   useEffect(() => {
-    fillRef.current?.wake();
+    wakeMapThumbWarmup();
   }, [tourState.end]);
 
   // Pre-warm mega-preview image (instant cached thumb + high-res upgrade) + optional auto-play video stream

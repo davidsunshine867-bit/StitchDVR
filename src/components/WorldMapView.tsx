@@ -157,6 +157,7 @@ import {
   MapFanoutState,
   MapGroupFanoutOverlay,
 } from "./MapGroupFanoutOverlay";
+import { startMapViewWarmup } from "./mapThumbWarmup";
 import { MapPreviewOverlay } from "./MapPreviewSurfaces";
 import { setGroupLoop, useGroupLoop, type MapGroup } from "./mapGroupPlayback";
 import { getMapThumbScale } from "./mapThumbScale";
@@ -2517,6 +2518,25 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
     },
     [clusterMap],
   );
+
+  // All thumbnails in view are made ahead of time, so that opening a group or its next page is instant
+  const clusterMapRef = useRef(clusterMap);
+  clusterMapRef.current = clusterMap;
+  const isWarmupOn = pinDisplayMode === "thumbnails" && !screensaverActive;
+  useEffect(() => {
+    if (!isWarmupOn) return;
+    return startMapViewWarmup(() => {
+      const entries = visibleThumbsGetterRef.current?.()?.items;
+      if (!entries || entries.length === 0) return null;
+      return {
+        signature: entries.map((e) => `${e.members.map((m) => m.key).join("|")}:${e.itemCount}`).join(";"),
+        getGroups: () =>
+          entries.map((e) =>
+            e.members.flatMap((m) => clusterMapRef.current.get(m.key)?.items.map((p) => p.video) ?? []),
+          ),
+      };
+    });
+  }, [isWarmupOn]);
 
   // Open expanded view for the visible thumbnail at tour index `idx`
   const openAnimateTourGroup = useCallback(
@@ -5303,6 +5323,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
             onPlayGroup={handlePlayThumbnail}
             hasClusterVideo={hasClusterVideo}
                 cameraTarget={cameraTarget}
+                allowOffCenter={screensaverActive}
                 initialOrbit={savedMapSession.globeOrbit}
                 onOrbitSave={(orbit) => {
                   savedMapSession.globeOrbit = orbit;
