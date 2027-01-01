@@ -2157,7 +2157,7 @@ export const DateTimeHudOverlay: React.FC<DateTimeHudOverlayProps> = ({
               {/* Scrollable Container for short monitors */}
               <div className="space-y-3 max-h-[min(480px,58vh)] overflow-y-auto pr-1.5 clock-menu-scrollbar">
                 {/* Watch & Clock Design Style Dropdown */}
-                <div ref={styleDropdownWrapperRef} className="relative">
+                <div ref={styleDropdownWrapperRef} data-takes-keys={isStyleCycleActive || undefined} className="relative">
                   <div className="flex items-center justify-between mb-1">
                     <span className="text-zinc-400 text-[10px] font-bold uppercase tracking-wider">
                       {isLocation ? "Text Design Style:" : "Watch & Clock Design Style:"}

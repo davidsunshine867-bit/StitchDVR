@@ -1,5 +1,5 @@
 import React, { memo, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import { type BaseStrip, type DetailBar, type DetailTile, pickTilePicture, useDetailFrames } from "../detailFrames";
+import { type BaseStrip, type DetailBar, type DetailTile, getStoredStrip, pickTilePicture, useDetailFrames } from "../detailFrames";
 import { filmstripMetaByUrl } from "../utils";
 import { computeAspectLockedTileLayout } from "./AspectLockedFilmstrip";
 
@@ -46,11 +46,12 @@ const useImageAspect = (url: string | null | undefined): number | undefined => {
 
 /** A filmstrip in which every place gets a picture of its own moment, as many as fit the width. */
 export const DetailFilmstrip = memo<DetailFilmstripProps>(
-  ({ file, fromSec, toSec, bar, fromPos, toPos, filmstripUrl, thumbnailUrl, preferredTileWidth, tileCount }) => {
+  ({ file, fromSec, toSec, bar, fromPos, toPos, filmstripUrl: loadedStripUrl, thumbnailUrl, preferredTileWidth, tileCount }) => {
     const id = useId();
     const hostRef = useRef<HTMLDivElement>(null);
     const [box, setBox] = useState({ w: 0, h: 0 });
     useDetailFrames(file);
+    const filmstripUrl = loadedStripUrl || getStoredStrip(file);
 
     useLayoutEffect(() => {
       const el = hostRef.current;

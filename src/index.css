@@ -147,6 +147,31 @@
   }
 }
 
+/* The hot key that was just pressed, in the hints box */
+@keyframes hotkeyRowUsed {
+  0% { background-color: rgba(56, 189, 248, 0.55); }
+  100% { background-color: rgba(56, 189, 248, 0.14); }
+}
+@keyframes hotkeyCapUsed {
+  0% { transform: translateY(3px) scale(0.86); }
+  35% { transform: translateY(-3px) scale(1.28); }
+  65% { transform: translateY(0) scale(0.96); }
+  100% { transform: none; }
+}
+.hotkey-used {
+  background-color: rgba(56, 189, 248, 0.14);
+  box-shadow: inset 0 0 0 1px rgba(56, 189, 248, 0.6);
+  animation: hotkeyRowUsed 900ms ease-out;
+}
+.hotkey-used kbd {
+  border-color: rgb(56, 189, 248);
+  color: white;
+  animation: hotkeyCapUsed 450ms ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .hotkey-used, .hotkey-used kbd { animation: none; }
+}
+
 @layer utilities {
   @keyframes pop-animation {
     0% { transform: scale(0.8); opacity: 0; }

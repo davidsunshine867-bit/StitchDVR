@@ -180,6 +180,7 @@ import {
   doesVideoMatchCompiledEntries,
   collectMatchedAlbumEntriesForVideo,
   clearAllBackgroundMediaQueuesAndCaches,
+  hasMapThumbWork,
   getMobileFiles,
   setThumbnailCacheEntry,
   SCRUB_THUMB_WIDTH_EVENT,
@@ -475,6 +476,7 @@ import { openPanelPopup, type PanelPopupHandle } from "./multiscreen/panelPopup"
 import { setPanelWindowFullscreen } from "./multiscreen/panelWindowControls";
 import { LayoutManagerModal } from "./components/multiscreen/LayoutManagerModal";
 import { UndockableView } from "./components/multiscreen/UndockableView";
+import { HotkeyHints } from "./components/HotkeyHints";
 import { ScreensMenu } from "./components/multiscreen/ScreensMenu";
 
 interface UndockPanelOptions {
@@ -2923,6 +2925,7 @@ export default function App() {
       if (
         isUiBusy() ||
         ThumbnailPrioritization.isScrubbing ||
+        hasMapThumbWork() ||
         viewModeRef.current === "settings" ||
         (viewModeRef.current === "albums" && ThumbnailPrioritization.albumViewThumbPriorityActive)
       ) {
@@ -15053,6 +15056,8 @@ export default function App() {
           onApply={applyDatesTaken}
         />
       )}
+
+      <HotkeyHints />
 
       {(["sessions", "favorites", "flags", "bookmarks"] as const).map((id) => {
         const popup = popups[id];

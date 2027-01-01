@@ -15,6 +15,7 @@ import {
   getFilmstripSettings,
 } from './filmstripSettings';
 import { getMediaQualitySettings } from './components/mediaQualitySettings';
+import { getFileStoreKey, readPicture, storePicture } from './thumbDiskStore';
 
 export const safeSessionStorage = {
   getItem: (key: string): string | null => {
@@ -597,6 +598,15 @@ export const setMapWorkBusy = (busy: boolean, fallbackMs: number = 1200) => {
     }
   }
 };
+
+let mapThumbWorkUntil = 0;
+/** Said again and again while the map is on screen and still has thumbnails to make. */
+export const noteMapThumbWork = (isLeft: boolean): void => {
+  mapThumbWorkUntil = isLeft ? performance.now() + 2500 : 0;
+};
+/** True while thumbnails for the map on screen go before those of the player, Cinema and Albums. */
+export const hasMapThumbWork = (): boolean =>
+  performance.now() < mapThumbWorkUntil && !ThumbnailPrioritization.isPlaying;
 
 export const isMapWorkBusy = (): boolean => {
   if (mapWorkBusyCount <= 0) return false;
@@ -1655,6 +1665,8 @@ let activePhotoThumbDecoders = 0;
 const forcedThumbQueue: QueuedThumbTask[] = [];
 let forcedThumbsRunning = 0;
 let slowForcedThumbs = 0;
+/** Forced thumbnails that are being looked for on the disk. */
+let forcedThumbLookups = 0;
 const SLOW_FORCED_THUMB_MS = 4000;
 const hasForcedThumbWork = (): boolean => forcedThumbsRunning > 0 || forcedThumbQueue.length > 0;
 
@@ -2073,7 +2085,7 @@ const getForcedThumbWorkers = (): number => {
 
 /** How many more forced thumbnails to hand in, with `spare` of them waiting for a free worker. */
 export const getForcedThumbRoom = (spare: number): number =>
-  Math.max(0, getForcedThumbWorkers() + spare - forcedThumbsRunning - forcedThumbQueue.length);
+  Math.max(0, getForcedThumbWorkers() + spare - forcedThumbsRunning - forcedThumbQueue.length - forcedThumbLookups);
 
 /**
  * Thumbnails the mouse asked for on the Gapless bar. The user prefers them over perfectly smooth
@@ -2144,7 +2156,7 @@ export const getDetailFrameWorkers = (isForMouse: boolean): { cpu: number; gpu: 
     return isForcedThumbOnGpu() ? { cpu: 0, gpu: 1 } : { cpu: room, gpu: hasFreeGpu ? 1 : 0 };
   }
   // Every clip gets its first thumbnail before any clip gets more
-  if (hasForcedThumbWork() || hasVisibleThumbWork()) return none;
+  if (hasForcedThumbWork() || hasVisibleThumbWork() || hasMapThumbWork()) return none;
   if (ThumbnailPrioritization.isPlaying) return canMakeVisibleThumbsWhilePlaying() ? { cpu: 1, gpu: 0 } : none;
 
   const idleCfg = getThumbIdleConfig();
@@ -2254,8 +2266,8 @@ export const pumpVideoThumbQueue = () => {
       }
     }
 
-    if (bestWeight >= 1 && uiBusy) {
-      scheduleVideoThumbPump(220);
+    if (bestWeight >= 1 && (uiBusy || hasMapThumbWork())) {
+      scheduleVideoThumbPump(uiBusy ? 220 : 500);
       break;
     }
     // Strictly cap background decoders to 1 and block during active playback or busy UI
@@ -2390,6 +2402,10 @@ const pumpPhotoThumbQueue = () => {
       }
     }
 
+    if (bestWeight >= 1 && hasMapThumbWork()) {
+      schedulePhotoThumbPump(500);
+      break;
+    }
     if (!isPlaying && bestWeight === 1 && mouseMoving && idleCfg.pauseVisibleDuringMouseMove) {
       schedulePhotoThumbPump(Math.max(40, getMouseIdleRemainingMs(idleCfg.mouseIdleDelayMs) + 15));
       break;
@@ -2443,15 +2459,44 @@ const dropOlderHoverPreviews = (newKey: string): void => {
   }
 };
 
-export const generateThumb = (
+/** Goes up when an album is closed, so that what was asked for before is not made any more. */
+let mediaGeneration = 0;
+
+/** A thumbnail from the disk, or a new one, which is then kept there. */
+export const generateThumb = async (
   file?: File | null,
   stage: number = 2,
   seekTimeSeconds?: number,
   priorityTier: ThumbPriorityTier = 'background',
   onActiveStart?: () => void
 ): Promise<string> => {
-  if (!file) return Promise.reject("No file");
+  if (!file) throw "No file";
+  // Hover previews are of any moment the mouse happens to be at: not worth keeping
+  const { width, quality } = getStageThumbDimensions(stage, 16, 9);
+  const seekKey = seekTimeSeconds !== undefined ? seekTimeSeconds.toFixed(2) : "auto";
+  const storeKey =
+    priorityTier === 'immediate' ? null : getFileStoreKey(file, `thumb|${stage}|${seekKey}|${width}|${quality}`);
+  if (!storeKey) return makeThumb(file, stage, seekTimeSeconds, priorityTier, onActiveStart);
 
+  const startedGeneration = mediaGeneration;
+  if (priorityTier === 'forced') forcedThumbLookups++;
+  const stored = await readPicture(storeKey).finally(() => {
+    if (priorityTier === 'forced') forcedThumbLookups--;
+  });
+  if (stored) return stored.url;
+  if (mediaGeneration !== startedGeneration) return '';
+  const url = await makeThumb(file, stage, seekTimeSeconds, priorityTier, onActiveStart);
+  if (url) storePicture(storeKey, url, {});
+  return url;
+};
+
+const makeThumb = (
+  file: File,
+  stage: number,
+  seekTimeSeconds: number | undefined,
+  priorityTier: ThumbPriorityTier,
+  onActiveStart?: () => void
+): Promise<string> => {
   const seekKey = seekTimeSeconds !== undefined ? seekTimeSeconds.toFixed(2) : "auto";
   const dedupeKey = `${file.name}_${file.size}_${file.lastModified}_s${stage}_${seekKey}`;
 
@@ -2824,6 +2869,8 @@ const getFilmstripWait = (kind: FilmstripKind): FilmstripWait | null => {
   if (kind !== "active" && !ThumbnailPrioritization.isPlaying && visibleThumbsRunning > immediateThumbsRunning) {
     return { reason: "busy", ms: 250 };
   }
+  // The "other" ones can be on the map itself
+  if (kind !== "other" && hasMapThumbWork()) return { reason: "busy", ms: 500 };
   if (kind === "other") {
     return shouldPauseNonActiveFilmstrips() ? { reason: "busy", ms: getNonActiveFilmstripWaitMs() } : null;
   }
@@ -2925,6 +2972,9 @@ const buildFilmstrip = async (running: FilmstripQueueItem, engine: FilmstripWork
   if (url) {
     preemptedFilmstripKeys.delete(fileKey);
     invalidateThumbnailCount();
+    const storeKey = getFilmstripStoreKey(file);
+    const meta = filmstripMetaByUrl.get(url);
+    if (storeKey && meta) storePicture(storeKey, url, meta);
   }
   if (
     !url &&
@@ -3150,6 +3200,8 @@ export const clearAllBackgroundMediaQueuesAndCaches = (options?: { clearCaches?:
 
   videoThumbInFlight.clear();
   filmstripInFlightPromises.clear();
+  filmstripLookups.clear();
+  mediaGeneration++;
   filmstripWork.clear();
   preemptedFilmstripKeys.clear();
 
@@ -3215,7 +3267,7 @@ export const generateFilmstrip = (
     // Promote existing queued item if newly elevated to active video priority
     const running = getRunningFilmstrip(fileKey);
     if (isWanted && running) running.isWanted = isWanted;
-    const queuedItem = filmstripQueue.find((q) => q.fileKey === fileKey);
+    const queuedItem = filmstripQueue.find((q) => q.fileKey === fileKey) ?? filmstripLookups.get(fileKey);
     if (queuedItem) {
       if (isWanted) queuedItem.isWanted = isWanted;
       queuedItem.frames = Math.max(queuedItem.frames, frames);
@@ -3241,15 +3293,55 @@ export const generateFilmstrip = (
       onActiveStart,
       reportError,
     };
-    if (highPrio) {
-      filmstripQueue.unshift(item);
-    } else {
-      filmstripQueue.push(item);
+    const enqueue = () => {
+      if (item.isHighPriority) filmstripQueue.unshift(item);
+      else filmstripQueue.push(item);
+      processFilmstripQueue();
+    };
+    if (!getFilmstripStoreKey(file)) {
+      enqueue();
+      return;
     }
-    processFilmstripQueue();
+    filmstripLookups.set(fileKey, item);
+    void readStoredFilmstrip(file, frames).then((url) => {
+      const isStillWanted = filmstripLookups.get(fileKey) === item;
+      if (isStillWanted) filmstripLookups.delete(fileKey);
+      if (isStillWanted && !url) {
+        enqueue();
+        return;
+      }
+      if (isStillWanted) filmstripInFlightPromises.delete(fileKey);
+      // The album was closed meanwhile: that is no failure of the file
+      else if (!url) preemptedFilmstripKeys.add(fileKey);
+      resolve(url);
+    });
   });
   filmstripInFlightPromises.set(fileKey, p);
   return p;
+};
+
+/** Filmstrips that are being looked for on the disk, before they go into the queue. */
+const filmstripLookups = new Map<string, FilmstripQueueItem>();
+/** As many pictures as any view needs; the scrub bars add their own on top. */
+const ENOUGH_STORED_FRAMES = 8;
+
+const getFilmstripStoreKey = (file: File): string | null => {
+  if (isPhoto(file)) return null;
+  const { thumbStageScale, thumbJpegQuality } = getMediaQualitySettings();
+  return getFileStoreKey(file, `strip|${thumbStageScale}|${thumbJpegQuality}`);
+};
+
+/** A filmstrip that was made before, or '' when there is none with enough pictures. */
+export const readStoredFilmstrip = async (file: File, requestedFrames: number = ENOUGH_STORED_FRAMES): Promise<string> => {
+  const key = getFilmstripStoreKey(file);
+  const stored = key && (await readPicture<FilmstripMeta>(key));
+  if (!stored || !(stored.note.frames > 0)) return '';
+  const { frames, durationSec } = stored.note;
+  const needed = durationSec ? getFilmstripFrameCount(durationSec, requestedFrames) : 1;
+  if (frames < Math.min(ENOUGH_STORED_FRAMES, needed)) return '';
+  filmstripMetaCache.set(getFileDedupeKey(file), stored.note);
+  filmstripMetaByUrl.set(stored.url, stored.note);
+  return stored.url;
 };
 
 interface FilmstripWork {

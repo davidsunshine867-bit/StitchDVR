@@ -80,8 +80,8 @@ const DISK_BUCKETS: Record<string, BucketInfo> = {
     safety: "kept",
   },
   media_thumbs: {
-    label: "Map thumbnails",
-    description: "Finished pictures for the map. The ones not looked at for the longest time go first at the limit.",
+    label: "Thumbnails, filmstrips and scrub bar pictures",
+    description: "Finished pictures for the map, the player, Cinema and Albums. The ones not looked at for the longest time go first at the limit.",
     group: "cache",
     safety: "safe",
   },

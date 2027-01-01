@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ThumbnailPrioritization,
+  hasMapThumbWork,
   isBackgroundProcessingPaused,
   isMouseMoving,
   isPlaybackSettling,
@@ -11,7 +12,7 @@ import {
 /**
  * Gets Albums, then Cinema, then the Map ready while nothing else happens, as if they had been
  * opened before. Playback always goes first: preparing stops as soon as something plays, and goes
- * on later.
+ * on later. Thumbnails for a map that is on screen go first as well.
  */
 
 type KeptView = "albums" | "cinema";
@@ -37,7 +38,7 @@ const isPlaybackBusy = (): boolean =>
   isBackgroundProcessingPaused();
 
 const isIdle = (): boolean =>
-  !isPlaybackBusy() && !isUiBusy() && !isViewTransitionBusy() && !isMouseMoving(1500);
+  !isPlaybackBusy() && !hasMapThumbWork() && !isUiBusy() && !isViewTransitionBusy() && !isMouseMoving(1500);
 
 const hasRoom = (): boolean => {
   const memory = (performance as any).memory;

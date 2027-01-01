@@ -1,20 +1,25 @@
 import { useSyncExternalStore } from "react";
 import { readFilmstripJpeg } from "./platformFs";
 import { openMediaUrl } from "./scrubPreview";
+import { getFileStoreKey, onStoreForgotten, readStoredBytes, storeBytes } from "./thumbDiskStore";
 import {
   applyMediaCorsForUrl,
+  filmstripMetaByUrl,
   getDetailFrameWorkers,
   getFileDedupeKey,
   getFilmstripSourcePath,
   isPhoto,
   noteDetailFrame,
   onClearMediaCaches,
+  readStoredFilmstrip,
+  ThumbnailPrioritization,
   revokePlayableMediaUrl,
 } from "./utils";
 
 /**
  * Extra pictures for the scrub bars, so that every place shows its own moment of the video. They are
- * kept per file and by time: after zooming or resizing, only what is missing is made.
+ * kept per file and by time: after zooming or resizing, only what is missing is made. They are also
+ * kept on the disk, with a list per file of the moments that are there.
  */
 
 const FRAME_WIDTH = 280;
@@ -55,6 +60,12 @@ interface FileFrames {
   cpuFailures: number;
   usedAt: number;
   version: number;
+  /** Sorted moments of the pictures on the disk. Null until the list was read. */
+  storedSecs: number[] | null;
+  isReadingList: boolean;
+  /** The filmstrip from the disk: an address, "" when there is none, null until it was looked for. */
+  storedStrip: string | null;
+  isReadingStrip: boolean;
 }
 
 const store = new Map<string, FileFrames>();
@@ -63,7 +74,19 @@ let frameTotal = 0;
 const getEntry = (key: string): FileFrames => {
   let entry = store.get(key);
   if (!entry) {
-    entry = { secs: [], urls: [], failedSecs: [], failuresInARow: 0, cpuFailures: 0, usedAt: 0, version: 0 };
+    entry = {
+      secs: [],
+      urls: [],
+      failedSecs: [],
+      failuresInARow: 0,
+      cpuFailures: 0,
+      usedAt: 0,
+      version: 0,
+      storedSecs: null,
+      isReadingList: false,
+      storedStrip: null,
+      isReadingStrip: false,
+    };
     store.set(key, entry);
   }
   return entry;
@@ -264,13 +287,161 @@ const addFrame = (key: string, sec: number, jpeg: Blob) => {
   notify(key);
 };
 
+// --- Keeping on the disk ---
+
+const getListKey = (file: File): string | null => getFileStoreKey(file, `detail-list|${FRAME_WIDTH}`);
+const getFrameKey = (file: File, sec: number): string | null =>
+  getFileStoreKey(file, `detail|${FRAME_WIDTH}|${sec.toFixed(3)}`);
+
+const LIST_WRITE_DELAY_MS = 1500;
+const MAX_READS = 24;
+const MAX_READS_WHILE_PLAYING = 6;
+const unwrittenLists = new Map<string, File>();
+let listTimer: ReturnType<typeof setTimeout> | null = null;
+
+const writeListSoon = (key: string, file: File) => {
+  unwrittenLists.set(key, file);
+  listTimer ??= setTimeout(() => {
+    listTimer = null;
+    unwrittenLists.forEach((f, k) => {
+      const listKey = getListKey(f);
+      const secs = store.get(k)?.storedSecs;
+      if (listKey && secs) storeBytes(listKey, new TextEncoder().encode(JSON.stringify(secs)));
+    });
+    unwrittenLists.clear();
+  }, LIST_WRITE_DELAY_MS);
+};
+
+const storeFrame = async (key: string, file: File, sec: number, jpeg: Blob) => {
+  const frameKey = getFrameKey(file, sec);
+  if (!frameKey) return;
+  const bytes = new Uint8Array(await jpeg.arrayBuffer());
+  const { storedSecs } = getEntry(key);
+  // Without the list nobody would find the picture again
+  if (!storedSecs) return;
+  const rounded = Number(sec.toFixed(3));
+  storeBytes(frameKey, bytes);
+  const at = insertionIndex(storedSecs, rounded);
+  if (storedSecs[at] === rounded) return;
+  storedSecs.splice(at, 0, rounded);
+  writeListSoon(key, file);
+};
+
+const readList = async (key: string, file: File) => {
+  const entry = getEntry(key);
+  if (entry.isReadingList) return;
+  entry.isReadingList = true;
+  const listKey = getListKey(file);
+  let secs: number[] = [];
+  try {
+    const bytes = listKey && (await readStoredBytes(listKey));
+    const list: unknown = bytes ? JSON.parse(new TextDecoder().decode(bytes)) : [];
+    if (Array.isArray(list)) secs = list.filter((sec) => Number.isFinite(sec)).sort((a, b) => a - b);
+  } catch {
+    // A broken list is written anew
+  }
+  entry.storedSecs = secs;
+  entry.isReadingList = false;
+  wakeDetailFrames(0);
+};
+
+const readStrip = async (key: string, file: File) => {
+  const entry = getEntry(key);
+  if (entry.isReadingStrip) return;
+  entry.isReadingStrip = true;
+  const startedGeneration = generation;
+  const url = await readStoredFilmstrip(file).catch(() => "");
+  entry.isReadingStrip = false;
+  if (generation === startedGeneration) {
+    // One with a single picture is no help here
+    entry.storedStrip = (filmstripMetaByUrl.get(url)?.frames ?? 0) > 1 ? url : "";
+    if (entry.storedStrip) notify(key);
+  }
+  wakeDetailFrames(0);
+};
+
+/** The filmstrip that was found on the disk, for clips whose own one is not loaded. */
+export const getStoredStrip = (file: File): string | null => store.get(getFileDedupeKey(file))?.storedStrip || null;
+
+const findStoredSec = (entry: FileFrames, tile: DetailTile): number | null => {
+  const at = entry.storedSecs ? nearestIndex(entry.storedSecs, middleOf(tile)) : -1;
+  return at >= 0 && isOwnMoment(tile, entry.storedSecs![at]) ? entry.storedSecs![at] : null;
+};
+
+/** True while the disk may have a picture for this place, so that it isn't made a second time. */
+const mayComeFromDisk = (tile: DetailTile): boolean => {
+  const entry = getEntry(getFileDedupeKey(tile.file));
+  if (!entry.storedSecs || findStoredSec(entry, tile) !== null) return true;
+  // Also until the bar shows the filmstrip that was found
+  return !tile.base && (entry.storedStrip === null || filmstripMetaByUrl.has(entry.storedStrip));
+};
+
+let isReadingFrames = false;
+
+/** Gets what the bars on screen need from the disk: a few pictures at a time, nearest first. */
+const readFromDisk = (shown: DetailBar[]) => {
+  const wanted = new Map<string, { key: string; file: File; sec: number }>();
+  const limit = ThumbnailPrioritization.isPlaying ? MAX_READS_WHILE_PLAYING : MAX_READS;
+  for (const bar of shown) {
+    const missing = bar.tiles.filter(isMissing);
+    for (const tile of byDistance(missing, bar.mousePos ?? bar.getPlayheadPos())) {
+      const key = getFileDedupeKey(tile.file);
+      const entry = getEntry(key);
+      if (!entry.storedSecs) {
+        void readList(key, tile.file);
+        continue;
+      }
+      const sec = findStoredSec(entry, tile);
+      if (sec !== null) {
+        if (wanted.size < limit) wanted.set(`${key}|${sec}`, { key, file: tile.file, sec });
+      } else if (!tile.base && entry.storedStrip === null) {
+        void readStrip(key, tile.file);
+      }
+    }
+  }
+  if (isReadingFrames || wanted.size === 0) return;
+  isReadingFrames = true;
+  const startedGeneration = generation;
+  const reads = [...wanted.values()].map(async ({ key, file, sec }) => {
+    const frameKey = getFrameKey(file, sec);
+    const bytes = frameKey && (await readStoredBytes(frameKey));
+    if (bytes) {
+      if (generation === startedGeneration) addFrame(key, sec, new Blob([bytes.slice()], { type: "image/jpeg" }));
+      return;
+    }
+    // Removed to make room for others: it is made again
+    const { storedSecs } = getEntry(key);
+    const at = storedSecs?.indexOf(sec) ?? -1;
+    if (at < 0) return;
+    storedSecs!.splice(at, 1);
+    writeListSoon(key, file);
+  });
+  void Promise.allSettled(reads).then(() => {
+    isReadingFrames = false;
+    wakeDetailFrames(ThumbnailPrioritization.isPlaying ? 100 : 0);
+  });
+};
+
+onStoreForgotten(() => {
+  for (const entry of store.values()) Object.assign(entry, { storedSecs: null, storedStrip: null });
+  unwrittenLists.clear();
+  wakeDetailFrames();
+});
+
 let generation = 0;
 
 onClearMediaCaches(() => {
   generation++;
   for (const [key, entry] of store) {
     entry.urls.forEach((url) => URL.revokeObjectURL(url));
-    Object.assign(entry, { secs: [], urls: [], failedSecs: [], failuresInARow: 0, cpuFailures: 0 });
+    Object.assign(entry, {
+      secs: [],
+      urls: [],
+      failedSecs: [],
+      failuresInARow: 0,
+      cpuFailures: 0,
+      storedStrip: null,
+    });
     notify(key);
   }
   frameTotal = 0;
@@ -384,7 +555,9 @@ const byDistance = (tiles: DetailTile[], pos: number): DetailTile[] =>
     .sort((a, b) => a.distance - b.distance)
     .map(({ tile }) => tile);
 
-const findMissing = (bar: DetailBar): DetailTile[] => bar.tiles.filter((tile) => isMissing(tile) && !isInWork(tile));
+const canBeMade = (tile: DetailTile): boolean => isMissing(tile) && !isInWork(tile) && !mayComeFromDisk(tile);
+
+const findMissing = (bar: DetailBar): DetailTile[] => bar.tiles.filter(canBeMade);
 
 /** What the mouse asked for: first the place under it, then the rest of a bar that is being filled. */
 const getMouseTiles = (shown: DetailBar[]): DetailTile[] => {
@@ -392,7 +565,7 @@ const getMouseTiles = (shown: DetailBar[]): DetailTile[] => {
   for (const bar of shown) {
     if (!bar.isFilling && bar.mousePos === null) continue;
     const underMouse = bar.mousePos === null ? [] : byDistance(bar.tiles, bar.mousePos).slice(0, 1);
-    wanted.push(...underMouse.filter((tile) => isMissing(tile) && !isInWork(tile)));
+    wanted.push(...underMouse.filter(canBeMade));
     if (bar.isFilling) wanted.push(...byDistance(findMissing(bar), bar.lastMousePos));
   }
   return wanted;
@@ -416,6 +589,7 @@ const run = async (job: Job, isForMouse: boolean) => {
           )
         : await grabber.grab(tile.file, sec);
     if (generation === startedGeneration) addFrame(key, sec, jpeg);
+    void storeFrame(key, tile.file, sec, jpeg).catch(() => {});
     if (engine === "cpu") getEntry(key).cpuFailures = 0;
   } catch {
     const entry = getEntry(key);
@@ -433,6 +607,7 @@ const run = async (job: Job, isForMouse: boolean) => {
 
 const work = () => {
   const shown = [...bars].filter((bar) => bar.isShown);
+  readFromDisk(shown);
   const mouseTiles = getMouseTiles(shown);
   const isForMouse = mouseTiles.length > 0;
   const tiles = isForMouse ? mouseTiles : shown.flatMap((bar) => byDistance(findMissing(bar), bar.getPlayheadPos()));

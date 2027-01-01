@@ -215,6 +215,8 @@ export const createNativeFileProxy = (entry: NativeMediaEntry): File => {
   (file as any).__tauriPath = entry.path;
   (file as any).absolutePath = entry.path;
   (file as any).relativePath = entry.relativePath || entry.name;
+  // Without a date, `lastModified` is the current time and differs each time the album is loaded
+  (file as any).__modifiedMs = entry.modifiedMs || 0;
 
   if (entry.entryType === "steam_dash" && entry.steamDashFolder) {
     (file as any).__isSteamDash = true;

@@ -18,6 +18,7 @@ import {
   filmstripCache,
   generateFilmstrip,
   generateThumb,
+  hasMapThumbWork,
   isBackgroundProcessingPaused,
   isPhoto,
   isQueuesPausedForUiOrPlayback,
@@ -571,6 +572,7 @@ export function startBackgroundLibraryWorker(hooks: BackgroundLibraryWorkerHooks
           workerCancelToken === token &&
           prepCfg.enabled &&
           (prepCfg.prepareThumbnails || prepCfg.prepareFilmstrips) &&
+          !hasMapThumbWork() &&
           !shouldYieldForPlayback()
         ) {
           let warmedThisPass = 0;
@@ -579,14 +581,14 @@ export function startBackgroundLibraryWorker(hooks: BackgroundLibraryWorkerHooks
           let stripsThisPass = 0;
 
           for (const alb of eligibleAlbums) {
-            if (workerCancelToken !== token || shouldYieldForPlayback()) break;
+            if (workerCancelToken !== token || shouldYieldForPlayback() || hasMapThumbWork()) break;
             const list = hooks.getCachedVideos(alb.id) || bgLoadedVideos.get(alb.id) || [];
             if (list.length === 0) continue;
 
             // Sample evenly across the album so opening anywhere feels warm
             const step = Math.max(1, Math.floor(list.length / 48));
             for (let idx = 0; idx < list.length; idx += step) {
-              if (workerCancelToken !== token || shouldYieldForPlayback()) break;
+              if (workerCancelToken !== token || shouldYieldForPlayback() || hasMapThumbWork()) break;
               const v = list[idx];
               if (!v || !v.file) continue;
 

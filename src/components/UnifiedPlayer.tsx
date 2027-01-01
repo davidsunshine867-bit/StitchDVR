@@ -106,6 +106,13 @@ import { createPortal } from "react-dom";
 import { MediaMirrorCanvas } from "./MediaMirrorCanvas";
 import { useIsPreviewOver } from "./mapPreviewPlayback";
 import { SkipButtons } from "./SkipButtons";
+import {
+  type HotkeyActionId,
+  announceHotkey,
+  hotkeyHint,
+  isTypingTarget,
+  matchHotkey,
+} from "../hotkeys";
 import { setGroupMirror, setGroupPlaying, useGroupMirror } from "./mapGroupPlayback";
 import { SavedPositionMarker } from "./SavedPositionMarker";
 import {
@@ -169,6 +176,7 @@ import {
   safeSessionStorage,
   thumbnailCache,
   filmstripCache,
+  readStoredFilmstrip,
   getThumbnailLimit,
   getTotalGeneratedThumbnailCount,
   PICTURES_RELEASED_EVENT,
@@ -863,6 +871,22 @@ export default function UnifiedPlayer(props: UnifiedPlayerProps) {
     </PlayerConfigScopeProvider>
   );
 }
+
+const PLAYBACK_RATES = [0.1, 0.5, 1, 2, 4, 8, 16];
+
+/** Shows a filmstrip from the disk, if there is one. */
+const loadStoredFilmstrip = async (
+  file: File,
+  ids: Array<string | undefined>,
+  isObsolete: () => boolean,
+): Promise<void> => {
+  const url = await readStoredFilmstrip(file).catch(() => "");
+  if (!url || isObsolete()) return;
+  const known = ids.filter((id): id is string => Boolean(id));
+  known.forEach((id) => filmstripCache.set(id, url));
+  invalidateThumbnailCount();
+  window.dispatchEvent(new CustomEvent("filmstrip-generated", { detail: { id: known[0] } }));
+};
 
 function UnifiedPlayerCore({
   videos,
@@ -10516,6 +10540,7 @@ function UnifiedPlayerCore({
     };
   }, [isUndocked]);
 
+  const runHotkeyRef = useRef<(id: HotkeyActionId, seconds: number) => void>(() => {});
   const toggleFullscreen = useCallback(async () => {
     if (undockedPopupRef.current) {
       // From either window, full screen means the undocked player.
@@ -10649,16 +10674,9 @@ function UnifiedPlayerCore({
         return;
       }
 
-      const target = e.target as HTMLElement;
-      const tagName = target?.tagName?.toLowerCase();
-      const isTextInput =
-        tagName === "input" ||
-        tagName === "textarea" ||
-        target?.isContentEditable ||
-        Boolean(target?.closest?.('input, textarea, [contenteditable="true"]'));
-      if (isTextInput) {
-        return; // Ignore all hotkeys while typing into any text box in the entire app!
-      }
+      // Ignore all hotkeys while typing into any text box in the entire app!
+      const isOnSelect = (e.target as HTMLElement | null)?.tagName === "SELECT";
+      if (isTypingTarget(e) && !(isOnSelect && e.key === "Escape")) return;
 
       if (e.key === "F11" && undockedPopupRef.current && eventWindow(e) === undockedPopupRef.current.win) {
         e.preventDefault();
@@ -10697,36 +10715,13 @@ function UnifiedPlayerCore({
         }
       }
 
-      if (e.code === "Space" || e.key === " " || e.key === "Spacebar") {
-        e.preventDefault();
-        handlePlayPauseToggle();
-      } else if (e.key === "," || e.key === "<") {
-        e.preventDefault();
-        stepFrame(-1);
-      } else if (e.key === "." || e.key === ">") {
-        e.preventDefault();
-        stepFrame(1);
-      } else if (e.key === "ArrowLeft") {
-        if (e.shiftKey) {
-          e.preventDefault();
-          handleSkip(-1);
-        } else if (!isPlaying) {
-          e.preventDefault();
-          stepFrame(-1);
-        }
-      } else if (e.key === "ArrowRight") {
-        if (e.shiftKey) {
-          e.preventDefault();
-          handleSkip(1);
-        } else if (!isPlaying) {
-          e.preventDefault();
-          stepFrame(1);
-        }
-      }
-      if (e.code === "Enter" && e.altKey) {
-        e.preventDefault();
-        toggleFullscreen();
-      }
+      const hotkey = matchHotkey(e, "player");
+      if (!hotkey) return;
+      if (isSystemModalOpen && hotkey.action.id !== "playPause") return;
+      e.preventDefault();
+      if (hotkey.isBlocked) return;
+      runHotkeyRef.current(hotkey.action.id, hotkey.seconds);
+      announceHotkey({ id: hotkey.action.id, scope: "player", win: eventWindow(e) });
     };
 
     window.addEventListener("keydown", handleKeyDown, true);
@@ -10737,7 +10732,7 @@ function UnifiedPlayerCore({
       window.removeEventListener("keyup", handleLockedSecondaryKeyEvent, true);
       window.removeEventListener("keypress", handleLockedSecondaryKeyEvent, true);
     };
-  }, [isActive, forceContinuousPlay, toggleFullscreen, exitCompleteFullscreen, isFullWindow, isFullViewport, isAdvancedZoomOpen, isAdvancedStudioOpen, isPicturePopoverOpen, isPlaying, handlePlayPauseToggle, stepFrame, handleSkip, isPlayerLocked, isUndocked, isVisibleInMainWindow, setPopupFullscreenMode]);
+  }, [isActive, forceContinuousPlay, toggleFullscreen, exitCompleteFullscreen, isFullWindow, isFullViewport, isAdvancedZoomOpen, isAdvancedStudioOpen, isPicturePopoverOpen, isSystemModalOpen, isPlayerLocked, isUndocked, isVisibleInMainWindow, setPopupFullscreenMode]);
 
   const hasActivePlayerMenu =
     isPicturePopoverOpen ||
@@ -11164,6 +11159,15 @@ function UnifiedPlayerCore({
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
 
+    // One that was made before only has to be read, which doesn't wait for a quiet moment
+    if (!cachedFs && targetFile && !isPhoto(targetFile)) {
+      void loadStoredFilmstrip(
+        targetFile,
+        [activeVideo.id, activeOrigId, resolvedId],
+        () => cancelled || Boolean(getValidCachedFilmstrip()),
+      );
+    }
+
     const scheduleActiveStrip = (delayMs: number) => {
       if (cancelled) return;
       timer = setTimeout(() => {
@@ -11284,6 +11288,12 @@ function UnifiedPlayerCore({
       upcoming.push({ video, file, ids });
     }
     wantedAheadFilmstripsRef.current = new Set(upcoming.map((u) => u.video.id));
+    void (async () => {
+      for (const { file, ids } of upcoming) {
+        const isDone = () => cancelled || ids.some((id) => filmstripCache.get(id));
+        if (!isDone()) await loadStoredFilmstrip(file, ids, isDone);
+      }
+    })();
 
     // Thumbnails that stay blank (unreadable files, or held back by a setting) must not stop the filmstrips
     let thumbsLeft = Infinity;
@@ -16550,6 +16560,58 @@ function UnifiedPlayerCore({
   const panelCacheRef = useRef<
     Record<SurfaceId, { key: string; at: number; node: React.ReactNode } | null>
   >({ main: null, popup: null });
+  runHotkeyRef.current = (id, seconds) => {
+    const speeds = PLAYBACK_RATES;
+    const speedIndex = speeds.findIndex((rate) => rate >= playbackRate);
+    switch (id) {
+      case "playPause":
+        return handlePlayPauseToggle();
+      case "back1":
+      case "back2":
+      case "back3":
+        return skipSeconds(-seconds);
+      case "forward1":
+      case "forward2":
+      case "forward3":
+        return skipSeconds(seconds);
+      case "previous":
+        return handleSkip(-1);
+      case "next":
+        return handleSkip(1);
+      case "frameBack":
+        return stepFrame(-1);
+      case "frameForward":
+        return stepFrame(1);
+      case "clipStart":
+        if (!activeVideo) return;
+        clearGapHold();
+        return jumpToSpot(activeVideo, activeVideo.startTime, 0, -1, isPlayingRef.current);
+      case "volumeUp":
+        return setVolume((v) => v + 0.05);
+      case "volumeDown":
+        return setVolume((v) => v - 0.05);
+      case "mute":
+        return onVolumeChange ? togglePlayerAudioMute() : setVolume(volume === 0 ? 1 : 0);
+      case "slower":
+        return setPlaybackRate(speeds[Math.max(0, speedIndex - 1)]);
+      case "faster":
+        return setPlaybackRate(speeds[Math.min(speeds.length - 1, speedIndex + 1)]);
+      case "normalSpeed":
+        return setPlaybackRate(1);
+      case "loopClip":
+        return handleToggleRepeatActiveVideo();
+      case "addFlag":
+        return openFlagWindow(null);
+      case "captions":
+        void scanLocalSubtitlesForActiveVideo(false, true);
+        // Nothing to switch on yet: show what there is to choose from
+        if (!activeSubtitleTrack) return setIsSubtitlePopoverOpen((open) => !open);
+        return updateSubtitleSettings((prev) => ({ ...prev, enabled: !prev.enabled }));
+      case "fullscreen":
+        return void toggleFullscreen();
+    }
+  };
+
   /** Opens the New Flag window, after moving to the given spot so that the picture shows what is flagged. */
   const openFlagWindow = (spot: { timestampMs: number; videoId: string } | null) => {
     if (spot) {
@@ -19475,8 +19537,8 @@ function UnifiedPlayerCore({
                 }`}
                 title={
                   fullscreenOn
-                    ? "Exit Fullscreen (Esc / Alt+Enter / Double-Click Video)"
-                    : "Enter Fullscreen (Alt+Enter / Double-Click Video)"
+                    ? `Exit Fullscreen${hotkeyHint("fullscreen")}, Esc or double-click the video`
+                    : `Enter Fullscreen${hotkeyHint("fullscreen")}, or double-click the video`
                 }
               >
                 {fullscreenOn ? (
@@ -19725,7 +19787,7 @@ function UnifiedPlayerCore({
                   handlePlayPauseToggle();
                 }}
                 className="p-3.5 rounded-full bg-black/75 hover:bg-black/90 border border-white/20 text-white shadow-2xl transition-all hover:scale-105 active:scale-95 flex items-center justify-center cursor-pointer"
-                title="Play / Pause (Space)"
+                title={`Play / Pause${hotkeyHint("playPause")}`}
               >
                 {isPlaying ? (
                   <Pause className="w-4 h-4 fill-current" />
@@ -19810,7 +19872,7 @@ function UnifiedPlayerCore({
                 handlePlayPauseToggle();
               }}
               className="p-2.5 rounded-full bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-white shadow-md transition-all hover:scale-105 active:scale-95 flex items-center justify-center cursor-pointer"
-              title="Play / Pause (Space)"
+              title={`Play / Pause${hotkeyHint("playPause")}`}
             >
               {isPlaying ? (
                 <Pause className="w-4 h-4 fill-current" />
@@ -20085,21 +20147,21 @@ function UnifiedPlayerCore({
                 <button
                   onClick={() => handleSkip(-1)}
                   className="p-1.5 bg-zinc-900 border border-zinc-800 text-white rounded-full hover:bg-zinc-800 transition-colors cursor-pointer"
-                  title="Rewind / Skip Back (Shift + Left Arrow): >5s to start, ≤5s to previous clip (-10s from end)"
+                  title={`Rewind / Skip Back${hotkeyHint("previous")}: >5s to start, ≤5s to previous clip (-10s from end)`}
                 >
                   <Rewind className="w-3.5 h-3.5" />
                 </button>
                 <button
                   onClick={() => stepFrame(-1)}
                   className="p-1.5 bg-zinc-900 border border-zinc-800 text-white rounded-full hover:bg-zinc-800 transition-colors cursor-pointer"
-                  title="Step 1 Frame Back (Key: , or Left Arrow)"
+                  title={`Step 1 Frame Back${hotkeyHint("frameBack")}`}
                 >
                   <StepBack className="w-3.5 h-3.5" />
                 </button>
                 <button
                   onClick={handlePlayPauseToggle}
                   className={`p-3 rounded-full transition-all transform flex items-center justify-center shrink-0 bg-white text-black shadow-[0_0_12px_rgba(255,255,255,0.25)] hover:bg-zinc-200 hover:scale-105 active:scale-95 cursor-pointer`}
-                  title="Play / Pause (Space)"
+                  title={`Play / Pause${hotkeyHint("playPause")}`}
                 >
                   {isPlaying ? (
                     <Pause className="w-4 h-4 fill-current" />
@@ -20110,14 +20172,14 @@ function UnifiedPlayerCore({
                 <button
                   onClick={() => stepFrame(1)}
                   className="p-1.5 bg-zinc-900 border border-zinc-800 text-white rounded-full hover:bg-zinc-800 transition-colors cursor-pointer"
-                  title="Step 1 Frame Forward (Key: . or Right Arrow)"
+                  title={`Step 1 Frame Forward${hotkeyHint("frameForward")}`}
                 >
                   <StepForward className="w-3.5 h-3.5" />
                 </button>
                 <button
                   onClick={() => handleSkip(1)}
                   className="p-1.5 bg-zinc-900 border border-zinc-800 text-white rounded-full hover:bg-zinc-800 transition-colors cursor-pointer"
-                  title="Fast Forward / Skip Forward (Shift + Right Arrow)"
+                  title={`Fast Forward / Skip Forward${hotkeyHint("next")}`}
                 >
                   <FastForward className="w-3.5 h-3.5" />
                 </button>
@@ -20842,7 +20904,7 @@ function UnifiedPlayerCore({
 
               <div className="flex items-center gap-1 bg-zinc-950 p-0.5 rounded border border-zinc-800 flex-1 mt-0.5">
                 <div className="grid grid-cols-7 gap-0.5 flex-1 p-0.5">
-                  {[0.1, 0.5, 1, 2, 4, 8, 16].map((rate) => (
+                  {PLAYBACK_RATES.map((rate) => (
                     <button
                       key={rate}
                       onClick={() => setPlaybackRate(rate)}

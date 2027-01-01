@@ -7,6 +7,7 @@ import {
   isMouseMoving,
   isPhoto,
   isPreviewPlaybackActive,
+  noteMapThumbWork,
   thumbnailCache,
   ThumbnailPrioritization,
 } from "../utils";
@@ -25,14 +26,17 @@ import {
 
 /**
  * Makes map thumbnails ahead of time. The open group comes first, until it is complete. Then the
- * first page of every group in view, then the second page of each, and so on. Playback, the preview
- * under the mouse and the thumbnails on screen go before all of this.
+ * first page of every group in view, then the second page of each, and so on. Last comes the rest of
+ * the map. Playback, the preview under the mouse and the thumbnails on screen go before all of this;
+ * while the map is on screen, pictures for the player, Cinema and Albums come after it.
  */
 
 export interface MapThumbView {
   /** Changes when other groups come into view. */
   signature: string;
   getGroups: () => VideoFile[][];
+  /** Everything on the map, also out of view. Another list means other contents. */
+  allPoints: ReadonlyArray<{ video: VideoFile }>;
 }
 
 /** As many as an expanded group shows at most. */
@@ -112,7 +116,15 @@ function pickFromOpenGroup(group: OpenGroup): VideoFile | null {
 // ---------------------------------------------------------------- all groups in view
 
 let getView: (() => MapThumbView | null) | null = null;
-let view: { signature: string; groups: VideoFile[][]; page: VideoFile[]; pageNo: number; at: number } | null = null;
+let isInFront: () => boolean = () => false;
+let view: {
+  signature: string;
+  groups: VideoFile[][];
+  allPoints: MapThumbView["allPoints"];
+  page: VideoFile[];
+  pageNo: number;
+  at: number;
+} | null = null;
 let isViewDone = false;
 let lastViewCheckAt = -Infinity;
 let madeForView = 0;
@@ -125,8 +137,11 @@ function refreshView(): void {
   lastViewCheckAt = now;
   const next = getView?.() ?? null;
   const signature = next ? `${next.signature}#${getMapThumbVariant()}` : "";
-  if (signature === (view?.signature ?? "")) return;
-  view = next && { signature, groups: next.getGroups(), page: [], pageNo: -1, at: 0 };
+  if (signature === (view?.signature ?? "")) {
+    if (view && next) view.allPoints = next.allPoints;
+    return;
+  }
+  view = next && { signature, groups: next.getGroups(), allPoints: next.allPoints, page: [], pageNo: -1, at: 0 };
   isViewDone = view === null;
   madeForView = 0;
   viewStartedAt = now;
@@ -163,15 +178,51 @@ function pickFromView(): VideoFile | null {
   return null;
 }
 
-/** Call with a function that tells what the map shows, or null when it shows no thumbnails. */
-export function startMapViewWarmup(getCurrentView: () => MapThumbView | null): () => void {
+const REST_CHUNK = 1000;
+/** Jobs that had to stop are at most this far back. */
+const REST_STEP_BACK = 100;
+let rest: { points: MapThumbView["allPoints"]; variant: string; at: number; lookedUpTo: number } | null = null;
+
+/** What is out of view, once everything in view is there. Only for the disk: memory is too small. */
+function pickFromRest(): VideoFile | null {
+  if (!view || !isViewDone || !isTauriDesktop() || !canStoreThumbs()) return null;
+  const variant = getMapThumbVariant();
+  const points = view.allPoints;
+  if (rest?.points !== points || rest.variant !== variant) rest = { points, variant, at: 0, lookedUpTo: 0 };
+  while (rest.at < points.length) {
+    if (rest.at >= rest.lookedUpTo) {
+      const chunk = points.slice(rest.lookedUpTo, rest.lookedUpTo + REST_CHUNK).map((p) => p.video);
+      rest.lookedUpTo += REST_CHUNK;
+      isLookingUp = true;
+      void lookUpStoredThumbs(chunk, variant).finally(() => {
+        isLookingUp = false;
+        wakeMapThumbWarmup();
+      });
+      return null;
+    }
+    const { video } = points[rest.at];
+    if (isMissing(video)) return video;
+    rest.at++;
+  }
+  return null;
+}
+
+/**
+ * Call with a function that tells what the map shows, or null when it shows no thumbnails, and one
+ * that tells whether the main window shows the map.
+ */
+export function startMapViewWarmup(getCurrentView: () => MapThumbView | null, isMapInFront: () => boolean): () => void {
   getView = getCurrentView;
+  isInFront = isMapInFront;
   lastViewCheckAt = -Infinity;
   wakeMapThumbWarmup();
   return () => {
     if (getView !== getCurrentView) return;
     getView = null;
     view = null;
+    rest = null;
+    isInFront = () => false;
+    noteMapThumbWork(false);
     if (pumpTimer !== null) window.clearTimeout(pumpTimer);
     pumpTimer = null;
   };
@@ -213,6 +264,7 @@ export function wakeMapThumbWarmup(): void {
 function pump(): void {
   if (!getView && !openGroup) return;
   if (isBlocked()) {
+    if (isMapThumbQueueBusy()) noteMapThumbWork(isInFront());
     schedulePump(250);
     return;
   }
@@ -221,22 +273,27 @@ function pump(): void {
     const group = openGroup;
     if (group && !group.isLookedUp) break;
     const fromGroup = group && pickFromOpenGroup(group);
-    const video = fromGroup || (isLookingUp ? null : pickFromView());
+    const fromView = fromGroup || isLookingUp ? null : pickFromView();
+    const video = fromGroup || fromView || (isLookingUp ? null : pickFromRest());
     if (!video) break;
     const worker = pickWorker(video);
     if (!worker) break;
 
     running[worker]++;
     inProgress.add(video.id);
-    const keepInMemory = Boolean(fromGroup) || thumbnailCache.size < MEMORY_SHARE;
+    const keepInMemory = Boolean(fromGroup) || (Boolean(fromView) && thumbnailCache.size < MEMORY_SHARE);
     void makeMapThumbAhead(video, worker === "cpu" ? "cpu" : "gpu", keepInMemory).then((result) => {
       running[worker]--;
       inProgress.delete(video.id);
-      if (result === "done") madeForView++;
+      if (result === "done" && fromView) madeForView++;
       if (result === "retry" && view) view.at = 0;
+      if (result === "retry" && rest) rest.at = Math.max(0, rest.at - REST_STEP_BACK);
       wakeMapThumbWarmup();
     });
   }
+  const isAtWork =
+    running.photo + running.cpu + running.gpu > 0 || isLookingUp || Boolean(openGroup && !openGroup.isLookedUp);
+  noteMapThumbWork(isAtWork && isInFront());
   // Finished jobs wake it as well; this notices when the map moves
   schedulePump(VIEW_CHECK_MS);
 }

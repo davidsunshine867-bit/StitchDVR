@@ -98,6 +98,7 @@ import {
 } from "../gpsUtils";
 import AiVisionSettingsModal from "./AiVisionSettingsModal";
 import { RifeExportPanel } from "./RifeExportModal";
+import { HotkeySettingsCard } from "./HotkeySettingsCard";
 import { FilmstripSettingsCard } from "./FilmstripSettingsCard";
 import { ScrubQualityCard } from "./ScrubQualityCard";
 import { DecoderSwitchSettingsCard } from "./DecoderSwitchSettingsCard";
@@ -169,6 +170,7 @@ import {
   Gauge,
   FolderOpen,
   Copy,
+  Keyboard,
 } from "lucide-react";
 import { getCurrentDisplayVersion, useAppVersion } from "../config/version";
 import {
@@ -499,6 +501,7 @@ const SettingInfoTooltip: React.FC<SettingInfoTooltipProps> = ({
 
 type SettingsTabId =
   | "ui"
+  | "hotkeys"
   | "engine_options"
   | "engine_status"
   | "audio_codec"
@@ -516,6 +519,13 @@ interface SettingsSectionMeta {
 }
 
 const SETTINGS_SEARCH_SECTIONS: SettingsSectionMeta[] = [
+  {
+    id: "hk_main",
+    tabId: "hotkeys",
+    tabLabel: "Hot Keys",
+    title: "Hot Keys, Jump Times & Hints Box",
+    keywords: "hot keys hotkeys keyboard shortcuts keys jump skip seconds back forward rewind arrows hints box snooze memory show",
+  },
   {
     id: "ui_mobile",
     tabId: "ui",
@@ -1386,6 +1396,7 @@ export default function SettingsManager({
 
   const [activeTab, setActiveTab] = useState<
     | "ui"
+    | "hotkeys"
     | "engine_options"
     | "engine_status"
     | "audio_codec"
@@ -1398,6 +1409,7 @@ export default function SettingsManager({
       const saved = sessionStorage.getItem("stitch_dvr_settings_active_tab");
       if (
         saved === "ui" ||
+        saved === "hotkeys" ||
         saved === "engine_options" ||
         saved === "engine_status" ||
         saved === "audio_codec" ||
@@ -1589,6 +1601,7 @@ export default function SettingsManager({
       if (!sectionId) return;
       if (
         tab === "ui" ||
+        tab === "hotkeys" ||
         tab === "engine_options" ||
         tab === "engine_status" ||
         tab === "audio_codec" ||
@@ -3729,6 +3742,26 @@ export default function SettingsManager({
           {isSettingsSearching && (matchCountByTab["ui"] || 0) > 0 && (
             <span className="px-1.5 py-0.5 rounded bg-blue-600/30 text-blue-300 text-[10px] font-bold">
               {matchCountByTab["ui"]}
+            </span>
+          )}
+        </button>
+
+        <button
+          onClick={() => handleSelectSettingsTab("hotkeys")}
+          data-font-id="tab_hotkeys"
+          className={`flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl text-xs font-mono font-medium transition-all cursor-pointer whitespace-nowrap active:scale-95 w-full text-left ${
+            !isSettingsSearching && activeTab === "hotkeys"
+              ? "bg-blue-600 text-white shadow-[0_0_15px_rgba(59,130,246,0.25)]"
+              : "text-zinc-400 hover:text-white hover:bg-zinc-800/50"
+          }`}
+        >
+          <span className="flex items-center gap-3">
+            <Keyboard className="w-4 h-4 shrink-0" />
+            <span className="whitespace-nowrap">Hot Keys</span>
+          </span>
+          {isSettingsSearching && (matchCountByTab["hotkeys"] || 0) > 0 && (
+            <span className="px-1.5 py-0.5 rounded bg-blue-600/30 text-blue-300 text-[10px] font-bold">
+              {matchCountByTab["hotkeys"]}
             </span>
           )}
         </button>
@@ -6609,6 +6642,26 @@ export default function SettingsManager({
                 </label>
               </div>
             </div>
+            </SearchableSettingCard>
+          </div>
+        )}
+
+        {/* HOT KEYS */}
+        {(activeTab === "hotkeys" || isSettingsSearching) && (
+          <div id="settings-section-hk_main" className="space-y-6">
+            {!isSettingsSearching && (
+              <div className="border-b border-zinc-800 pb-4">
+                <h2 className="text-lg font-bold text-white flex items-center gap-2">
+                  <Keyboard className="w-5 h-5 text-blue-400" />
+                  <span>Hot Keys</span>
+                </h2>
+                <p className="text-xs text-zinc-500 mt-1 font-mono">
+                  Choose the keys, how far each jump goes, and when the hints box shows.
+                </p>
+              </div>
+            )}
+            <SearchableSettingCard sectionId="hk_main" isSearching={isSettingsSearching} isMatched={matchingSectionIds.has("hk_main")} onOpenTab={handleSelectSettingsTab}>
+              <HotkeySettingsCard />
             </SearchableSettingCard>
           </div>
         )}
