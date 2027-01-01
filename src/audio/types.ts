@@ -79,6 +79,7 @@ export interface AudioDspSettings {
 
   // Studio Dynamics & Warmth
   nightModeEnabled: boolean;
+  nightModeStrength: number; // 0..100, how close loud sounds are held to the voices
   warmthEnabled: boolean;
   warmthAmount: number; // 0..100
 
@@ -334,6 +335,7 @@ export const DEFAULT_AUDIO_DSP_SETTINGS: AudioDspSettings = {
   noiseReductionEnabled: false,
   noiseReductionAmount: 45,
   nightModeEnabled: false,
+  nightModeStrength: 75,
   warmthEnabled: true,
   warmthAmount: 18,
   spatial3DEnabled: true,

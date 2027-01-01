@@ -7,16 +7,38 @@ import {
   listAvailableMonitors,
   nativeGetDetachedPanelWindows,
   nativeSetDetachedPanelGeometry,
-} from "../multiscreen/multiScreenStore";
-import { openPanelPopup, type PanelPopupHandle } from "../multiscreen/panelPopup";
-import type { ToolWindowId } from "../multiscreen/multiScreenTypes";
+} from "./multiScreenStore";
+import { openPanelPopup, type PanelPopupHandle } from "./panelPopup";
+import type { ToolWindowId } from "./multiScreenTypes";
 import { getLastStateConfig } from "../lastStateUtils";
 import { safeLocalStorage } from "../utils";
 
-const WINDOW_ID: ToolWindowId = "caption-style";
-const PLACE_KEY = "stitch_dvr_caption_style_window_v1";
-const OPEN_KEY = "stitch_dvr_caption_style_open";
-const DEFAULT_SIZE = { width: 500, height: 780 };
+export interface ToolWindowSpec {
+  id: ToolWindowId;
+  title: string;
+  placeKey: string;
+  openKey: string;
+  width: number;
+  height: number;
+}
+
+export const SUBTITLE_STYLE_WINDOW: ToolWindowSpec = {
+  id: "caption-style",
+  title: "Subtitle Style",
+  placeKey: "stitch_dvr_caption_style_window_v1",
+  openKey: "stitch_dvr_caption_style_open",
+  width: 500,
+  height: 780,
+};
+
+export const AUDIO_EQ_WINDOW: ToolWindowSpec = {
+  id: "audio-eq",
+  title: "Sound and EQ",
+  placeKey: "stitch_dvr_audio_eq_window_v1",
+  openKey: "stitch_dvr_audio_eq_open",
+  width: 900,
+  height: 820,
+};
 
 interface Place {
   x: number;
@@ -25,33 +47,33 @@ interface Place {
   height: number;
 }
 
-const readPlace = (): Place | null => {
+const readPlace = (spec: ToolWindowSpec): Place | null => {
   try {
-    const p = JSON.parse(safeLocalStorage.getItem(PLACE_KEY) || "null");
+    const p = JSON.parse(safeLocalStorage.getItem(spec.placeKey) || "null");
     return p && [p.x, p.y, p.width, p.height].every(Number.isFinite) ? p : null;
   } catch {
     return null;
   }
 };
 
-/** There is one style window for the whole app: opening it from another player moves it there. */
-let openHandle: PanelPopupHandle | null = null;
+/** There is one window of each kind for the whole app: opening it from another player moves it there. */
+const openHandles = new Map<ToolWindowId, PanelPopupHandle>();
 
-export type SubtitleStyleWindowState = { kind: "window"; handle: PanelPopupHandle } | { kind: "inside" } | null;
+export type ToolWindowState = { kind: "window"; handle: PanelPopupHandle } | { kind: "inside" } | null;
 
 /** Keeps the window above the player, puts it back where it was last time, and remembers where it goes. */
-async function lookAfterWindow(handle: PanelPopupHandle, isOpen: () => boolean) {
-  const find = async () => (await nativeGetDetachedPanelWindows()).find((g) => String(g.panelId) === WINDOW_ID);
+async function lookAfterWindow(spec: ToolWindowSpec, handle: PanelPopupHandle, isOpen: () => boolean) {
+  const find = async () => (await nativeGetDetachedPanelWindows()).find((g) => String(g.panelId) === spec.id);
   const deadline = Date.now() + 8000;
   // The shell creates the window a moment after window.open() returns
   while (!(await find())) {
     if (!isOpen() || Date.now() > deadline) return;
     await new Promise((resolve) => window.setTimeout(resolve, 60));
   }
-  await nativeSetDetachedPanelGeometry(WINDOW_ID, { alwaysOnTop: true });
-  const place = readPlace();
+  await nativeSetDetachedPanelGeometry(spec.id, { alwaysOnTop: true });
+  const place = readPlace(spec);
   if (place && isOnSomeMonitor(await listAvailableMonitors(), place)) {
-    await nativeSetDetachedPanelGeometry(WINDOW_ID, { ...place });
+    await nativeSetDetachedPanelGeometry(spec.id, { ...place });
   }
   let last = JSON.stringify(place);
   while (isOpen()) {
@@ -63,13 +85,13 @@ async function lookAfterWindow(handle: PanelPopupHandle, isOpen: () => boolean) 
     const next = JSON.stringify({ x: g.x, y: g.y, width: g.width, height: g.height });
     if (next === last) continue;
     last = next;
-    safeLocalStorage.setItem(PLACE_KEY, next);
+    safeLocalStorage.setItem(spec.placeKey, next);
   }
 }
 
-/** Opens and closes the style window. open() must be called straight from a click. */
-export function useSubtitleStyleWindow(opensAfterRestart: boolean) {
-  const [state, setState] = useState<SubtitleStyleWindowState>(null);
+/** Opens and closes a window with settings. open() must be called straight from a click. */
+export function useToolWindow(spec: ToolWindowSpec, opensAfterRestart: boolean) {
+  const [state, setState] = useState<ToolWindowState>(null);
   const mineRef = useRef<PanelPopupHandle | null>(null);
 
   const open = useCallback(() => {
@@ -77,13 +99,14 @@ export function useSubtitleStyleWindow(opensAfterRestart: boolean) {
       mineRef.current.win.focus();
       return;
     }
-    openHandle?.close();
+    openHandles.get(spec.id)?.close();
     const handle = openPanelPopup({
-      panelId: WINDOW_ID,
-      title: "Subtitle Style",
-      ...DEFAULT_SIZE,
+      panelId: spec.id,
+      title: spec.title,
+      width: spec.width,
+      height: spec.height,
       onClosed: () => {
-        if (openHandle === mineRef.current) openHandle = null;
+        if (openHandles.get(spec.id) === mineRef.current) openHandles.delete(spec.id);
         mineRef.current = null;
         setState(null);
       },
@@ -92,11 +115,11 @@ export function useSubtitleStyleWindow(opensAfterRestart: boolean) {
       setState({ kind: "inside" });
       return;
     }
-    openHandle = handle;
+    openHandles.set(spec.id, handle);
     mineRef.current = handle;
     setState({ kind: "window", handle });
-    if (isTauriDesktop()) void lookAfterWindow(handle, () => mineRef.current === handle);
-  }, []);
+    if (isTauriDesktop()) void lookAfterWindow(spec, handle, () => mineRef.current === handle);
+  }, [spec]);
 
   // Open again after a restart. Closing the program closes this window too, a moment before the end,
   // so that only counts when the program is still there some seconds later.
@@ -106,22 +129,22 @@ export function useSubtitleStyleWindow(opensAfterRestart: boolean) {
     if (!opensAfterRestart) return;
     if (isOpen) {
       wasOpenRef.current = true;
-      safeLocalStorage.setItem(OPEN_KEY, "1");
+      safeLocalStorage.setItem(spec.openKey, "1");
       return;
     }
     if (!wasOpenRef.current) return;
     const timer = window.setTimeout(() => {
       wasOpenRef.current = false;
-      safeLocalStorage.removeItem(OPEN_KEY);
+      safeLocalStorage.removeItem(spec.openKey);
     }, 3000);
     return () => window.clearTimeout(timer);
-  }, [isOpen, opensAfterRestart]);
+  }, [isOpen, opensAfterRestart, spec]);
   useEffect(() => {
     if (!opensAfterRestart || !isTauriDesktop() || !getLastStateConfig().restoreFullWorkspaceState) return;
-    if (safeLocalStorage.getItem(OPEN_KEY) !== "1") return;
+    if (safeLocalStorage.getItem(spec.openKey) !== "1") return;
     const timer = window.setTimeout(open, 2500);
     return () => window.clearTimeout(timer);
-  }, [open, opensAfterRestart]);
+  }, [open, opensAfterRestart, spec]);
 
   const close = useCallback(() => {
     if (mineRef.current) mineRef.current.close();
@@ -142,7 +165,7 @@ export function useSubtitleStyleWindow(opensAfterRestart: boolean) {
 
 const swallow = (e: React.SyntheticEvent) => e.stopPropagation();
 
-/** What happens in the style window must not reach the player behind it, such as a click that pauses the video. */
+/** What happens in such a window must not reach the player behind it, such as a click that pauses the video. */
 const KEEP_EVENTS: React.HTMLAttributes<HTMLDivElement> = {
   onClick: swallow,
   onDoubleClick: swallow,
@@ -158,11 +181,12 @@ const KEEP_EVENTS: React.HTMLAttributes<HTMLDivElement> = {
   onKeyUp: swallow,
 };
 
-export const SubtitleStyleWindow: React.FC<{
-  state: SubtitleStyleWindowState;
+export const ToolWindow: React.FC<{
+  spec: ToolWindowSpec;
+  state: ToolWindowState;
   onClose: () => void;
   children: React.ReactNode;
-}> = ({ state, onClose, children }) => {
+}> = ({ spec, state, onClose, children }) => {
   const [pos, setPos] = useState({ x: 24, y: 24 });
   const dragRef = useRef<{ dx: number; dy: number } | null>(null);
   const host = state?.kind === "window" ? state.handle.host : null;
@@ -190,8 +214,8 @@ export const SubtitleStyleWindow: React.FC<{
   return createPortal(
     <div
       {...KEEP_EVENTS}
-      className="fixed z-[200] w-[440px] max-w-[96vw] h-[80vh] flex flex-col rounded-xl overflow-hidden border border-zinc-700 shadow-2xl"
-      style={{ left: pos.x, top: pos.y }}
+      className="fixed z-[10060] max-w-[96vw] h-[80vh] flex flex-col rounded-xl overflow-hidden border border-zinc-700 shadow-2xl"
+      style={{ left: pos.x, top: pos.y, width: spec.width }}
     >
       <div
         className="shrink-0 flex items-center gap-2 px-3 py-2 bg-zinc-900 text-zinc-200 text-xs font-semibold cursor-move touch-none"
@@ -214,7 +238,7 @@ export const SubtitleStyleWindow: React.FC<{
         }}
       >
         <GripHorizontal className="w-4 h-4 text-zinc-500" />
-        <span className="flex-1">Subtitle Style</span>
+        <span className="flex-1">{spec.title}</span>
         <button type="button" aria-label="Close" onClick={onClose} className="p-1 rounded hover:bg-zinc-800 cursor-pointer">
           <X className="w-4 h-4" />
         </button>

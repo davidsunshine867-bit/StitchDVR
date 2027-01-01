@@ -404,7 +404,7 @@ import { rifeExportQueue, useRifeExportQueue } from "../rifeExportQueue";
 import { SubtitleOverlay } from "../subtitles/SubtitleOverlay";
 import { SubtitlePopover } from "../subtitles/SubtitlePopover";
 import { SubtitleStylePanel } from "../subtitles/SubtitleStylePanel";
-import { SubtitleStyleWindow, useSubtitleStyleWindow } from "../subtitles/SubtitleStyleWindow";
+import { AUDIO_EQ_WINDOW, SUBTITLE_STYLE_WINDOW, ToolWindow, useToolWindow } from "../multiscreen/ToolWindow";
 import { DetachedCaptionsWindow } from "../subtitles/DetachedCaptionsWindow";
 import {
   DEFAULT_SUBTITLE_STYLE,
@@ -432,7 +432,7 @@ import {
   subscribeCaptionsSync,
 } from "../subtitles/cueStore";
 import { WaveformPopupWindow } from "../audio/WaveformPopupWindow";
-import { KinetiFieldSettingsModal } from "../audio/KinetiFieldSettingsModal";
+import { KinetiFieldSettingsPanel } from "../audio/KinetiFieldSettingsPanel";
 import {
   kinetiFieldEngine,
   loadAudioDspSettings,
@@ -536,6 +536,8 @@ interface UnifiedPlayerProps {
   peekQueuedNext?: (currentVideo: VideoFile) => VideoFile | "none" | null;
   /** With nothing queued: stop after this video instead of going on with the album. */
   shouldStopAfter?: (finishedVideo: VideoFile) => boolean;
+  /** Drawn on the picture among the player's own buttons, and hidden together with them. */
+  renderCinemaBar?: ((isHidden: boolean) => React.ReactNode) | null;
   activeFlagPlayback?: {
     flags: any[];
     currentIndex: number;
@@ -914,6 +916,7 @@ function UnifiedPlayerCore({
   onConsumeQueuedNext,
   peekQueuedNext,
   shouldStopAfter,
+  renderCinemaBar,
   activeFlagPlayback,
   flagPlaybackProgress,
   flagPlaybackElapsedSec,
@@ -1886,7 +1889,7 @@ function UnifiedPlayerCore({
   const [loadingSubtitleStreamIdx, setLoadingSubtitleStreamIdx] = useState<number | null>(null);
   const [activeSubtitleTrackId, setActiveSubtitleTrackId] = useState<string | null>(null);
   const [isSubtitlePopoverOpen, setIsSubtitlePopoverOpen] = useState(false);
-  const subtitleStyleWindow = useSubtitleStyleWindow(!cfgStorage.isMapPlayer);
+  const subtitleStyleWindow = useToolWindow(SUBTITLE_STYLE_WINDOW, !cfgStorage.isMapPlayer);
   const [isDetachedCaptionsOpen, setIsDetachedCaptionsOpen] = useState(
     () =>
       !cfgStorage.isMapPlayer &&
@@ -1967,7 +1970,8 @@ function UnifiedPlayerCore({
   const [audioDspSettings, setAudioDspSettings] = useState<AudioDspSettings>(() =>
     loadAudioDspSettings(),
   );
-  const [isAudioStudioOpen, setIsAudioStudioOpen] = useState(false);
+  const audioEqWindow = useToolWindow(AUDIO_EQ_WINDOW, !cfgStorage.isMapPlayer);
+  const isAudioStudioOpen = audioEqWindow.state !== null;
   const shouldAttachAudioDspRef = useRef(false);
   shouldAttachAudioDspRef.current =
     audioDspSettings.eqEnabled || audioDspSettings.waveformVisible || isAudioStudioOpen;
@@ -10366,10 +10370,6 @@ function UnifiedPlayerCore({
       }
 
       if (e.key === "Escape") {
-        if (isAudioStudioOpen) {
-          setIsAudioStudioOpen(false);
-          return;
-        }
         if (isAdvancedZoomOpen) {
           setIsAdvancedZoomOpen(false);
           return;
@@ -10440,10 +10440,9 @@ function UnifiedPlayerCore({
       window.removeEventListener("keyup", handleLockedSecondaryKeyEvent, true);
       window.removeEventListener("keypress", handleLockedSecondaryKeyEvent, true);
     };
-  }, [isActive, forceContinuousPlay, toggleFullscreen, exitCompleteFullscreen, isFullWindow, isFullViewport, isAudioStudioOpen, isAdvancedZoomOpen, isAdvancedStudioOpen, isPicturePopoverOpen, isPlaying, handlePlayPauseToggle, stepFrame, handleSkip, isPlayerLocked, isUndocked, isVisibleInMainWindow, setPopupFullscreenMode]);
+  }, [isActive, forceContinuousPlay, toggleFullscreen, exitCompleteFullscreen, isFullWindow, isFullViewport, isAdvancedZoomOpen, isAdvancedStudioOpen, isPicturePopoverOpen, isPlaying, handlePlayPauseToggle, stepFrame, handleSkip, isPlayerLocked, isUndocked, isVisibleInMainWindow, setPopupFullscreenMode]);
 
   const hasActivePlayerMenu =
-    isAudioStudioOpen ||
     isPicturePopoverOpen ||
     isAdvancedStudioOpen ||
     isAdvancedZoomOpen ||
@@ -17855,6 +17854,8 @@ function UnifiedPlayerCore({
           </div>
         )}
 
+        {(isPopup || !isUndocked) && renderCinemaBar?.(isPlayerLocked || shouldAutoHideControls)}
+
         {/* Top Left Icon Controls Bar (ALWAYS Visible, moves around like Top Right buttons) */}
         <div
           data-font-group="player_overlays"
@@ -18771,7 +18772,7 @@ function UnifiedPlayerCore({
           onHide={() =>
             updateAudioDspSettings((prev) => ({ ...prev, waveformVisible: false }))
           }
-          onOpenSettings={() => setIsAudioStudioOpen(true)}
+          onOpenSettings={audioEqWindow.open}
           onChangeBounds={(bounds) =>
             updateAudioDspSettings((prev) => ({ ...prev, waveformBounds: bounds }))
           }
@@ -19228,6 +19229,7 @@ function UnifiedPlayerCore({
         {/* Minimal Mode (Full Viewport Overlay): Translucent Play/Pause & Compact Buttons at bottom-left + Gapless Footage Scrub */}
         {scrubBarMode === "minimal" && isExpandedMode && (
           <div
+            data-player-lower-controls
             className={`absolute bottom-0 left-0 right-0 ${
               (isClockOverlayOpen && isClockMenuOpen) ||
         (isLocationTextOpen && isLocationMenuOpen) ||
@@ -19410,6 +19412,7 @@ function UnifiedPlayerCore({
       {holdPanel(() => (
       <div
         ref={isPopup ? setPopupLowerPanelEl : lowerPanelRef}
+        data-player-lower-controls
         className={`flex gap-4 select-none ${isMobileView ? "flex-col p-2" : "flex-row"} ${
           isExpandedMode
             ? `absolute bottom-0 left-0 right-0 ${
@@ -19739,14 +19742,8 @@ function UnifiedPlayerCore({
                   onClick={(e) => {
                     e.stopPropagation();
                     kinetiFieldEngine.resumeIfNeeded();
-                    updateAudioDspSettings((prev) => {
-                      const nextEnabled = !prev.eqEnabled;
-                      return {
-                        ...prev,
-                        eqEnabled: nextEnabled,
-                        waveformVisible: nextEnabled ? true : false,
-                      };
-                    });
+                    // Only the sound: the waveform window stays open or closed, as the user left it
+                    updateAudioDspSettings((prev) => ({ ...prev, eqEnabled: !prev.eqEnabled }));
                   }}
                   className={`relative flex items-center gap-1 px-2 h-[26px] rounded-lg border text-[10px] font-mono font-semibold transition-colors shrink-0 cursor-pointer ${
                     audioDspSettings.eqEnabled
@@ -19756,7 +19753,7 @@ function UnifiedPlayerCore({
                   title={
                     audioDspSettings.eqEnabled
                       ? "KinetiField EQ / 3D / 8D is ON, click to turn OFF (or use Waveform settings)"
-                      : "Enable KinetiField EQ, 3D/8D Audio & open Live Waveform"
+                      : "Turn on KinetiField EQ and 3D/8D Audio (the waveform window stays as it is)"
                   }
                 >
                   <AudioWaveform className="w-3.5 h-3.5" />
@@ -22738,7 +22735,7 @@ function UnifiedPlayerCore({
       />
 
       {!isPopup && (
-        <SubtitleStyleWindow state={subtitleStyleWindow.state} onClose={subtitleStyleWindow.close}>
+        <ToolWindow spec={SUBTITLE_STYLE_WINDOW} state={subtitleStyleWindow.state} onClose={subtitleStyleWindow.close}>
           <SubtitleStylePanel
             settings={subtitleSettings}
             scale={activeSubtitleOverride?.scale ?? 1}
@@ -22747,7 +22744,7 @@ function UnifiedPlayerCore({
             onScale={setSubtitleScale}
             onWidth={setSubtitleWidth}
           />
-        </SubtitleStyleWindow>
+        </ToolWindow>
       )}
 
       {/* Detached Resizable Captions Window */}
@@ -22770,13 +22767,12 @@ function UnifiedPlayerCore({
         defaultShowSpeakers={subtitleSettings.activeStyle.chatShowSpeakers}
       />
 
-      {/* KinetiField™ Advanced Audio DSP, 10-Band EQ, 3D/8D & Waveform Studio Modal */}
-      <KinetiFieldSettingsModal
-        isOpen={whenHere(isAudioStudioOpen)}
-        onClose={() => setIsAudioStudioOpen(false)}
-        settings={audioDspSettings}
-        onChange={(next) => updateAudioDspSettings(next)}
-      />
+      {/* KinetiField™ Advanced Audio DSP, 10-Band EQ, 3D/8D & Waveform Studio, in a window of its own */}
+      {!isPopup && (
+        <ToolWindow spec={AUDIO_EQ_WINDOW} state={audioEqWindow.state} onClose={audioEqWindow.close}>
+          <KinetiFieldSettingsPanel settings={audioDspSettings} onChange={updateAudioDspSettings} />
+        </ToolWindow>
+      )}
 
       {/* Could Not Calculate GPS Diagnostic Modal */}
       {isHere && calcGpsFailureModal &&

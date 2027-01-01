@@ -1,10 +1,10 @@
 import React, { useEffect, useRef, useState } from "react";
-import { ArrowLeft, Dices, RotateCcw, SkipForward } from "lucide-react";
+import { ArrowLeft, Dices, GripVertical, RotateCcw, SkipForward } from "lucide-react";
 import { usePlayerLocked } from "../playerLock";
 import { eventWindow, useSurfaceWindow } from "../multiscreen/surfaceContext";
+import { useCinemaBarPlace } from "./cinemaBarPlace";
 import { loadCinemaPrefs, type CinemaPlayItem } from "./cinemaSession";
 
-const SHOWN_FOR_MS = 3500;
 const SIZE_PX = { s: 26, m: 32, l: 42 };
 /** In a small window the bar gets smaller, so that the title still fits. */
 const MAX_SHARE = 1 / 42;
@@ -26,31 +26,17 @@ export const CinemaPlayerBar: React.FC<{
   onSurprise?: () => void;
   /** The player covers the whole window, not only its place in the page. */
   isPlayerFullWindow: boolean;
-}> = ({ item, next, hasEnded, onBack, onNext, onReplay, backTo, isTrip, onSurprise, isPlayerFullWindow }) => {
+  /** The player's buttons are hidden, so this is too. */
+  isHidden: boolean;
+}> = ({ item, next, hasEnded, onBack, onNext, onReplay, backTo, isTrip, onSurprise, isPlayerFullWindow, isHidden }) => {
   const win = useSurfaceWindow();
   const isLocked = usePlayerLocked("main");
-  const [isAwake, setIsAwake] = useState(true);
+  const barRef = useRef<HTMLDivElement>(null);
+  const drag = useCinemaBarPlace(barRef, !isHidden && !hasEnded && !isLocked);
   const [maxSize] = useState(() => SIZE_PX[loadCinemaPrefs().size]);
   const fontSize = `clamp(13px, ${MAX_SHARE * 100}vw, ${maxSize}px)`;
   const onBackRef = useRef(onBack);
   onBackRef.current = onBack;
-
-  useEffect(() => {
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    const wake = () => {
-      setIsAwake(true);
-      if (timer) clearTimeout(timer);
-      timer = setTimeout(() => setIsAwake(false), SHOWN_FOR_MS);
-    };
-    wake();
-    win.addEventListener("pointermove", wake, { passive: true });
-    win.addEventListener("keydown", wake);
-    return () => {
-      if (timer) clearTimeout(timer);
-      win.removeEventListener("pointermove", wake);
-      win.removeEventListener("keydown", wake);
-    };
-  }, [win, item.video.id]);
 
   useEffect(() => {
     if (isLocked) return;
@@ -112,10 +98,14 @@ export const CinemaPlayerBar: React.FC<{
     <div
       data-cinema-bar
       style={{ fontSize }}
-      className={`${position} top-[2.2em] left-1/2 -translate-x-1/2 z-[10000] max-w-[96%] w-max flex items-center gap-[0.8em] p-[0.4em] pr-[1.2em] rounded-full bg-black/80 border border-zinc-600/70 shadow-xl transition-opacity duration-300 ${
-        isAwake ? "opacity-100" : "opacity-0 pointer-events-none"
+      ref={barRef}
+      {...drag}
+      title="Drag to move. Double-click the name to put it back."
+      className={`absolute left-0 top-0 z-30 max-w-[96%] w-max flex items-center gap-[0.8em] p-[0.4em] pr-[1.2em] cursor-move touch-none select-none rounded-full bg-black/80 border border-zinc-600/70 shadow-xl transition-opacity duration-300 ${
+        isHidden ? "opacity-0 pointer-events-none" : "opacity-100"
       }`}
     >
+      <GripVertical className="w-[1em] h-[1em] -mr-[0.5em] text-zinc-400 shrink-0" />
       <button type="button" onClick={onBack} className={primary} title="Your place is remembered (Backspace)">
         <ArrowLeft className="w-[1.1em] h-[1.1em]" /> Back to {backTo}
       </button>

@@ -9,6 +9,7 @@ import {
   TO_STEREO,
   type ChannelMatrix,
 } from "./channelLayout";
+import { createNightLeveler, loadNightLeveler } from "./nightLeveler";
 import {
   AUDIO_PRESETS,
   DEFAULT_AUDIO_DSP_SETTINGS,
@@ -64,6 +65,9 @@ export function loadAudioDspSettings(): AudioDspSettings {
       warmthAmount: Number.isFinite(parsed.warmthAmount)
         ? Math.max(0, Math.min(100, Number(parsed.warmthAmount)))
         : DEFAULT_AUDIO_DSP_SETTINGS.warmthAmount,
+      nightModeStrength: Number.isFinite(parsed.nightModeStrength)
+        ? Math.max(0, Math.min(100, Number(parsed.nightModeStrength)))
+        : DEFAULT_AUDIO_DSP_SETTINGS.nightModeStrength,
       spatial3DDepth: Number.isFinite(parsed.spatial3DDepth)
         ? Math.max(0, Math.min(100, Number(parsed.spatial3DDepth)))
         : DEFAULT_AUDIO_DSP_SETTINGS.spatial3DDepth,
@@ -225,6 +229,7 @@ export interface KinetiFieldTelemetry {
  *   workBus ─┬─ [eqEnabled=false] -> bypassGain ──────────────────────────────────────────────┐
  *            └─ [eqEnabled=true]  -> preamp -> NR -> 10-Band EQ -> Bass -> Treble -> Voice    │
  *                 -> NR LowPass -> Tube Warmth   (all of these run on every channel)          │
+ *                 -> Night Whisper leveler
  *                 -> front L/R: 3D Widener -> 8D Panner -> Room -> Night -> Balance -> Limiter ┤
  *                 -> center, bass and surrounds: own Night -> Balance -> Limiter ─────────────┤
  *                                                                                             ▼
@@ -260,6 +265,11 @@ export class KinetiFieldEngine {
   private speakerChannels: SpeakerChannels = 2;
   private workChannels: SpeakerChannels | null = null;
   private channelProbe: Promise<boolean> | null = null;
+  /** After the warmth stage; Night Whisper goes between the two, for all channels at once. */
+  private leveledBus: GainNode | null = null;
+  private nightLeveler: AudioWorkletNode | null = null;
+  private canLevel = false;
+  private isLeveling = false;
   private deviceChangeTimer: number | null = null;
   private bypassGain: GainNode | null = null;
   private dspOutGain: GainNode | null = null;
@@ -487,7 +497,9 @@ export class KinetiFieldEngine {
     this.warmthWetGain.connect(this.warmthMerge);
 
     // Mid/Side 3D Matrix -> HRTF Panner
-    this.warmthMerge.connect(this.msSplitter);
+    this.leveledBus = ctx.createGain();
+    this.warmthMerge.connect(this.leveledBus);
+    this.leveledBus.connect(this.msSplitter);
     this.msSplitter.connect(this.msLL, 0);
     this.msSplitter.connect(this.msLR, 1);
     this.msSplitter.connect(this.msRL, 0);
@@ -522,6 +534,10 @@ export class KinetiFieldEngine {
     this.stereoSplitter.connect(this.rightAnalyser, 1);
 
     this.channelProbe = loadChannelProbe(ctx);
+    void loadNightLeveler(ctx).then((ok) => {
+      this.canLevel = ok;
+      if (ok) this.applySettings(this.currentSettings);
+    });
     this.readSpeakers(ctx);
     navigator.mediaDevices?.addEventListener?.("devicechange", this.handleDeviceChange);
 
@@ -642,8 +658,8 @@ export class KinetiFieldEngine {
 
   /** Rewires the chain for stereo, 5.1 or 7.1. 8D is made for headphones, so it gets stereo. */
   private syncWorkChannels(ctx: AudioContext): void {
-    const { workBus, warmthMerge, safetyLimiter, dspOutGain } = this;
-    if (!workBus || !warmthMerge || !safetyLimiter || !dspOutGain) return;
+    const { workBus, leveledBus, safetyLimiter, dspOutGain } = this;
+    if (!workBus || !leveledBus || !safetyLimiter || !dspOutGain) return;
     const s = this.currentSettings;
     const wanted: SpeakerChannels = s.eqEnabled && s.audio8DEnabled ? 2 : this.speakerChannels;
     const previous = this.workChannels;
@@ -654,7 +670,7 @@ export class KinetiFieldEngine {
       safetyLimiter.disconnect();
       if (previous !== 2) {
         const old = this.getTail(ctx, previous);
-        warmthMerge.disconnect(old.input);
+        leveledBus.disconnect(old.input);
         old.output.disconnect();
       }
     }
@@ -663,11 +679,33 @@ export class KinetiFieldEngine {
       safetyLimiter.connect(dspOutGain);
     } else {
       const tail = this.getTail(ctx, wanted);
-      warmthMerge.connect(tail.input);
+      leveledBus.connect(tail.input);
       safetyLimiter.connect(tail.frontIn);
       tail.output.connect(dspOutGain);
     }
     this.workChannels = wanted;
+  }
+
+  /** Puts Night Whisper into the chain, or takes it out. False: the browser's compressor has to do it. */
+  private syncNightLeveler(ctx: AudioContext): boolean {
+    const { warmthMerge, leveledBus } = this;
+    if (!this.canLevel || !warmthMerge || !leveledBus) return false;
+    const s = this.currentSettings;
+    const isOn = s.eqEnabled && s.nightModeEnabled;
+    const strength = Math.max(0, Math.min(1, s.nightModeStrength / 100));
+    if (isOn && !this.nightLeveler) this.nightLeveler = createNightLeveler(ctx, strength);
+    this.nightLeveler?.port.postMessage(strength);
+    if (isOn === this.isLeveling || !this.nightLeveler) return true;
+    warmthMerge.disconnect(isOn ? leveledBus : this.nightLeveler);
+    if (isOn) {
+      warmthMerge.connect(this.nightLeveler);
+      this.nightLeveler.connect(leveledBus);
+    } else {
+      this.nightLeveler.disconnect();
+      warmthMerge.connect(leveledBus);
+    }
+    this.isLeveling = isOn;
+    return true;
   }
 
   /** Spreads one movie's channels over the fixed order, whatever layout it comes with. */
@@ -900,10 +938,11 @@ export class KinetiFieldEngine {
     }
     this.roomWetGain?.gain.setTargetAtTime(finalWet, now, 0.03);
 
-    // Night Mode Dynamics Compressor
+    // Night Whisper, with the browser's compressors as a stand-in
+    const isLeveled = this.syncNightLeveler(ctx);
     for (const night of [this.nightCompressor, ...this.tailNightCompressors]) {
       if (!night) continue;
-      if (settings.nightModeEnabled) {
+      if (settings.nightModeEnabled && !isLeveled) {
         night.threshold.setTargetAtTime(-26, now, 0.02);
         night.knee.setTargetAtTime(18, now, 0.02);
         night.ratio.setTargetAtTime(5.5, now, 0.02);

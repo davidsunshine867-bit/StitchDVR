@@ -9100,8 +9100,9 @@ export default function App() {
     return true;
   }, []);
 
-  const cinemaBar = cinemaPlay && cinemaIndex >= 0 && (
+  const renderCinemaBar = cinemaPlay && cinemaIndex >= 0 ? (isHidden: boolean) => (
     <CinemaPlayerBar
+      isHidden={isHidden}
       item={cinemaPlay.items[cinemaIndex]}
       next={cinemaPlay.items[cinemaIndex + 1] ?? null}
       hasEnded={cinemaPlay.hasEnded}
@@ -9113,7 +9114,10 @@ export default function App() {
       onSurprise={cinemaPlay.surprise}
       isPlayerFullWindow={isPlayerFullWindow && !playerPopup}
     />
-  );
+  ) : null;
+  const hasCinemaBar = Boolean(renderCinemaBar);
+  // Over the whole player once it is finished. Before that the player draws the bar itself.
+  const cinemaEndScreen = cinemaPlay?.hasEnded && renderCinemaBar?.(false);
 
   const handlePlayGroupInMain = (group: MapGroup) => {
     if (refuseWhileLocked()) return;
@@ -12030,7 +12034,7 @@ export default function App() {
     }),
   };
   // Cinema has its own bar, with the way back.
-  const mainGroupSurface = mainGroup?.isCinema && cinemaBar ? null : mainGroup ? (
+  const mainGroupSurface = mainGroup?.isCinema && hasCinemaBar ? null : mainGroup ? (
     <MapGroupBanner
       title={mainGroup.title}
       from={mainGroup.isCinema ? "From Cinema" : undefined}
@@ -13068,17 +13072,17 @@ export default function App() {
                   <ResumeNotice
                     onStartOver={handleStartOver}
                     isPlayerFullWindow={isPlayerFullWindow}
-                    isLower={Boolean(cinemaBar)}
+                    isLower={hasCinemaBar}
                   />
                 )}
-                {viewMode === "player" && !playerPopup && cinemaBar}
+                {viewMode === "player" && !playerPopup && cinemaEndScreen}
                 {playerPopup &&
                   createPortal(
                     <SurfaceWindowContext.Provider value={playerPopup.win}>
                       <MapPreviewOverlay player="main" />
                       {mainGroupSurface}
-                      <ResumeNotice onStartOver={handleStartOver} isLower={Boolean(cinemaBar)} />
-                      {cinemaBar}
+                      <ResumeNotice onStartOver={handleStartOver} isLower={hasCinemaBar} />
+                      {cinemaEndScreen}
                     </SurfaceWindowContext.Provider>,
                     playerPopup.host,
                   )}
@@ -13152,6 +13156,7 @@ export default function App() {
                 onConsumeQueuedNext={handleConsumeQueuedNext}
                 peekQueuedNext={peekQueuedNext}
                 shouldStopAfter={shouldStopAfterCinema}
+                renderCinemaBar={cinemaPlay?.hasEnded ? null : renderCinemaBar}
                 onDrillDown={(v) => {
                   setTimeRange({
                     start: getStartOfDay(v.startTime),
