@@ -90,7 +90,7 @@ export function loadAudioDspSettings(): AudioDspSettings {
         ? Math.max(0.15, Math.min(0.95, Number(parsed.visualizerSmoothing)))
         : DEFAULT_AUDIO_DSP_SETTINGS.visualizerSmoothing,
       visualizerBgOpacity: Number.isFinite(parsed.visualizerBgOpacity)
-        ? Math.max(0.08, Math.min(0.95, Number(parsed.visualizerBgOpacity)))
+        ? Math.max(0, Math.min(1, Number(parsed.visualizerBgOpacity)))
         : DEFAULT_AUDIO_DSP_SETTINGS.visualizerBgOpacity,
       waveformBounds:
         bounds &&

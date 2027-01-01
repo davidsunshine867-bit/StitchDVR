@@ -74,15 +74,15 @@ export const KinetiFieldSettingsPanel: React.FC<KinetiFieldSettingsPanelProps> =
               <AudioWaveform className="w-5 h-5 text-cyan-300" />
             </div>
             <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <h2 className="text-sm sm:text-base font-bold tracking-wide text-white truncate">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-sm sm:text-base font-bold tracking-wide text-white">
                   KinetiField™ Spatial Audio &amp; EQ Studio
                 </h2>
                 <span className="px-1.5 py-0.5 rounded text-[9px] font-mono uppercase bg-cyan-950/60 border border-cyan-500/40 text-cyan-300">
                   WebAudio DSP
                 </span>
               </div>
-              <p className="text-[11px] text-zinc-400 truncate">
+              <p className="text-[11px] text-zinc-400">
                 10-Band EQ, HRTF 8D Orbital Panner, 3D Acoustic Stage, Vocal Clarity, Noise Reduction &amp; Live Visualizer
               </p>
             </div>
@@ -608,14 +608,14 @@ export const KinetiFieldSettingsPanel: React.FC<KinetiFieldSettingsPanelProps> =
                         key={st.id}
                         type="button"
                         onClick={() => update({ visualizerStyle: st.id, waveformVisible: true })}
-                        className={`p-2.5 rounded-xl border text-left transition-colors cursor-pointer ${
+                        className={`flex flex-col justify-start p-2.5 rounded-xl border text-left transition-colors cursor-pointer ${
                           active
                             ? "bg-amber-950/45 border-amber-500/70 text-white"
                             : "bg-zinc-900/60 border-zinc-800 text-zinc-300 hover:border-zinc-700"
                         }`}
                       >
-                        <div className="font-semibold text-[11px] truncate">{st.name}</div>
-                        <div className="text-[10px] text-zinc-400 leading-snug mt-0.5 line-clamp-2">
+                        <div className="font-semibold text-[11px] break-words">{st.name}</div>
+                        <div className="text-[10px] text-zinc-400 leading-snug mt-0.5 break-words">
                           {st.description}
                         </div>
                       </button>
@@ -651,7 +651,7 @@ export const KinetiFieldSettingsPanel: React.FC<KinetiFieldSettingsPanelProps> =
                               background: `linear-gradient(135deg, ${theme.primary}, ${theme.accent})`,
                             }}
                           />
-                          <span className="truncate">{theme.name}</span>
+                          <span className="min-w-0 break-words text-left">{theme.name}</span>
                         </button>
                       );
                     })}
@@ -708,13 +708,25 @@ export const KinetiFieldSettingsPanel: React.FC<KinetiFieldSettingsPanelProps> =
                   <SliderRow
                     label="Window Background Opacity"
                     value={Math.round(settings.visualizerBgOpacity * 100)}
-                    min={10}
-                    max={95}
+                    min={0}
+                    max={100}
                     step={5}
                     suffix="%"
                     accent="accent-amber-400"
-                    onChange={(v) => update({ visualizerBgOpacity: v / 100 })}
+                    onChange={(v) => update({ visualizerBgOpacity: v / 100, visualizerNoBackground: false })}
                   />
+                  <div className="flex items-center justify-between gap-3 pt-1">
+                    <div>
+                      <div className="text-zinc-300">Hide Background Completely</div>
+                      <div className="text-[10px] text-zinc-500 leading-snug">
+                        Only the animation shows on the video. Move the mouse over it to move, resize or change it.
+                      </div>
+                    </div>
+                    <ToggleSwitch
+                      checked={settings.visualizerNoBackground}
+                      onChange={(v) => update({ visualizerNoBackground: v })}
+                    />
+                  </div>
                   <div className="flex items-center justify-between pt-1">
                     <span className="text-zinc-300">Neon Glow Aura</span>
                     <ToggleSwitch
@@ -745,7 +757,7 @@ const ToggleSwitch: React.FC<{ checked: boolean; onChange: (v: boolean) => void 
   <button
     type="button"
     onClick={() => onChange(!checked)}
-    className={`px-2.5 py-1 rounded-full text-[10px] font-mono uppercase border transition-colors cursor-pointer ${
+    className={`shrink-0 px-2.5 py-1 rounded-full text-[10px] font-mono uppercase border transition-colors cursor-pointer ${
       checked
         ? "bg-cyan-500/20 border-cyan-400/70 text-cyan-200"
         : "bg-zinc-950 border-zinc-800 text-zinc-500 hover:text-zinc-300"
@@ -772,7 +784,7 @@ const ProcessorCard: React.FC<{
       <div className="flex items-start gap-2 min-w-0">
         <div className="mt-0.5 shrink-0">{icon}</div>
         <div className="min-w-0">
-          <div className="font-semibold text-white truncate">{title}</div>
+          <div className="font-semibold text-white break-words">{title}</div>
           <div className="text-[10px] text-zinc-400 leading-snug">{subtitle}</div>
         </div>
       </div>

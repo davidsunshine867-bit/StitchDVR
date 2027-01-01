@@ -83,6 +83,21 @@ export const WaveformPopupWindow: React.FC<WaveformPopupWindowProps> = ({
   const [isDragging, setIsDragging] = useState(false);
   const [isResizing, setIsResizing] = useState(false);
 
+  // Without a background only the animation shows. The title bar comes back while the mouse moves over it.
+  const [isPointerNear, setIsPointerNear] = useState(false);
+  const pointerTimerRef = useRef<number | null>(null);
+  const notePointer = (isOver: boolean) => {
+    if (pointerTimerRef.current !== null) window.clearTimeout(pointerTimerRef.current);
+    pointerTimerRef.current = isOver ? window.setTimeout(() => setIsPointerNear(false), 2500) : null;
+    setIsPointerNear(isOver);
+  };
+  useEffect(
+    () => () => {
+      if (pointerTimerRef.current !== null) window.clearTimeout(pointerTimerRef.current);
+    },
+    [],
+  );
+
   const peaksRef = useRef<Float32Array>(new Float32Array(64));
   const waterfallHistoryRef = useRef<number[][]>([]);
   const particlesRef = useRef<ParticlePoint[]>([]);
@@ -171,13 +186,15 @@ export const WaveformPopupWindow: React.FC<WaveformPopupWindowProps> = ({
         }
       }
 
-      // Subtle horizon grid
-      ctx.strokeStyle = "rgba(255,255,255,0.045)";
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.moveTo(0, h * 0.5);
-      ctx.lineTo(w, h * 0.5);
-      ctx.stroke();
+      if (!s.visualizerNoBackground) {
+        // Subtle horizon grid
+        ctx.strokeStyle = "rgba(255,255,255,0.045)";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(0, h * 0.5);
+        ctx.lineTo(w, h * 0.5);
+        ctx.stroke();
+      }
 
       const grad = ctx.createLinearGradient(0, h, 0, 0);
       grad.addColorStop(0, palette.secondary);
@@ -599,9 +616,23 @@ export const WaveformPopupWindow: React.FC<WaveformPopupWindowProps> = ({
     if (settings.noiseReductionEnabled) activeBadges.push("NR");
   }
 
+  const isBare =
+    settings.visualizerNoBackground && !isDragging && !isResizing && (isLocked || !isPointerNear);
+  const background = settings.visualizerNoBackground
+    ? isBare
+      ? 0
+      : 0.35
+    : Math.max(0, Math.min(1, settings.visualizerBgOpacity));
+  // Keeps the small text readable when there is little or nothing behind it
+  const textShadow = background < 0.6 ? "0 0 3px #000, 0 1px 2px #000" : undefined;
+  const chrome = `transition-opacity duration-200 ${isBare ? "opacity-0" : "opacity-100"}`;
+
   return (
     <div
       ref={containerRef}
+      data-waveform-window={isBare ? "bare" : "framed"}
+      onPointerMove={() => notePointer(true)}
+      onPointerLeave={() => notePointer(false)}
       data-cc-interactive="true"
       data-wheel-passthrough="true"
       onClick={stopBubble}
@@ -610,34 +641,41 @@ export const WaveformPopupWindow: React.FC<WaveformPopupWindowProps> = ({
       onMouseUp={stopBubble}
       onWheel={stopBubble}
       onContextMenu={stopBubble}
-      className={`absolute z-[42] rounded-2xl border shadow-[0_18px_48px_rgba(0,0,0,0.75)] flex flex-col overflow-hidden select-none ${
+      className={`absolute z-[42] flex flex-col overflow-hidden select-none ${
         isLocked ? "pointer-events-none" : "pointer-events-auto"
       } ${
-        isDragging || isResizing
-          ? "border-cyan-400/80 ring-1 ring-cyan-400/40"
-          : "border-zinc-700/75 hover:border-zinc-500/80"
+        isBare
+          ? ""
+          : `rounded-2xl border ${background > 0.3 ? "shadow-[0_18px_48px_rgba(0,0,0,0.75)]" : ""} ${
+              isDragging || isResizing
+                ? "border-cyan-400/80 ring-1 ring-cyan-400/40"
+                : "border-zinc-700/75 hover:border-zinc-500/80"
+            }`
       }`}
       style={{
         left: `${liveBounds.xPct}%`,
         top: `${liveBounds.yPct}%`,
         width: `${liveBounds.widthPx}px`,
         height: `${liveBounds.heightPx}px`,
-        backgroundColor: `rgba(9, 10, 15, ${Math.max(0.72, settings.visualizerBgOpacity)})`,
+        backgroundColor: `rgba(9, 10, 15, ${background})`,
+        padding: isBare ? 1 : undefined,
+        textShadow,
       }}
     >
       {/* Header Bar (Drag Handle + Status Badges + Style Cycle + Settings + X) */}
       <div
         onPointerDown={beginDrag}
-        className="flex items-center justify-between gap-1.5 px-2.5 py-1.5 border-b border-white/10 bg-zinc-900/70 cursor-grab active:cursor-grabbing shrink-0"
+        className={`flex flex-wrap items-center justify-between gap-1.5 px-2.5 py-1.5 border-b border-white/10 cursor-grab active:cursor-grabbing shrink-0 ${chrome}`}
+        style={{ backgroundColor: `rgba(24, 24, 27, ${0.7 * background})` }}
         title="Drag to move waveform window anywhere • Drag corner or edges to resize"
       >
         <div className="flex items-center gap-1.5 min-w-0">
           <GripHorizontal className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
           <Sparkles className="w-3 h-3 text-cyan-400 shrink-0" />
-          <span className="text-[11px] font-semibold tracking-wide text-white truncate">
+          <span className="text-[11px] font-semibold tracking-wide text-white whitespace-nowrap">
             KinetiField
           </span>
-          <div className="hidden sm:flex items-center gap-0.5 overflow-hidden">
+          <div className="hidden sm:flex flex-wrap items-center gap-0.5">
             {activeBadges.slice(0, 3).map((tag) => (
               <span
                 key={tag}
@@ -655,7 +693,7 @@ export const WaveformPopupWindow: React.FC<WaveformPopupWindowProps> = ({
           </div>
         </div>
 
-        <div className="flex items-center gap-1 shrink-0">
+        <div className="flex items-center gap-1 shrink-0 ml-auto">
           <button
             type="button"
             onClick={handleCycleStyle}
@@ -663,7 +701,7 @@ export const WaveformPopupWindow: React.FC<WaveformPopupWindowProps> = ({
             title={`Style: ${currentStyleObj.name} (click to cycle visualizers)`}
           >
             <Activity className="w-2.5 h-2.5 text-cyan-400" />
-            <span className="max-w-[72px] truncate">{currentStyleObj.name}</span>
+            <span className="whitespace-nowrap">{currentStyleObj.name}</span>
             <ChevronRight className="w-2.5 h-2.5 text-zinc-400" />
           </button>
           <button
@@ -699,8 +737,10 @@ export const WaveformPopupWindow: React.FC<WaveformPopupWindowProps> = ({
         <canvas ref={canvasRef} className="w-full h-full block" />
 
         {settings.visualizerShowTelemetry && (
-          <div className="pointer-events-none absolute left-2 right-4 bottom-1 flex items-center justify-between text-[9px] font-mono text-zinc-400/90">
-            <span className="truncate">
+          <div
+            className={`pointer-events-none absolute left-2 right-4 bottom-1 flex items-center justify-between gap-2 text-[9px] font-mono text-zinc-300/90 ${chrome}`}
+          >
+            <span>
               {settings.eqEnabled
                 ? settings.audio8DEnabled
                   ? "8D HRTF ORBIT"
@@ -737,7 +777,7 @@ export const WaveformPopupWindow: React.FC<WaveformPopupWindowProps> = ({
             className="absolute right-0 bottom-0 w-4 h-4 cursor-nwse-resize flex items-end justify-end p-1"
             title="Drag to resize waveform window"
           >
-            <span className="w-2 h-2 border-r-2 border-b-2 border-cyan-400/75 rounded-br-sm" />
+            <span className={`w-2 h-2 ${chrome} border-r-2 border-b-2 border-cyan-400/75 rounded-br-sm`} />
           </div>
         </>
       )}

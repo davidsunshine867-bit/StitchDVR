@@ -104,7 +104,9 @@ export interface AudioDspSettings {
   visualizerSensitivity: number; // 0.5..2.5
   visualizerSmoothing: number; // 0.2..0.95
   visualizerGlow: boolean;
-  visualizerBgOpacity: number; // 0.1..0.95
+  visualizerBgOpacity: number; // 0..1
+  /** Nothing but the animation on the video: no background, frame or title bar */
+  visualizerNoBackground: boolean;
   visualizerShowTelemetry: boolean;
   waveformBounds: WaveformWindowBounds;
 }
@@ -355,6 +357,7 @@ export const DEFAULT_AUDIO_DSP_SETTINGS: AudioDspSettings = {
   visualizerSmoothing: 0.78,
   visualizerGlow: true,
   visualizerBgOpacity: 0.72,
+  visualizerNoBackground: false,
   visualizerShowTelemetry: true,
   waveformBounds: { ...DEFAULT_WAVEFORM_BOUNDS },
 };
