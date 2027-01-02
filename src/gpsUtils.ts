@@ -1942,7 +1942,8 @@ export function computeCalculatedGpsLookup(
   const missing: GpsMediaItemLike[] = [];
 
   for (const item of items) {
-    if ((item as any).gpsSource === "manual") continue;
+    const src = (item as any).gpsSource;
+    if (src === "manual" || src === "ai_calculated") continue;
     const real = resolveGps(item);
     if (real) {
       const timeMs = getItemTimestampMs(item);
@@ -2027,7 +2028,7 @@ export async function computeCalculatedGpsLookupAsync(
           timeMs,
         });
       }
-    } else if ((item as any).gpsSource !== "manual") {
+    } else if ((item as any).gpsSource !== "manual" && (item as any).gpsSource !== "ai_calculated") {
       missing.push(item);
     }
     if (!slicer && (i + 1) % chunkSize === 0 && performance.now() - lastYield >= 10) {
@@ -2085,7 +2086,7 @@ export function computeCalculatedGpsForItem(
   alreadySorted: boolean = false,
 ): CalculatedGpsMatch | null {
   if (!target || !settings.enabled || allItems.length === 0) return null;
-  if ((target as any).gpsSource === "manual") return null;
+  if ((target as any).gpsSource === "manual" || (target as any).gpsSource === "ai_calculated") return null;
   const resolveGps = getRealGps || ((item: GpsMediaItemLike) => normalizeGpsInput(item.gps));
   if (resolveGps(target)) return null;
 
@@ -2155,7 +2156,7 @@ export async function computeCalculatedGpsForItemAsync(
   isCancelled?: () => boolean,
 ): Promise<CalculatedGpsMatch | null> {
   if (!target || !settings.enabled || allItems.length === 0) return null;
-  if ((target as any).gpsSource === "manual") return null;
+  if ((target as any).gpsSource === "manual" || (target as any).gpsSource === "ai_calculated") return null;
   const resolveGps = getRealGps || ((item: GpsMediaItemLike) => normalizeGpsInput(item.gps));
   if (resolveGps(target)) return null;
 

@@ -14,6 +14,7 @@ import {
 import { VideoFile, Album, AlbumScanStats, Flag, AlbumGroup, isYouTubeAlbum, YouTubeAlbum, YouTubeVideoItem, YouTubeWatchFilter } from '../types';
 import { isPhoto, isSteamDashFragmentName, createPlayableMediaUrl, doesMediaMatchAlbumEntry, compileAlbumEntryMatcher, doesVideoMatchCompiledEntries, formatBytes, formatDuration, safeLocalStorage, safePrompt, safeConfirm, safeAlert, getMobileFiles, saveMobileFiles, getMediaRotations, setMediaRotation, ThumbnailPrioritization, generateConfigExportFilename, exportMediaDatabaseLines, importMediaDatabaseEntry, generateThumb, isThumbDecoderBusy } from '../utils';
 import { ensurePictureModesPersisted } from '../videoAdjustments';
+import { exportConfigTxtWithToast } from '../configExport';
 import { useAppVersion } from '../config/version';
 import { SystemDriveInfo, isTauriDesktop, scanPathMediaSummary, scanNativePaths, createNativeFileProxy } from '../platformFs';
 import { deleteAlbumMediaCache } from '../albumMediaCache';
@@ -54,6 +55,9 @@ import { addManualVideosToYouTubeAlbum, syncAllYouTubeSources, syncSingleYouTube
 import { showAppToast } from '../toastUtils';
 import { YouTubeSearchModal } from './youtube/YouTubeSearchModal';
 import { YouTubeAlbumManagerModal } from './youtube/YouTubeAlbumManagerModal';
+import { useLlmConnection } from '../aiGpsService';
+import { AI_GPS_UPDATED_EVENT, getAiGpsCount } from '../aiGpsStore';
+import { AiGpsReviewModal } from './AiGpsReviewModal';
 
 interface CachedAlbumCoreEntry {
   albumVids: VideoFile[];
@@ -329,6 +333,33 @@ export default function AlbumManager({
   const [newAlbumKind, setNewAlbumKind] = useState<'local' | 'youtube'>('local');
   const [albumCategoryTab, setAlbumCategoryTab] = useState<'all' | 'local' | 'youtube'>('all');
   const [showYouTubeSearch, setShowYouTubeSearch] = useState(false);
+  const { isConnected: isLlmConnected } = useLlmConnection();
+  const [aiSavedCount, setAiSavedCount] = useState<number>(() => getAiGpsCount());
+  const [aiReviewOpen, setAiReviewOpen] = useState(false);
+  const [aiReviewAutoRun, setAiReviewAutoRun] = useState(false);
+
+  useEffect(() => {
+    const sync = () => setAiSavedCount(getAiGpsCount());
+    sync();
+    window.addEventListener(AI_GPS_UPDATED_EVENT, sync);
+    return () => window.removeEventListener(AI_GPS_UPDATED_EVENT, sync);
+  }, []);
+
+  const aiGpsScopeVideos = useMemo(() => {
+    const seen = new Set<string>();
+    const out: VideoFile[] = [];
+    const push = (v: VideoFile) => {
+      if (!v || seen.has(v.id)) return;
+      seen.add(v.id);
+      out.push(v);
+    };
+    for (const v of videos) push(v);
+    for (const list of Object.values(albumVideosCache)) {
+      if (!Array.isArray(list)) continue;
+      for (const v of list) push(v);
+    }
+    return out;
+  }, [videos, albumVideosCache]);
   const [syncingAlbumIds, setSyncingAlbumIds] = useState<Record<string, boolean>>({});
   const [editingAlbumId, setEditingAlbumId] = useState<string | null>(null);
   const [editingInitialFocusPath, setEditingInitialFocusPath] = useState<string | null>(null);
@@ -3380,14 +3411,8 @@ export default function AlbumManager({
       text += `\n`;
     });
     
-    const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = generateConfigExportFilename(albums, appDisplayVersion);
-    
-    link.click();
-    URL.revokeObjectURL(url);
+    const filename = generateConfigExportFilename(albums, appDisplayVersion);
+    void exportConfigTxtWithToast(filename, text);
   };
 
   // Import Album Manager Config from TXT
@@ -3858,6 +3883,39 @@ export default function AlbumManager({
                 <Download className="w-3.5 h-3.5" />
                 <span>Import Config (TXT)</span>
               </button>
+
+              {isLlmConnected && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAiReviewAutoRun(true);
+                      setAiReviewOpen(true);
+                    }}
+                    className="flex items-center gap-1.5 py-1.5 px-3 rounded-lg bg-cyan-600/20 hover:bg-cyan-600/35 text-cyan-200 border border-cyan-500/40 text-xs transition-colors cursor-pointer active:scale-95"
+                    title="Analyze folder hierarchy in one batch prompt to infer missing GPS coordinates"
+                  >
+                    <Sparkles className="w-3.5 h-3.5 text-cyan-300" />
+                    <span>Calculate GPS with AI</span>
+                  </button>
+                  {aiSavedCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAiReviewAutoRun(false);
+                        setAiReviewOpen(true);
+                      }}
+                      className="flex items-center gap-1.5 py-1.5 px-3 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-cyan-200 border border-cyan-500/30 text-xs transition-colors cursor-pointer active:scale-95"
+                      title="Review or delete saved AI-calculated folder GPS entries"
+                    >
+                      <span>Review Calculated GPS</span>
+                      <span className="text-[10px] font-mono text-cyan-300 tabular-nums">
+                        {aiSavedCount}
+                      </span>
+                    </button>
+                  )}
+                </>
+              )}
             </div>
           </div>
         )}
@@ -6590,6 +6648,18 @@ export default function AlbumManager({
         onPlayNow={(item) => {
           setShowYouTubeSearch(false);
           handlePlayYouTubeItemDirect(item);
+        }}
+      />
+      <AiGpsReviewModal
+        isOpen={aiReviewOpen && isLlmConnected}
+        onClose={() => {
+          setAiReviewOpen(false);
+          setAiReviewAutoRun(false);
+        }}
+        videos={aiGpsScopeVideos}
+        autoRunOnOpen={aiReviewAutoRun}
+        onApplied={() => {
+          setAiSavedCount(getAiGpsCount());
         }}
       />
     </div>

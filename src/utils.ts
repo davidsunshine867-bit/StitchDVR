@@ -5245,7 +5245,7 @@ export function formatFolderDisplay(path: string, maxLength: number = 42): strin
  * If the album names exceed the allowed space, it limits each album name to fit in the allowed space.
  *
  * Example output:
- * "2026-09-27 11_49 Stitch V22.4 - Album One, Album Two, Album Three.txt"
+ * "2027-01-01 17h34m StitchDVR V1.1.77 - Album One, Album Two, Album Three.txt"
  */
 export function generateConfigExportFilename(
   albums: { name: string }[],
@@ -5253,12 +5253,15 @@ export function generateConfigExportFilename(
   maxTotalLength: number = 210
 ): string {
   const now = new Date();
-  const dateStr = now.toISOString().split('T')[0];
+  const yyyy = now.getFullYear();
+  const mo = String(now.getMonth() + 1).padStart(2, '0');
+  const dd = String(now.getDate()).padStart(2, '0');
+  const dateStr = `${yyyy}-${mo}-${dd}`;
   const hh = String(now.getHours()).padStart(2, '0');
   const mm = String(now.getMinutes()).padStart(2, '0');
 
   const verString = version ? formatDisplayVersion(version) : getCurrentDisplayVersion();
-  const basePrefix = `${dateStr} ${hh}_${mm} StitchDVR ${verString}`;
+  const basePrefix = `${dateStr} ${hh}h${mm}m StitchDVR ${verString}`;
   const ext = ".txt";
 
   const rawCleanNames = albums

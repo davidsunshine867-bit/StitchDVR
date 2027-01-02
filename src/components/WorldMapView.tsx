@@ -91,6 +91,9 @@ import {
   getGpsFileKey,
 } from "../gpsIndexStore";
 import { getManualGpsOverride } from "../gpsManualStore";
+import { useLlmConnection } from "../aiGpsService";
+import { AI_GPS_UPDATED_EVENT, getAiGpsCount } from "../aiGpsStore";
+import { AiGpsReviewModal } from "./AiGpsReviewModal";
 import { Virtuoso, VirtuosoHandle, type StateSnapshot } from "react-virtuoso";
 import type { GlobeOrbitSnapshot } from "./WorldGlobe3DCanvas";
 import {
@@ -1197,6 +1200,17 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
   const lastHandledPickSeqRef = useRef<number>(0);
   const [showUnassignedMode, setShowUnassignedMode] = useState(false);
   const [isLoadingUnassigned, setIsLoadingUnassigned] = useState(false);
+  const { isConnected: isLlmConnected } = useLlmConnection();
+  const [aiSavedCount, setAiSavedCount] = useState<number>(() => getAiGpsCount());
+  const [aiReviewOpen, setAiReviewOpen] = useState(false);
+  const [aiReviewAutoRun, setAiReviewAutoRun] = useState(false);
+
+  useEffect(() => {
+    const sync = () => setAiSavedCount(getAiGpsCount());
+    sync();
+    window.addEventListener(AI_GPS_UPDATED_EVENT, sync);
+    return () => window.removeEventListener(AI_GPS_UPDATED_EVENT, sync);
+  }, []);
 
   // Embedded Map Player state + Config Sync state
   const [mapPlayerSession, setMapPlayerSession] = useState<MapPlayerSessionState | null>(null);
@@ -4660,6 +4674,41 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
             </button>
           )}
 
+          {isLlmConnected && (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  setAiReviewAutoRun(true);
+                  setAiReviewOpen(true);
+                }}
+                className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-cyan-600/20 hover:bg-cyan-600/35 border border-cyan-500/40 text-cyan-200 text-[11px] font-medium cursor-pointer transition-colors"
+                title="Analyze folder hierarchy in one batch prompt to infer missing GPS coordinates"
+              >
+                <Sparkles className="w-3.5 h-3.5 text-cyan-300" />
+                <span className="hidden lg:inline">Calculate GPS with AI</span>
+                <span className="lg:hidden hidden sm:inline">AI GPS</span>
+              </button>
+              {aiSavedCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAiReviewAutoRun(false);
+                    setAiReviewOpen(true);
+                  }}
+                  className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-cyan-500/30 text-cyan-200 text-[11px] font-medium cursor-pointer transition-colors"
+                  title="Review or remove saved AI-calculated folder GPS entries"
+                >
+                  <span className="hidden lg:inline">Review Calculated GPS</span>
+                  <span className="lg:hidden hidden sm:inline">Review AI</span>
+                  <span className="text-[9.5px] font-mono text-cyan-300 tabular-nums">
+                    {aiSavedCount}
+                  </span>
+                </button>
+              )}
+            </>
+          )}
+
           <button
             type="button"
             onClick={() => enterFullscreen(false)}
@@ -5249,10 +5298,25 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                                 {!pt.isPhotoItem && <VideoTriangle className="group-hover/th:opacity-0" />}
                                 <span
                                   className={`absolute top-1 right-1 text-[8.5px] font-mono px-1 rounded bg-black/80 ${
-                                    pt.isCalculated ? "text-amber-300" : "text-emerald-300"
+                                    pt.gpsSource === "ai_calculated"
+                                      ? "text-cyan-300"
+                                      : pt.isCalculated
+                                        ? "text-amber-300"
+                                        : "text-emerald-300"
                                   }`}
+                                  title={
+                                    pt.gpsSource === "ai_calculated"
+                                      ? `AI Calculated GPS${pt.gpsConfidence != null ? ` (${Math.round(pt.gpsConfidence * 100)}%)` : ""}${pt.gpsReasoning ? ` — ${pt.gpsReasoning}` : ""}`
+                                      : pt.isCalculated
+                                        ? "Calculated GPS (time-window interpolation)"
+                                        : "Real GPS"
+                                  }
                                 >
-                                  {pt.isCalculated ? "Calc" : "Real"}
+                                  {pt.gpsSource === "ai_calculated"
+                                    ? "AI Calc"
+                                    : pt.isCalculated
+                                      ? "Calc"
+                                      : "Real"}
                                 </span>
                                 <div className="absolute inset-0 bg-black/0 group-hover/th:bg-black/35 flex items-center justify-center transition-colors">
                                   <Play className="w-5 h-5 text-white opacity-0 group-hover/th:opacity-100" />
@@ -5347,10 +5411,23 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                             </span>
                             <span
                               className={`text-[9.5px] font-mono font-semibold shrink-0 ${
-                                pt.isCalculated ? "text-amber-400" : "text-emerald-400"
+                                pt.gpsSource === "ai_calculated"
+                                  ? "text-cyan-400"
+                                  : pt.isCalculated
+                                    ? "text-amber-400"
+                                    : "text-emerald-400"
                               }`}
+                              title={
+                                pt.gpsSource === "ai_calculated"
+                                  ? `AI Calculated GPS${pt.gpsConfidence != null ? ` (${Math.round(pt.gpsConfidence * 100)}%)` : ""}${pt.gpsReasoning ? ` — ${pt.gpsReasoning}` : ""}`
+                                  : undefined
+                              }
                             >
-                              {pt.isCalculated ? "Calc" : "Real"}
+                              {pt.gpsSource === "ai_calculated"
+                                ? "AI Calc"
+                                : pt.isCalculated
+                                  ? "Calc"
+                                  : "Real"}
                             </span>
                             <button
                               type="button"
@@ -5406,10 +5483,18 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                             </div>
                             <span
                               className={`text-[9.5px] font-mono font-semibold shrink-0 ${
-                                pt.isCalculated ? "text-amber-400" : "text-emerald-400"
+                                pt.gpsSource === "ai_calculated"
+                                  ? "text-cyan-400"
+                                  : pt.isCalculated
+                                    ? "text-amber-400"
+                                    : "text-emerald-400"
                               }`}
                             >
-                              {pt.isCalculated ? "Calc" : "Real"}
+                              {pt.gpsSource === "ai_calculated"
+                                ? `AI Calc${pt.gpsConfidence != null ? ` ${Math.round(pt.gpsConfidence * 100)}%` : ""}`
+                                : pt.isCalculated
+                                  ? "Calc"
+                                  : "Real"}
                             </span>
                           </div>
 
@@ -5424,11 +5509,17 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
 
                           <div className="mt-0.5 flex items-center justify-between gap-2 text-[9.5px] font-mono text-zinc-500">
                             <span className="truncate tabular-nums">{coordText}</span>
-                            {pt.isCalculated && pt.calcMatch && (
-                              <span className="text-amber-400/90 shrink-0">
-                                {pt.calcMatch.folderSteps} step{pt.calcMatch.folderSteps === 1 ? "" : "s"} ·{" "}
-                                {formatTimeDeltaShort(pt.calcMatch.timeDiffMs)}
+                            {pt.gpsSource === "ai_calculated" && pt.gpsPlaceName ? (
+                              <span className="text-cyan-400/90 truncate max-w-[140px]" title={pt.gpsReasoning || pt.gpsPlaceName}>
+                                {pt.gpsPlaceName}
                               </span>
+                            ) : (
+                              pt.isCalculated && pt.calcMatch && (
+                                <span className="text-amber-400/90 shrink-0">
+                                  {pt.calcMatch.folderSteps} step{pt.calcMatch.folderSteps === 1 ? "" : "s"} ·{" "}
+                                  {formatTimeDeltaShort(pt.calcMatch.timeDiffMs)}
+                                </span>
+                              )
                             )}
                           </div>
 
@@ -5807,16 +5898,20 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                           className={
                             selectedPoint.isUnassigned
                               ? "text-purple-400"
-                              : selectedPoint.isCalculated
-                                ? "text-amber-400"
-                                : "text-emerald-400"
+                              : selectedPoint.gpsSource === "ai_calculated"
+                                ? "text-cyan-400"
+                                : selectedPoint.isCalculated
+                                  ? "text-amber-400"
+                                  : "text-emerald-400"
                           }
                         >
                           {selectedPoint.isUnassigned
                             ? "Unassigned GPS"
-                            : selectedPoint.isCalculated
-                              ? "Calculated GPS"
-                              : "Real GPS"}
+                            : selectedPoint.gpsSource === "ai_calculated"
+                              ? `AI Calculated GPS${selectedPoint.gpsConfidence != null ? ` (${Math.round(selectedPoint.gpsConfidence * 100)}%)` : ""}`
+                              : selectedPoint.isCalculated
+                                ? "Calculated GPS"
+                                : "Real GPS"}
                         </span>
                         {selectedPoint.timestampMs > 0 && (
                           <>
@@ -5936,13 +6031,24 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                         </span>
                       )}
                     </div>
-                    {selectedPoint.isCalculated && selectedPoint.calcMatch && (
-                      <div className="pt-1 border-t border-zinc-800 text-[10px] text-amber-300 leading-snug">
-                        From <strong>{selectedPoint.calcMatch.sourceVideoName}</strong> (
-                        {selectedPoint.calcMatch.folderSteps} folder step
-                        {selectedPoint.calcMatch.folderSteps === 1 ? "" : "s"},{" "}
-                        {formatTimeDeltaShort(selectedPoint.calcMatch.timeDiffMs)} apart)
+                    {selectedPoint.gpsSource === "ai_calculated" ? (
+                      <div className="pt-1 border-t border-zinc-800 text-[10px] text-cyan-300 leading-snug space-y-0.5">
+                        {selectedPoint.gpsPlaceName && (
+                          <div className="font-semibold text-cyan-200">{selectedPoint.gpsPlaceName}</div>
+                        )}
+                        {selectedPoint.gpsReasoning && (
+                          <div className="text-cyan-300/90">{selectedPoint.gpsReasoning}</div>
+                        )}
                       </div>
+                    ) : (
+                      selectedPoint.isCalculated && selectedPoint.calcMatch && (
+                        <div className="pt-1 border-t border-zinc-800 text-[10px] text-amber-300 leading-snug">
+                          From <strong>{selectedPoint.calcMatch.sourceVideoName}</strong> (
+                          {selectedPoint.calcMatch.folderSteps} folder step
+                          {selectedPoint.calcMatch.folderSteps === 1 ? "" : "s"},{" "}
+                          {formatTimeDeltaShort(selectedPoint.calcMatch.timeDiffMs)} apart)
+                        </div>
+                      )
                     )}
                   </div>
 
@@ -7274,6 +7380,32 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
         </div>,
           surfacePortalTarget(saveStitchWindow),
         )}
+      <AiGpsReviewModal
+        isOpen={aiReviewOpen && isLlmConnected}
+        onClose={() => {
+          setAiReviewOpen(false);
+          setAiReviewAutoRun(false);
+        }}
+        videos={(() => {
+          const seen = new Set<string>();
+          const out: VideoFile[] = [];
+          const push = (v: VideoFile) => {
+            if (!v || seen.has(v.id)) return;
+            seen.add(v.id);
+            out.push(v);
+          };
+          for (const p of albumScopedPoints) push(p.video);
+          for (const p of albumScopedUnassignedPoints) push(p.video);
+          if (selectedAlbumIds === null || localAlbums.length === 0) {
+            for (const v of videos) push(v);
+          }
+          return out;
+        })()}
+        autoRunOnOpen={aiReviewAutoRun}
+        onApplied={() => {
+          setAiSavedCount(getAiGpsCount());
+        }}
+      />
     </div>
   );
 };

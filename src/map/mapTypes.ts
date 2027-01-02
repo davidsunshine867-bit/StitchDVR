@@ -1,11 +1,15 @@
 import type { FilterSelectionItem } from "../components/FilterSelectionModal";
 import type { CalculatedGpsMatch, GpsCoordinates, ReverseGeocodeResult } from "../gpsUtils";
-import type { VideoFile } from "../types";
+import type { GpsSource, VideoFile } from "../types";
 
 export interface PlottedMediaPoint {
   video: VideoFile;
   coords: GpsCoordinates;
   isCalculated: boolean;
+  gpsSource?: GpsSource;
+  gpsConfidence?: number;
+  gpsReasoning?: string;
+  gpsPlaceName?: string;
   /** True when the item has neither real nor calculated GPS and is placed in the Bermuda Triangle. */
   isUnassigned?: boolean;
   isPhotoItem: boolean;

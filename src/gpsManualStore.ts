@@ -32,6 +32,10 @@ export interface ManualGpsOverrideRecord {
   previousCoords?: { lat: number; lng: number; alt?: number | null } | null;
   previousWasCalculated?: boolean;
   previousLocationName?: string | null;
+  previousSource?: "manual" | "exif" | "ai_calculated" | "inferred" | "none";
+  previousConfidence?: number;
+  previousReasoning?: string | null;
+  previousPlaceName?: string | null;
 }
 
 export interface CachedCityRegionMatch {
@@ -252,7 +256,12 @@ export async function saveManualGpsOverride(
       ? existing.previousWasCalculated
       : isWrapped
         ? Boolean((rawTarget as SaveManualGpsInput).previousWasCalculated)
-        : (item as any).gpsSource === "inferred";
+        : (item as any).gpsSource === "inferred" || (item as any).gpsSource === "ai_calculated";
+
+    const prevSource = existing?.previousSource ?? (item as any).gpsSource ?? (prevWasCalc ? "inferred" : prevCoords ? "exif" : "none");
+    const prevConfidence = existing?.previousConfidence ?? (item as any).gpsConfidence;
+    const prevReasoning = existing?.previousReasoning ?? (item as any).gpsReasoning ?? null;
+    const prevPlaceName = existing?.previousPlaceName ?? (item as any).gpsPlaceName ?? null;
 
     const prevLoc = existing?.previousLocationName !== undefined
       ? existing.previousLocationName
@@ -281,6 +290,10 @@ export async function saveManualGpsOverride(
       previousCoords: prevCoords,
       previousWasCalculated: prevWasCalc,
       previousLocationName: prevLoc,
+      previousSource: prevSource,
+      previousConfidence: prevConfidence,
+      previousReasoning: prevReasoning,
+      previousPlaceName: prevPlaceName,
     };
 
     indexRecord(rec);
@@ -356,7 +369,18 @@ export async function revertManualGpsOverride(
       removedAny = true;
 
       try {
-        if (existing.previousCoords && !existing.previousWasCalculated) {
+        if (existing.previousCoords && existing.previousSource === "ai_calculated") {
+          (item as any).gps = {
+            lat: existing.previousCoords.lat,
+            lng: existing.previousCoords.lng,
+          };
+          (item as any).altitude = existing.previousCoords.alt ?? null;
+          (item as any).gpsSource = "ai_calculated";
+          (item as any).gpsConfidence = existing.previousConfidence;
+          (item as any).gpsReasoning = existing.previousReasoning ?? null;
+          (item as any).gpsPlaceName = existing.previousPlaceName ?? existing.previousLocationName ?? null;
+          (item as any).locationName = existing.previousLocationName ?? null;
+        } else if (existing.previousCoords && !existing.previousWasCalculated) {
           (item as any).gps = {
             lat: existing.previousCoords.lat,
             lng: existing.previousCoords.lng,
@@ -370,6 +394,8 @@ export async function revertManualGpsOverride(
           (item as any).altitude = null;
           (item as any).gpsSource = "none";
           (item as any).gpsConfidence = undefined;
+          (item as any).gpsReasoning = null;
+          (item as any).gpsPlaceName = null;
           (item as any).locationName = null;
         }
       } catch {

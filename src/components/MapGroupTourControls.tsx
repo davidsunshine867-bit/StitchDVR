@@ -265,6 +265,25 @@ const MiniScrubBar: React.FC<{
   );
 };
 
+const HOLD_DELAY_MS = 500;
+
+/**
+ * Piecewise-linear page scroll rate (pages/sec) while holding << or >>:
+ * - 0.5s: 1 p/s
+ * - 1.0s: 2 p/s
+ * - 5.0s: 5 p/s
+ * - 10.0s: 8 p/s
+ * - 15.0s+: 12 p/s (max)
+ */
+function getPageScrollRate(heldSec: number): number {
+  if (heldSec <= 0.5) return 1;
+  if (heldSec <= 1) return 1 + ((heldSec - 0.5) / 0.5) * 1;
+  if (heldSec <= 5) return 2 + ((heldSec - 1) / 4) * 3;
+  if (heldSec <= 10) return 5 + ((heldSec - 5) / 5) * 3;
+  if (heldSec <= 15) return 8 + ((heldSec - 10) / 5) * 4;
+  return 12;
+}
+
 export const GroupCyclePanel: React.FC<{
   rect: MapScreenThumbRect;
   originRect: MapScreenThumbRect;
@@ -279,15 +298,97 @@ export const GroupCyclePanel: React.FC<{
 }> = ({ rect, originRect, items, windowStart, windowEnd, accentHex, onTurn, onJump, onHoldChange }) => {
   const [isInside, setIsInside] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
-  const isHeld = isInside || isDragging;
+  const [isArrowHolding, setIsArrowHolding] = useState(false);
+  const isHeld = isInside || isDragging || isArrowHolding;
   useEffect(() => {
     onHoldChange(isHeld);
   }, [isHeld, onHoldChange]);
 
+  const onTurnRef = useRef(onTurn);
+  onTurnRef.current = onTurn;
+  const holdTimerRef = useRef<number | null>(null);
+  const holdStartRef = useRef(0);
+  const holdDirRef = useRef<1 | -1 | null>(null);
+  const ignoreNextClickRef = useRef(false);
+
+  const stopHold = useCallback(() => {
+    if (holdTimerRef.current !== null) {
+      window.clearTimeout(holdTimerRef.current);
+      holdTimerRef.current = null;
+    }
+    if (holdDirRef.current !== null) {
+      holdDirRef.current = null;
+      setIsArrowHolding(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    window.addEventListener("blur", stopHold);
+    return () => {
+      window.removeEventListener("blur", stopHold);
+      stopHold();
+    };
+  }, [stopHold]);
+
+  const startHold = useCallback(
+    (direction: 1 | -1, e: React.PointerEvent<HTMLButtonElement>) => {
+      if (e.button !== 0 && e.pointerType === "mouse") return;
+      e.preventDefault();
+      e.stopPropagation();
+      stopHold();
+      ignoreNextClickRef.current = true;
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore if capture is unsupported
+      }
+      holdDirRef.current = direction;
+      holdStartRef.current = performance.now();
+      setIsArrowHolding(true);
+      onTurnRef.current(direction);
+
+      const scheduleNext = (delayMs: number) => {
+        holdTimerRef.current = window.setTimeout(() => {
+          holdTimerRef.current = null;
+          if (holdDirRef.current !== direction) return;
+          onTurnRef.current(direction);
+          const heldSec = (performance.now() - holdStartRef.current) / 1000;
+          const rate = getPageScrollRate(heldSec);
+          scheduleNext(Math.max(16, Math.round(1000 / rate)));
+        }, delayMs);
+      };
+
+      scheduleNext(HOLD_DELAY_MS);
+    },
+    [stopHold],
+  );
+
+  const endHold = useCallback(
+    (e: React.PointerEvent<HTMLButtonElement>) => {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        try {
+          e.currentTarget.releasePointerCapture(e.pointerId);
+        } catch {
+          // Ignore
+        }
+      }
+      stopHold();
+    },
+    [stopHold],
+  );
+
+  const handleArrowClick = useCallback((direction: 1 | -1) => {
+    if (ignoreNextClickRef.current) {
+      ignoreNextClickRef.current = false;
+      return;
+    }
+    onTurnRef.current(direction);
+  }, []);
+
   const total = items.length;
   const totalText = useMemo(() => total.toLocaleString(), [total]);
   const arrowClass =
-    "p-0.5 rounded-full text-zinc-200 hover:text-white hover:bg-zinc-700 cursor-pointer active:scale-90";
+    "p-0.5 rounded-full text-zinc-200 hover:text-white hover:bg-zinc-700 cursor-pointer active:scale-90 touch-none";
 
   return (
     <div
@@ -308,13 +409,31 @@ export const GroupCyclePanel: React.FC<{
       onDoubleClick={(e) => e.stopPropagation()}
     >
       <div className="flex items-center gap-1.5 text-[10.5px] font-semibold whitespace-nowrap" style={{ color: accentHex }}>
-        <button type="button" className={arrowClass} onClick={() => onTurn(-1)} title="Previous thumbnails">
+        <button
+          type="button"
+          className={arrowClass}
+          onPointerDown={(e) => startHold(-1, e)}
+          onPointerUp={endHold}
+          onPointerCancel={endHold}
+          onLostPointerCapture={stopHold}
+          onClick={() => handleArrowClick(-1)}
+          title="Previous thumbnails (hold to scroll faster)"
+        >
           <ChevronsLeft className="w-4 h-4" />
         </button>
         <span className="tabular-nums text-center" style={{ minWidth: `${totalText.length * 2 + 10}ch` }}>
           {windowEnd.toLocaleString()} / {totalText} cycling
         </span>
-        <button type="button" className={arrowClass} onClick={() => onTurn(1)} title="Next thumbnails">
+        <button
+          type="button"
+          className={arrowClass}
+          onPointerDown={(e) => startHold(1, e)}
+          onPointerUp={endHold}
+          onPointerCancel={endHold}
+          onLostPointerCapture={stopHold}
+          onClick={() => handleArrowClick(1)}
+          title="Next thumbnails (hold to scroll faster)"
+        >
           <ChevronsRight className="w-4 h-4" />
         </button>
       </div>

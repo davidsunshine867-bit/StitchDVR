@@ -11,6 +11,7 @@ import {
 } from './gpsUtils';
 import { getCachedMediaDetails, getEffectiveGpsCoords } from './mediaDetailsCache';
 import { getManualGpsOverride } from './gpsManualStore';
+import { getAiGpsForVideo } from './aiGpsStore';
 import { readStoredList } from './workers/mapDataClient';
 import { loadAlbumVideosInBuckets } from './albumMediaCache';
 import {
@@ -34,6 +35,10 @@ export interface GpsItemRecord {
   lat?: number;
   lng?: number;
   loc?: string;
+  src?: 'manual' | 'exif' | 'ai_calculated' | 'inferred';
+  conf?: number;
+  reason?: string;
+  placeName?: string;
 }
 
 export interface AlbumGpsSeedInput {
@@ -405,18 +410,33 @@ export function resolveVideoGpsForMap(
   video: VideoFile | null | undefined,
   candidatePool: VideoFile[],
   calculatedGpsSettings: CalculatedGpsSettings,
-): { coords: GpsCoordinates; isCalculated: boolean } | null {
+): { coords: GpsCoordinates; isCalculated: boolean; gpsSource: 'manual' | 'exif' | 'ai_calculated' | 'inferred'; confidence?: number; reasoning?: string; placeName?: string } | null {
   if (!video) return null;
+  const manual = getManualGpsOverride(video);
+  if (manual) {
+    return { coords: { lat: manual.lat, lng: manual.lng }, isCalculated: false, gpsSource: 'manual', confidence: 1.0, placeName: manual.locationName ?? undefined };
+  }
   const real = resolveRealGpsForVideoSync(video);
   if (real) {
-    return { coords: real, isCalculated: false };
+    return { coords: real, isCalculated: false, gpsSource: 'exif', confidence: 1.0 };
+  }
+  const aiGps = getAiGpsForVideo(video);
+  if (aiGps) {
+    return {
+      coords: { lat: aiGps.lat, lng: aiGps.lon },
+      isCalculated: true,
+      gpsSource: 'ai_calculated',
+      confidence: aiGps.confidence,
+      reasoning: aiGps.reasoning,
+      placeName: aiGps.placeName,
+    };
   }
   if (!calculatedGpsSettings.enabled) {
     return null;
   }
   const cachedCalc = getAnyCachedCalcGpsForVideo(video);
   if (cachedCalc) {
-    return { coords: cachedCalc.coords, isCalculated: true };
+    return { coords: cachedCalc.coords, isCalculated: true, gpsSource: 'inferred' };
   }
   if (candidatePool.length === 0) {
     return null;
@@ -428,7 +448,7 @@ export function resolveVideoGpsForMap(
     (it) => resolveRealGpsForVideoSync(it as VideoFile),
   );
   if (match) {
-    return { coords: match.coords, isCalculated: true };
+    return { coords: match.coords, isCalculated: true, gpsSource: 'inferred' };
   }
   return null;
 }
@@ -467,6 +487,11 @@ export async function resolveVideoGpsForMapAsync(
     } catch {
       // fall through to calculated GPS
     }
+  }
+
+  const aiGps = getAiGpsForVideo(video);
+  if (aiGps) {
+    return { coords: { lat: aiGps.lat, lng: aiGps.lon }, isCalculated: true };
   }
 
   if (!calculatedGpsSettings.enabled) {

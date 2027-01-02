@@ -1224,28 +1224,61 @@ export const AdvancedInfoPanel: React.FC<AdvancedInfoPanelProps> = ({
                   </div>
                 </div>
               ) : calculatedGpsOverride ? (
-                <div className="space-y-1.5 rounded-md bg-amber-950/30 border border-amber-700/40 p-2">
-                  <span className="text-[9.5px] font-semibold uppercase tracking-wide text-amber-400 block">
-                    Calculated GPS
+                <div
+                  className={`space-y-1.5 rounded-md p-2 border ${
+                    video.gpsSource === "ai_calculated"
+                      ? "bg-cyan-950/30 border-cyan-700/40"
+                      : "bg-amber-950/30 border-amber-700/40"
+                  }`}
+                >
+                  <span
+                    className={`text-[9.5px] font-semibold uppercase tracking-wide flex items-center gap-1.5 ${
+                      video.gpsSource === "ai_calculated" ? "text-cyan-300" : "text-amber-400"
+                    }`}
+                  >
+                    <span>{video.gpsSource === "ai_calculated" ? "AI Calculated GPS" : "Calculated GPS"}</span>
+                    {video.gpsSource === "ai_calculated" && typeof video.gpsConfidence === "number" && (
+                      <span className="font-mono text-[9px] text-cyan-200/80 tabular-nums">
+                        ({Math.round(video.gpsConfidence * 100)}%)
+                      </span>
+                    )}
                   </span>
-                  <div className="flex items-start gap-1.5 text-[11.5px] text-amber-200">
+                  <div
+                    className={`flex items-start gap-1.5 text-[11.5px] ${
+                      video.gpsSource === "ai_calculated" ? "text-cyan-100" : "text-amber-200"
+                    }`}
+                  >
                     {calculatedGpsOverride.geo.isOcean ? (
                       <Waves className="w-3.5 h-3.5 text-cyan-400 shrink-0 mt-0.5" />
                     ) : (
-                      <MapPin className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
+                      <MapPin
+                        className={`w-3.5 h-3.5 shrink-0 mt-0.5 ${
+                          video.gpsSource === "ai_calculated" ? "text-cyan-400" : "text-amber-400"
+                        }`}
+                      />
                     )}
                     <span className="break-words leading-snug">
-                      {calculatedGpsOverride.locationLabel}
+                      {video.gpsPlaceName || calculatedGpsOverride.locationLabel}
                     </span>
                   </div>
-                  <div className="text-[10.5px] font-mono text-amber-300/85 tabular-nums">
+                  <div
+                    className={`text-[10.5px] font-mono tabular-nums ${
+                      video.gpsSource === "ai_calculated" ? "text-cyan-300/85" : "text-amber-300/85"
+                    }`}
+                  >
                     {formatGpsForGoogleMaps(calculatedGpsOverride.coords)}
                   </div>
-                  <div className="text-[10px] font-mono text-amber-300/75 break-words">
-                    From {calculatedGpsOverride.sourceVideoName} · {calculatedGpsOverride.folderSteps} step
-                    {calculatedGpsOverride.folderSteps === 1 ? "" : "s"} ·{" "}
-                    {formatTimeDeltaShort(calculatedGpsOverride.timeDiffMs)} apart
-                  </div>
+                  {video.gpsSource === "ai_calculated" && video.gpsReasoning ? (
+                    <div className="text-[10px] font-mono text-cyan-200/80 break-words">
+                      {video.gpsReasoning}
+                    </div>
+                  ) : (
+                    <div className="text-[10px] font-mono text-amber-300/75 break-words">
+                      From {calculatedGpsOverride.sourceVideoName} · {calculatedGpsOverride.folderSteps} step
+                      {calculatedGpsOverride.folderSteps === 1 ? "" : "s"} ·{" "}
+                      {formatTimeDeltaShort(calculatedGpsOverride.timeDiffMs)} apart
+                    </div>
+                  )}
                   <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
                     <button
                       type="button"

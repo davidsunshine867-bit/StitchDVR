@@ -97,14 +97,20 @@ export default function AiVisionSettingsModal({
     setIsTestingLm(false);
     setLmModels(res.models);
     if (res.ok && res.models.length > 0) {
-      if (!config.lmStudioModel) {
-        updateLocal({ lmStudioModel: res.models[0] });
-      }
+      const picked = config.lmStudioModel || res.models[0];
+      updateLocal({
+        lmStudioModel: picked,
+        connectionVerified: true,
+        enabled: true,
+        lastVerifiedModel: picked,
+        lastConnectedAt: Date.now(),
+      });
       setLmStatus({
         ok: true,
-        text: `Connected · ${res.models.length} model${res.models.length === 1 ? '' : 's'} available (${res.models[0]})`,
+        text: `Connected · ${res.models.length} model${res.models.length === 1 ? '' : 's'} available (${picked})`,
       });
     } else {
+      updateLocal({ connectionVerified: false, enabled: false });
       setLmStatus({
         ok: false,
         text: res.error || 'Failed to connect to LM Studio.',
@@ -122,17 +128,23 @@ export default function AiVisionSettingsModal({
     setIsTestingOllama(false);
     setOllamaModels(res.models);
     if (res.ok && res.models.length > 0) {
-      if (!config.ollamaModel) {
-        const preferredVision = res.models.find((m) =>
-          /(vl|vision|llava|gemma3|minicpm|moondream|bakllava)/i.test(m)
-        );
-        updateLocal({ ollamaModel: preferredVision || res.models[0] });
-      }
+      const preferredVision = res.models.find((m) =>
+        /(vl|vision|llava|gemma3|minicpm|moondream|bakllava)/i.test(m)
+      );
+      const picked = config.ollamaModel || preferredVision || res.models[0];
+      updateLocal({
+        ollamaModel: picked,
+        connectionVerified: true,
+        enabled: true,
+        lastVerifiedModel: picked,
+        lastConnectedAt: Date.now(),
+      });
       setOllamaStatus({
         ok: true,
-        text: `Connected · ${res.models.length} model${res.models.length === 1 ? '' : 's'} installed (${res.models[0]})`,
+        text: `Connected · ${res.models.length} model${res.models.length === 1 ? '' : 's'} installed (${picked})`,
       });
     } else {
+      updateLocal({ connectionVerified: false, enabled: false });
       setOllamaStatus({
         ok: false,
         text: res.error || 'Failed to connect to Ollama.',
@@ -145,11 +157,25 @@ export default function AiVisionSettingsModal({
     setGeminiStatus(null);
     const res = await testGeminiConnection(config);
     setIsTestingGemini(false);
+    if (res.ok) {
+      updateLocal({
+        connectionVerified: true,
+        enabled: true,
+        lastVerifiedModel: config.geminiModel,
+        lastConnectedAt: Date.now(),
+      });
+    } else {
+      updateLocal({ connectionVerified: false, enabled: false });
+    }
     setGeminiStatus({ ok: res.ok, text: res.message });
   };
 
   const handleSave = () => {
-    const saved = saveAiVisionConfig(config);
+    const saved = saveAiVisionConfig({
+      ...config,
+      enabled: config.provider === 'off' ? false : Boolean(config.enabled && config.connectionVerified),
+      connectionVerified: config.provider === 'off' ? false : Boolean(config.connectionVerified),
+    });
     onConfigUpdated?.(saved);
     onClose();
   };

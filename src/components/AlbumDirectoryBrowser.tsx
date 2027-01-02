@@ -55,6 +55,9 @@ import AspectLockedFilmstrip, {
 } from "./AspectLockedFilmstrip";
 import BatchRifeExportModal from "./BatchRifeExportModal";
 import { rifeExportQueue, useRifeExportQueue } from "../rifeExportQueue";
+import { useLlmConnection } from "../aiGpsService";
+import { AI_GPS_UPDATED_EVENT, getAiGpsCount } from "../aiGpsStore";
+import { AiGpsReviewModal } from "./AiGpsReviewModal";
 import {
   HardDrive,
   Folder,
@@ -97,6 +100,7 @@ import {
   Gauge,
   ListChecks,
   RotateCcw,
+  Sparkles,
 } from "lucide-react";
 
 export interface AlbumDirectoryBrowserProps {
@@ -2629,6 +2633,17 @@ export default function AlbumDirectoryBrowser({
   const [batchOffsetVideos, setBatchOffsetVideos] = useState<VideoFile[] | null>(null);
   const [batchOffsetInput, setBatchOffsetInput] = useState<string>("+0h");
   const [batchRifeVideos, setBatchRifeVideos] = useState<VideoFile[] | null>(null);
+  const { isConnected: isLlmConnected } = useLlmConnection();
+  const [aiSavedCount, setAiSavedCount] = useState<number>(() => getAiGpsCount());
+  const [aiReviewOpen, setAiReviewOpen] = useState(false);
+  const [aiReviewAutoRun, setAiReviewAutoRun] = useState(false);
+
+  useEffect(() => {
+    const sync = () => setAiSavedCount(getAiGpsCount());
+    sync();
+    window.addEventListener(AI_GPS_UPDATED_EVENT, sync);
+    return () => window.removeEventListener(AI_GPS_UPDATED_EVENT, sync);
+  }, []);
   const exportQueueSnapshot = useRifeExportQueue();
   const [highlightedVideoId, setHighlightedVideoId] = useState<string | null>(null);
 
@@ -3724,6 +3739,40 @@ export default function AlbumDirectoryBrowser({
                 </>
               )}
             </button>
+            {isLlmConnected && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAiReviewAutoRun(true);
+                    setAiReviewOpen(true);
+                  }}
+                  className="px-2 py-1 bg-cyan-600/20 border border-cyan-500/40 hover:bg-cyan-600/35 rounded-md text-[11px] font-medium text-cyan-200 flex items-center gap-1 cursor-pointer transition-colors"
+                  title="Analyze folder hierarchy in one batch prompt to infer missing GPS coordinates"
+                >
+                  <Sparkles className="w-3 h-3 text-cyan-300" />
+                  <span className="hidden lg:inline">Calculate GPS with AI</span>
+                  <span className="lg:hidden">AI GPS</span>
+                </button>
+                {aiSavedCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAiReviewAutoRun(false);
+                      setAiReviewOpen(true);
+                    }}
+                    className="px-2 py-1 bg-zinc-900 border border-cyan-500/30 hover:border-cyan-400/50 rounded-md text-[11px] font-medium text-cyan-200 flex items-center gap-1 cursor-pointer transition-colors"
+                    title="Review or delete saved AI-calculated folder GPS entries"
+                  >
+                    <span className="hidden xl:inline">Review Calculated GPS</span>
+                    <span className="xl:hidden">Review AI</span>
+                    <span className="text-[10px] font-mono text-cyan-300 tabular-nums">
+                      {aiSavedCount}
+                    </span>
+                  </button>
+                )}
+              </>
+            )}
           </div>
         </div>
 
@@ -4696,6 +4745,21 @@ export default function AlbumDirectoryBrowser({
         isOpen={Boolean(batchRifeVideos)}
         videos={batchRifeVideos || []}
         onClose={() => setBatchRifeVideos(null)}
+      />
+
+      <AiGpsReviewModal
+        isOpen={aiReviewOpen && isLlmConnected}
+        onClose={() => {
+          setAiReviewOpen(false);
+          setAiReviewAutoRun(false);
+        }}
+        videos={videos}
+        albumId={album?.id}
+        albumName={album?.name}
+        autoRunOnOpen={aiReviewAutoRun}
+        onApplied={() => {
+          setAiSavedCount(getAiGpsCount());
+        }}
       />
     </div>
   );

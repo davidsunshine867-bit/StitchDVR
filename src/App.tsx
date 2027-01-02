@@ -12141,10 +12141,9 @@ export default function App() {
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => {
+              onClick={async () => {
                 try {
-                  exportSafeModeConfigTxt(albums, appDisplayVersion);
-                  showAppToast("Config exported successfully", "success");
+                  await exportSafeModeConfigTxt(albums, appDisplayVersion);
                 } catch {
                   showAppToast("Failed to export config", "error");
                 }

@@ -75,6 +75,7 @@ import {
   AiVisionProgress,
   getAiVisionConfig,
   getAiProviderDisplayName,
+  isLlmConnected,
   runAiVisionSearch,
 } from '../aiVisionUtils';
 import AiVisionSettingsModal from './AiVisionSettingsModal';
@@ -1490,18 +1491,18 @@ export default function ThumbnailGridView({
                 value={searchQuery}
                 onChange={(e) => onSearchQueryChange(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter' && aiSearchMode && aiConfig.provider !== 'off') {
+                  if (e.key === 'Enter' && aiSearchMode && isLlmConnected(aiConfig)) {
                     e.preventDefault();
                     handleRunAiScan();
                   }
                 }}
                 placeholder={
-                  aiSearchMode && aiConfig.provider !== 'off'
+                  aiSearchMode && isLlmConnected(aiConfig)
                     ? 'AI Visual Search: e.g. "Find a picture of a track light head"...'
                     : 'Search filenames, folders, or partial words...'
                 }
                 className={`w-full bg-zinc-950 border rounded-lg pl-8 pr-8 py-1.5 text-xs font-mono text-zinc-100 placeholder:text-zinc-500 focus:outline-none transition-colors ${
-                  aiSearchMode && aiConfig.provider !== 'off'
+                  aiSearchMode && isLlmConnected(aiConfig)
                     ? 'border-emerald-500/70 focus:border-emerald-400'
                     : 'border-zinc-800 focus:border-blue-500'
                 }`}
@@ -1555,76 +1556,64 @@ export default function ThumbnailGridView({
               <span>Folders</span>
             </button>
 
-            {/* AI Visual Search Controls (Off by default) */}
-            <div className="flex items-center bg-zinc-950 border border-zinc-800 rounded-lg p-0.5 shrink-0">
-              {aiConfig.provider === 'off' ? (
+            {/* AI Visual Search Controls — strictly hidden unless LLM is connected & enabled */}
+            {isLlmConnected(aiConfig) && (
+              <div className="flex items-center bg-zinc-950 border border-zinc-800 rounded-lg p-0.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (isAiScanning) {
+                      aiAbortRef.current?.abort();
+                      setIsAiScanning(false);
+                    } else {
+                      handleRunAiScan();
+                    }
+                  }}
+                  className={`px-2.5 py-1 rounded-md text-xs font-mono font-semibold cursor-pointer transition-colors whitespace-nowrap flex items-center gap-1 ${
+                    isAiScanning
+                      ? 'bg-red-600 hover:bg-red-500 text-white'
+                      : 'bg-emerald-600 hover:bg-emerald-500 text-white'
+                  }`}
+                  title={
+                    isAiScanning
+                      ? 'Stop AI visual scan'
+                      : `Scan thumbnails visually using ${getAiProviderDisplayName(aiConfig.provider)}`
+                  }
+                >
+                  {isAiScanning ? (
+                    <>
+                      <Square className="w-3 h-3 fill-current" />
+                      <span>Stop AI</span>
+                    </>
+                  ) : (
+                    <>
+                      <Sparkles className="w-3.5 h-3.5" />
+                      <span>AI Scan</span>
+                    </>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAiSearchMode((m) => !m)}
+                  className={`px-2 py-1 rounded-md text-[11px] font-mono cursor-pointer transition-colors whitespace-nowrap ${
+                    aiSearchMode
+                      ? 'text-emerald-300 bg-emerald-950/60'
+                      : 'text-zinc-400 hover:text-zinc-200'
+                  }`}
+                  title="Toggle AI natural-language prompt mode (bypasses strict filename filtering)"
+                >
+                  {aiSearchMode ? 'Prompt' : 'Text'}
+                </button>
                 <button
                   type="button"
                   onClick={() => setIsAiSettingsOpen(true)}
-                  className="px-2 py-1 rounded-md text-xs font-mono text-zinc-400 hover:text-white cursor-pointer transition-colors whitespace-nowrap flex items-center gap-1"
-                  title="AI Visual Search is Off by default. Click to connect LM Studio, Ollama, or your own Gemini API key."
+                  className="p-1 rounded-md text-zinc-400 hover:text-white hover:bg-zinc-800 cursor-pointer transition-colors"
+                  title="AI Vision Connection Settings"
                 >
-                  <Sparkles className="w-3.5 h-3.5 text-zinc-500" />
-                  <span>AI: Off</span>
+                  <Sliders className="w-3.5 h-3.5" />
                 </button>
-              ) : (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (isAiScanning) {
-                        aiAbortRef.current?.abort();
-                        setIsAiScanning(false);
-                      } else {
-                        handleRunAiScan();
-                      }
-                    }}
-                    className={`px-2.5 py-1 rounded-md text-xs font-mono font-semibold cursor-pointer transition-colors whitespace-nowrap flex items-center gap-1 ${
-                      isAiScanning
-                        ? 'bg-red-600 hover:bg-red-500 text-white'
-                        : 'bg-emerald-600 hover:bg-emerald-500 text-white'
-                    }`}
-                    title={
-                      isAiScanning
-                        ? 'Stop AI visual scan'
-                        : `Scan thumbnails visually using ${getAiProviderDisplayName(aiConfig.provider)}`
-                    }
-                  >
-                    {isAiScanning ? (
-                      <>
-                        <Square className="w-3 h-3 fill-current" />
-                        <span>Stop AI</span>
-                      </>
-                    ) : (
-                      <>
-                        <Sparkles className="w-3.5 h-3.5" />
-                        <span>AI Scan</span>
-                      </>
-                    )}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setAiSearchMode((m) => !m)}
-                    className={`px-2 py-1 rounded-md text-[11px] font-mono cursor-pointer transition-colors whitespace-nowrap ${
-                      aiSearchMode
-                        ? 'text-emerald-300 bg-emerald-950/60'
-                        : 'text-zinc-400 hover:text-zinc-200'
-                    }`}
-                    title="Toggle AI natural-language prompt mode (bypasses strict filename filtering)"
-                  >
-                    {aiSearchMode ? 'Prompt' : 'Text'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setIsAiSettingsOpen(true)}
-                    className="p-1 rounded-md text-zinc-400 hover:text-white hover:bg-zinc-800 cursor-pointer transition-colors"
-                    title="AI Vision Connection Settings (LM Studio / Ollama / Gemini BYOK)"
-                  >
-                    <Sliders className="w-3.5 h-3.5" />
-                  </button>
-                </>
-              )}
-            </div>
+              </div>
+            )}
           </div>
 
           {/* Media Type Filter */}

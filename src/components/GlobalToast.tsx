@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { AlertTriangle, CheckCircle2, HelpCircle, Info, X, XCircle } from "lucide-react";
+import { AlertTriangle, CheckCircle2, FolderOpen, HelpCircle, Info, X, XCircle } from "lucide-react";
 import { useIsWindowFullscreen } from "../fullscreenState";
 import { requestOpenHotkeyHints } from "../hotkeys";
 import { APP_TOAST_EVENT, AppToastItem } from "../toastUtils";
@@ -103,6 +103,18 @@ export const GlobalToast: React.FC = () => {
               <div className="text-zinc-300 text-[11px] leading-snug break-words">
                 {toast.message}
               </div>
+              {toast.actionLabel && toast.onAction && (
+                <div className="mt-2 flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => toast.onAction?.()}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/35 border border-emerald-400/40 text-emerald-200 text-[11px] font-semibold cursor-pointer transition-colors"
+                  >
+                    <FolderOpen className="w-3.5 h-3.5" />
+                    <span>{toast.actionLabel}</span>
+                  </button>
+                </div>
+              )}
             </div>
             <div className="flex items-center gap-0.5 shrink-0">
               {toast.showHotkeyHintsButton && (

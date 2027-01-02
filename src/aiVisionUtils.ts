@@ -10,7 +10,7 @@ import {
 } from './utils';
 import { getCleanFolderPath } from './searchUtils';
 
-export type AiVisionProvider = 'off' | 'lm_studio' | 'ollama' | 'gemini';
+export type AiVisionProvider = 'off' | 'lm_studio' | 'ollama' | 'gemini_server' | 'gemini';
 export type AiVideoSamplingMode = 'thumbnail' | 'multi_frame';
 export type AiScanMode = 'grid' | 'single';
 
@@ -20,6 +20,8 @@ export function getAiProviderDisplayName(provider: AiVisionProvider): string {
       return 'LM Studio';
     case 'ollama':
       return 'Ollama';
+    case 'gemini_server':
+      return 'Gemini';
     case 'gemini':
       return 'Gemini (BYOK)';
     default:
@@ -87,6 +89,12 @@ export const AI_GRID_PRESETS: AiGridPreset[] = [
 
 export interface AiVisionConfig {
   provider: AiVisionProvider;
+  /** Strict opt-in flag: must be explicitly true AND connectionVerified to show AI UI anywhere outside Settings. */
+  enabled: boolean;
+  /** True only after a successful manual connection test in Settings -> AI & LLM. */
+  connectionVerified: boolean;
+  lastConnectedAt?: number;
+  lastVerifiedModel?: string;
   // Standard LM Studio settings (OpenAI-compatible)
   lmStudioBaseUrl: string;
   lmStudioApiKey: string;
@@ -101,6 +109,8 @@ export interface AiVisionConfig {
   ollamaTemperature: number;
   ollamaMaxTokens: number;
   ollamaTimeoutSec: number;
+  // Server-backed Gemini settings (uses server process.env.GEMINI_API_KEY)
+  geminiServerModel: string;
   // Cloud Gemini settings (Bring Your Own Key only)
   geminiModel: string;
   geminiCustomApiKey: string;
@@ -137,7 +147,9 @@ export interface AiVisionProgress {
 const AI_VISION_CONFIG_KEY = 'stitch_dvr_ai_vision_config';
 
 export const DEFAULT_AI_VISION_CONFIG: AiVisionConfig = {
-  provider: 'off', // Strictly OFF by default until user connects LM Studio, Ollama, or own Gemini key
+  provider: 'off', // Strictly OFF by default until user configures and connects in Settings -> AI & LLM
+  enabled: false,
+  connectionVerified: false,
   lmStudioBaseUrl: 'http://localhost:1234/v1',
   lmStudioApiKey: 'lm-studio',
   lmStudioModel: '',
@@ -150,6 +162,7 @@ export const DEFAULT_AI_VISION_CONFIG: AiVisionConfig = {
   ollamaTemperature: 0.1,
   ollamaMaxTokens: 1200,
   ollamaTimeoutSec: 90,
+  geminiServerModel: 'gemini-helium',
   geminiModel: 'gemini-2.5-flash',
   geminiCustomApiKey: '',
   scanMode: 'grid',
@@ -163,6 +176,26 @@ export const DEFAULT_AI_VISION_CONFIG: AiVisionConfig = {
   confidenceThreshold: 60,
   concurrency: 1,
 };
+
+export function isLlmConnected(config?: AiVisionConfig | null): boolean {
+  const cfg = config ?? getAiVisionConfig();
+  if (!cfg || !cfg.enabled || !cfg.connectionVerified || cfg.provider === 'off') {
+    return false;
+  }
+  if (cfg.provider === 'gemini') {
+    return Boolean((cfg.geminiCustomApiKey || '').trim());
+  }
+  if (cfg.provider === 'lm_studio') {
+    return Boolean((cfg.lmStudioBaseUrl || '').trim());
+  }
+  if (cfg.provider === 'ollama') {
+    return Boolean((cfg.ollamaBaseUrl || '').trim());
+  }
+  if (cfg.provider === 'gemini_server') {
+    return true;
+  }
+  return false;
+}
 
 export function clampGridDimension(val: number, fallback: number = 10): number {
   const n = Math.round(Number(val));
@@ -180,15 +213,23 @@ export function getAiVisionConfig(): AiVisionConfig {
     const raw = safeLocalStorage.getItem(AI_VISION_CONFIG_KEY);
     if (!raw) return { ...DEFAULT_AI_VISION_CONFIG };
     const parsed = JSON.parse(raw);
+    const provider: AiVisionProvider =
+      parsed?.provider === 'lm_studio' ||
+      parsed?.provider === 'ollama' ||
+      parsed?.provider === 'gemini_server' ||
+      parsed?.provider === 'gemini'
+        ? parsed.provider
+        : 'off';
     return {
       ...DEFAULT_AI_VISION_CONFIG,
       ...(parsed || {}),
-      provider:
-        parsed?.provider === 'lm_studio' ||
-        parsed?.provider === 'ollama' ||
-        parsed?.provider === 'gemini'
-          ? parsed.provider
-          : 'off',
+      provider,
+      enabled: parsed?.enabled === true && provider !== 'off',
+      connectionVerified: parsed?.connectionVerified === true && provider !== 'off',
+      geminiServerModel:
+        typeof parsed?.geminiServerModel === 'string' && parsed.geminiServerModel.trim()
+          ? parsed.geminiServerModel.trim()
+          : 'gemini-helium',
       geminiModel: normalizeGeminiModelId(parsed?.geminiModel),
       scanMode: parsed?.scanMode === 'single' ? 'single' : 'grid',
       gridCols: clampGridDimension(parsed?.gridCols, 10),
@@ -205,9 +246,16 @@ export function saveAiVisionConfig(
   partial: Partial<AiVisionConfig>
 ): AiVisionConfig {
   const current = getAiVisionConfig();
+  const nextProvider = partial.provider ?? current.provider;
   const next: AiVisionConfig = {
     ...current,
     ...partial,
+    provider: nextProvider,
+    enabled: nextProvider === 'off' ? false : Boolean(partial.enabled ?? current.enabled),
+    connectionVerified:
+      nextProvider === 'off'
+        ? false
+        : Boolean(partial.connectionVerified ?? current.connectionVerified),
     gridCols: clampGridDimension(partial.gridCols ?? current.gridCols, 10),
     gridRows: clampGridDimension(partial.gridRows ?? current.gridRows, 10),
   };
@@ -229,6 +277,56 @@ export function resetAiVisionConfig(): AiVisionConfig {
     );
   }
   return next;
+}
+
+export async function fetchServerAiStatus(): Promise<{
+  serverGeminiAvailable: boolean;
+  defaultModel: string;
+  availableModels: Array<{ id: string; label: string }>;
+}> {
+  try {
+    const res = await fetch('/api/ai/status', { cache: 'no-store' });
+    if (!res.ok) {
+      return { serverGeminiAvailable: false, defaultModel: 'gemini-helium', availableModels: [] };
+    }
+    const data = await res.json();
+    return {
+      serverGeminiAvailable: Boolean(data?.serverGeminiAvailable),
+      defaultModel: typeof data?.defaultModel === 'string' ? data.defaultModel : 'gemini-helium',
+      availableModels: Array.isArray(data?.availableModels) ? data.availableModels : [],
+    };
+  } catch {
+    return { serverGeminiAvailable: false, defaultModel: 'gemini-helium', availableModels: [] };
+  }
+}
+
+export async function testServerGeminiConnection(
+  model: string = 'gemini-helium'
+): Promise<{ ok: boolean; message: string; model?: string }> {
+  try {
+    const res = await fetch('/api/ai/test', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data?.ok) {
+      return {
+        ok: false,
+        message: data?.message || data?.error || `Server returned HTTP ${res.status}.`,
+      };
+    }
+    return {
+      ok: true,
+      model: data.model || model,
+      message: data.message || `Connected to ${model}.`,
+    };
+  } catch (err: unknown) {
+    return {
+      ok: false,
+      message: err instanceof Error ? err.message : 'Could not reach server Gemini endpoint.',
+    };
+  }
 }
 
 // In-memory cache of AI scan results keyed by query + provider + model + mode + videoId
@@ -1601,8 +1699,16 @@ export async function runAiVisionSearch({
   onResultsBatch?: (results: AiVisionMatchResult[]) => void;
 }): Promise<{ completed: number; matches: number; error?: string }> {
   const cleanQuery = query.trim();
-  if (!cleanQuery || videos.length === 0 || config.provider === 'off') {
+  if (!cleanQuery || videos.length === 0 || !isLlmConnected(config)) {
     return { completed: 0, matches: 0 };
+  }
+
+  if (config.provider === 'gemini_server') {
+    return {
+      completed: 0,
+      matches: 0,
+      error: 'Visual thumbnail search requires a local vision model (LM Studio / Ollama) or Gemini BYOK in Settings -> AI & LLM. Folder-tree AI GPS works with Gemini Server.',
+    };
   }
 
   const emitBatch = (items: AiVisionMatchResult[]) => {
@@ -1619,7 +1725,7 @@ export async function runAiVisionSearch({
     return {
       completed: 0,
       matches: 0,
-      error: 'No Gemini API key entered. Paste your personal Gemini API key in AI Visual Search Settings.',
+      error: 'No Gemini API key entered. Paste your personal Gemini API key in Settings -> AI & LLM.',
     };
   }
 

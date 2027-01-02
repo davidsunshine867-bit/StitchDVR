@@ -4688,6 +4688,56 @@ fn open_in_explorer(path: String, select: Option<bool>) -> Result<explorer::Reve
   explorer::reveal(clean_explorer_path(&path)?, select.unwrap_or(false))
 }
 
+/// Saves an exported config TXT directly into the user's Downloads folder and returns the full saved path.
+#[tauri::command(async)]
+fn save_config_to_downloads(app: tauri::AppHandle, filename: String, content: String) -> Result<String, String> {
+  let download_dir = app
+    .path()
+    .download_dir()
+    .map(normalize_win_pathbuf)
+    .or_else(|_| app.path().app_data_dir().map(normalize_win_pathbuf))
+    .map_err(|e| format!("Could not locate Downloads folder: {e}"))?;
+
+  fs::create_dir_all(&download_dir)
+    .map_err(|e| format!("Failed to prepare Downloads folder: {e}"))?;
+
+  let raw_name = Path::new(filename.trim())
+    .file_name()
+    .and_then(|s| s.to_str())
+    .unwrap_or("StitchDVR_Config.txt");
+  let sanitized: String = raw_name
+    .chars()
+    .map(|c| match c {
+      '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|' | '\0' => '-',
+      _ => c,
+    })
+    .collect();
+  let trimmed = sanitized.trim();
+  let clean_name = if trimmed.is_empty() { "StitchDVR_Config.txt" } else { trimmed };
+
+  let name_path = Path::new(clean_name);
+  let stem = name_path.file_stem().and_then(|s| s.to_str()).unwrap_or("StitchDVR_Config");
+  let ext = name_path.extension().and_then(|s| s.to_str()).unwrap_or("txt");
+
+  let mut dest = normalize_win_pathbuf(download_dir.join(clean_name));
+  if dest.exists() {
+    let mut found = None;
+    for idx in 2..=999u32 {
+      let candidate = normalize_win_pathbuf(download_dir.join(format!("{stem} ({idx}).{ext}")));
+      if !candidate.exists() {
+        found = Some(candidate);
+        break;
+      }
+    }
+    dest = found.ok_or_else(|| "Too many matching config backups in Downloads folder.".to_string())?;
+  }
+
+  fs::write(&dest, content.as_bytes())
+    .map_err(|e| format!("Failed to save config file: {e}"))?;
+
+  Ok(normalize_win_path_str(&dest))
+}
+
 #[tauri::command(async)]
 fn get_drive_properties(path: String) -> Result<DrivePropertiesInfo, String> {
   let clean = normalize_win_cli_str(path.trim());
@@ -8409,6 +8459,7 @@ pub fn run() {
       pick_rife_output_folder,
       probe_video_file_info,
       open_in_explorer,
+      save_config_to_downloads,
       get_drive_properties,
       scan_path_media_summary,
       get_media_file_details,

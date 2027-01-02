@@ -8,6 +8,8 @@ export interface AppToastItem {
   durationMs: number;
   createdAt: number;
   showHotkeyHintsButton?: boolean;
+  actionLabel?: string;
+  onAction?: () => void;
 }
 
 export const APP_TOAST_EVENT = "stitch-app-toast";
@@ -20,10 +22,17 @@ export const showAppToast = (
         variant?: AppToastVariant;
         durationMs?: number;
         showHotkeyHintsButton?: boolean;
+        actionLabel?: string;
+        onAction?: () => void;
       }
     | string,
   variantArg?: AppToastVariant,
-  extraOpts?: { showHotkeyHintsButton?: boolean; durationMs?: number },
+  extraOpts?: {
+    showHotkeyHintsButton?: boolean;
+    durationMs?: number;
+    actionLabel?: string;
+    onAction?: () => void;
+  },
 ): void => {
   if (typeof window === "undefined") return;
   const opts =
@@ -38,6 +47,8 @@ export const showAppToast = (
     durationMs: opts.durationMs ?? 3200,
     createdAt: Date.now(),
     showHotkeyHintsButton: opts.showHotkeyHintsButton,
+    actionLabel: opts.actionLabel,
+    onAction: opts.onAction,
   };
   window.dispatchEvent(new CustomEvent<AppToastItem>(APP_TOAST_EVENT, { detail }));
 };

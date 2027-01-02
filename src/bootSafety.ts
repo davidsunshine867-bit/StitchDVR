@@ -1,3 +1,4 @@
+import { exportConfigTxtWithToast } from "./configExport";
 import { isTauriDesktop } from "./platformFs";
 import { Album } from "./types";
 import {
@@ -265,7 +266,7 @@ export function startBootLockupWatchdog(): () => void {
 /**
  * Standalone TXT config export usable inside Safe Mode without mounting SettingsManager.
  */
-export function exportSafeModeConfigTxt(albums: Album[], displayVersion: string): void {
+export async function exportSafeModeConfigTxt(albums: Album[], displayVersion: string): Promise<void> {
   ensurePictureModesPersisted();
 
   let text = `==================================================\n`;
@@ -332,11 +333,6 @@ export function exportSafeModeConfigTxt(albums: Album[], displayVersion: string)
     text += `\n`;
   });
 
-  const blob = new Blob([text], { type: "text/plain;charset=utf-8" });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = generateConfigExportFilename(albums, displayVersion);
-  link.click();
-  URL.revokeObjectURL(url);
+  const filename = generateConfigExportFilename(albums, displayVersion);
+  await exportConfigTxtWithToast(filename, text);
 }

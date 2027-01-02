@@ -356,6 +356,15 @@ export const openInExplorer = async (path: string, select: boolean): Promise<Exp
   return invoke<ExplorerOutcome>("open_in_explorer", { path, select });
 };
 
+/** Saves a config backup TXT into the OS Downloads folder and returns the full saved path. */
+export const saveConfigToDownloads = async (filename: string, content: string): Promise<string> => {
+  if (!isTauriDesktop()) {
+    throw new Error("Direct save to Downloads is only available in the StitchDVR desktop app.");
+  }
+  const { invoke } = await getTauriCore();
+  return invoke<string>("save_config_to_downloads", { filename, content });
+};
+
 export const getDriveProperties = async (path: string): Promise<DrivePropertiesInfo | null> => {
   if (!isTauriDesktop()) return null;
   const { invoke } = await getTauriCore();
