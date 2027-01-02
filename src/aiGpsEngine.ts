@@ -315,7 +315,7 @@ async function runPool<T>(
   signal: AbortSignal,
   worker: (task: T) => Promise<void>,
 ): Promise<void> {
-  const limit = Math.max(1, Math.min(8, concurrency));
+  const limit = Math.max(1, Math.min(16, concurrency));
   let idx = 0;
   const runOne = async () => {
     while (!signal.aborted) {
@@ -365,7 +365,8 @@ export async function runPass1Now(videosOverride?: VideoFile[], opts?: { chainPa
     return;
   }
 
-  const batchSize = Math.max(5, Math.min(120, gpsCfg.maxFoldersPerBatch || 30));
+  const rawBatchSize = gpsCfg.maxFoldersPerBatch;
+  const batchSize = rawBatchSize <= 0 ? pendingFolders.length : Math.max(1, rawBatchSize);
   const chunks: Array<typeof pendingFolders> = [];
   for (let i = 0; i < pendingFolders.length; i += batchSize) {
     chunks.push(pendingFolders.slice(i, i + batchSize));
@@ -386,7 +387,7 @@ export async function runPass1Now(videosOverride?: VideoFile[], opts?: { chainPa
     pass: 1,
     level: "info",
     title: `Started Pass 1 (${pendingFolders.length} folders)`,
-    reasoning: `Fast JSON hierarchy pass · batch size ${batchSize} · concurrency ${gpsCfg.concurrentPredictions}`,
+    reasoning: `${rawBatchSize <= 0 ? "1-Shot Full Hierarchy" : `Batch size ${batchSize}`} · ±${gpsCfg.neighborFoldersWindow} neighbors · up to ${gpsCfg.includeFilenamesInPass1 ? gpsCfg.sampleFilesPerFolder : 0} filenames/folder · concurrency ${gpsCfg.concurrentPredictions}`,
   });
   emit();
 
@@ -480,7 +481,8 @@ export async function runPass2Now(videosOverride?: VideoFile[]): Promise<void> {
     return;
   }
 
-  const batchSize = Math.max(5, Math.min(60, gpsCfg.maxItemsPerDeepBatch || 20));
+  const rawDeepBatch = gpsCfg.maxItemsPerDeepBatch;
+  const batchSize = rawDeepBatch <= 0 ? pendingItems.length : Math.max(1, rawDeepBatch);
   const chunks: DeepGpsPromptItem[][] = [];
   for (let i = 0; i < pendingItems.length; i += batchSize) {
     chunks.push(pendingItems.slice(i, i + batchSize));
@@ -501,7 +503,7 @@ export async function runPass2Now(videosOverride?: VideoFile[]): Promise<void> {
     pass: 2,
     level: "info",
     title: `Started Pass 2 Detective (${pendingItems.length} items)`,
-    reasoning: `Analyzing filenames, timestamps, and nearby anchors · batch size ${batchSize}`,
+    reasoning: `Analyzing filenames, timestamps, and nearby anchors · ${rawDeepBatch <= 0 ? "1-Shot All Items" : `batch size ${batchSize}`}`,
   });
   emit();
 
@@ -541,6 +543,14 @@ export async function runPass2Now(videosOverride?: VideoFile[]): Promise<void> {
               reasoning: s.reasoning,
             });
           }
+        }
+        if (res.truncated) {
+          pushFeed({
+            pass: 2,
+            level: "warn",
+            title: "Pass 2 hit max_tokens (salvaged partial JSON)",
+            reasoning: `Recovered ${res.suggestions.length} item entries before cutoff. Raise Max Response Tokens or lower Items per Batch in Settings.`,
+          });
         }
         state.pass2DoneItems += chunk.length;
         emit();

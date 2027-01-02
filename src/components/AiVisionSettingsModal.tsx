@@ -462,8 +462,8 @@ export default function AiVisionSettingsModal({
                     <input
                       type="number"
                       min={128}
-                      max={8192}
-                      step={100}
+                      max={500000}
+                      step={1024}
                       value={config.lmStudioMaxTokens}
                       onChange={(e) =>
                         updateLocal({ lmStudioMaxTokens: parseInt(e.target.value, 10) || 1200 })
@@ -673,8 +673,8 @@ export default function AiVisionSettingsModal({
                     <input
                       type="number"
                       min={128}
-                      max={8192}
-                      step={100}
+                      max={500000}
+                      step={1024}
                       value={config.ollamaMaxTokens}
                       onChange={(e) =>
                         updateLocal({ ollamaMaxTokens: parseInt(e.target.value, 10) || 1200 })
@@ -1111,7 +1111,7 @@ export default function AiVisionSettingsModal({
                   <input
                     type="range"
                     min={1}
-                    max={8}
+                    max={16}
                     step={1}
                     value={config.concurrency}
                     onChange={(e) =>

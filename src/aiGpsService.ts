@@ -76,7 +76,30 @@ Your task:
     "reasoning": "Matched landmark within Nevada Trip Jan 2004 itinerary."
   }
 ]
-- Keep reasoning to ONE short sentence (max ~22 words).
+- Keep reasoning to ONE concise factual sentence (~25 words).
+- Only include entries with valid WGS84 coordinates (lat in [-90, 90], lon in [-180, 180]).`;
+
+export const AI_GPS_DETAILED_SYSTEM_PROMPT = `You are an expert geographic itinerary & digital forensics detective for StitchDVR, a photo and video timeline organizer.
+You will receive a JSON payload containing an album name and a relative folder hierarchy (folder paths, neighboring chronological sibling folders, sample filenames, item counts, date hints, and any known EXIF/manual anchor coordinates).
+
+Your task:
+- Infer the most accurate real-world GPS coordinates for EVERY folder whose location can be determined from folder names, parent trip context, sibling chronology, filenames, timestamps, and historical/geographic knowledge.
+- Use deep trip itinerary & timeline reasoning! For example:
+  - "Imperial Palace" inside "Nevada Trip Jan 2004" resolves to the historic Imperial Palace Hotel & Casino on the Las Vegas Strip (Las Vegas, NV), even though it was later renamed.
+  - "Cortez" ordered between "Ely" and "Carlin" in a Nevada road trip resolves to Cortez, NV (not Cortez, CO).
+  - Generic folders like "Day 2", "Photos", "iPhone", or "Misc" may inherit or interpolate from their neighboring folders, filenames, and parent trip destination at appropriate confidence when clearly part of that trip.
+- Provide DETAILED detective reasoning explaining every clue you used (folder name, surrounding neighbor folders, date hints, sample filenames, landmarks, routes/highways, and nearby anchors).
+- Return ONLY a strict JSON array matching this exact structure (no markdown fences, no commentary):
+[
+  {
+    "folderPath": "...",
+    "placeName": "Hoover Dam, NV",
+    "lat": 36.0161,
+    "lon": -114.7377,
+    "confidence": 0.98,
+    "reasoning": "Matched Hoover Dam landmark within the Nevada Trip Jan 2004 itinerary, consistent with US-93 route between Boulder City and Kingman folders and timestamps."
+  }
+]
 - Only include entries with valid WGS84 coordinates (lat in [-90, 90], lon in [-180, 180]).`;
 
 /**
@@ -135,7 +158,17 @@ function stripDrivePrefix(path: string): string {
  * chronological siblings, date range hints, and known EXIF/manual anchors.
  * Never sends one request per photo.
  */
-export function buildFolderTreeHierarchy(videos: VideoFile[]): FolderTreePromptEntry[] {
+export function buildFolderTreeHierarchy(
+  videos: VideoFile[],
+  options?: { neighborWindow?: number; sampleFilesLimit?: number },
+): FolderTreePromptEntry[] {
+  const gpsCfg = getAiGpsConfig();
+  const neighborWindow =
+    options?.neighborWindow ?? gpsCfg.neighborFoldersWindow ?? 4;
+  const sampleFilesLimit =
+    options?.sampleFilesLimit ??
+    (gpsCfg.includeFilenamesInPass1 ? gpsCfg.sampleFilesPerFolder ?? 12 : 0);
+
   const byFolder = new Map<
     string,
     {
@@ -181,8 +214,13 @@ export function buildFolderTreeHierarchy(videos: VideoFile[]): FolderTreePromptE
     }
 
     bucket.itemCount++;
-    if (bucket.sampleFiles.length < 8 && v.name && !bucket.sampleFiles.includes(v.name)) {
-      bucket.sampleFiles.push(v.name.slice(0, 80));
+    if (
+      sampleFilesLimit > 0 &&
+      bucket.sampleFiles.length < sampleFilesLimit &&
+      v.name &&
+      !bucket.sampleFiles.includes(v.name)
+    ) {
+      bucket.sampleFiles.push(v.name.slice(0, 180));
     }
     const ts = v.startTime > 0 ? v.startTime : v.lastModified || 0;
     if (ts > 0) {
@@ -239,8 +277,12 @@ export function buildFolderTreeHierarchy(videos: VideoFile[]): FolderTreePromptE
     const siblingList = childrenByParent.get(parentPath || "") || [];
     const selfIdx = siblingList.indexOf(folderName);
     const nearbySiblings: string[] = [];
-    if (selfIdx !== -1) {
-      for (let i = Math.max(0, selfIdx - 2); i <= Math.min(siblingList.length - 1, selfIdx + 2); i++) {
+    if (selfIdx !== -1 && neighborWindow > 0) {
+      for (
+        let i = Math.max(0, selfIdx - neighborWindow);
+        i <= Math.min(siblingList.length - 1, selfIdx + neighborWindow);
+        i++
+      ) {
         if (i !== selfIdx) nearbySiblings.push(siblingList[i]);
       }
     }
@@ -263,7 +305,9 @@ export function buildFolderTreeHierarchy(videos: VideoFile[]): FolderTreePromptE
       ...(parentPath ? { parentPath } : {}),
       folderName,
       ...(nearbySiblings.length > 0 ? { siblingFolders: nearbySiblings } : {}),
-      ...(bucket.sampleFiles.length > 0 ? { sampleFiles: bucket.sampleFiles.slice(0, 5) } : {}),
+      ...(sampleFilesLimit > 0 && bucket.sampleFiles.length > 0
+        ? { sampleFiles: bucket.sampleFiles.slice(0, sampleFilesLimit) }
+        : {}),
       ...(anchorCoords ? { anchorCoords } : {}),
       itemCount: bucket.itemCount,
       dateHint: formatDateHint(bucket.minTs, bucket.maxTs),
@@ -408,11 +452,11 @@ function sanitizeSuggestions(
       : 0.7;
     const placeName =
       typeof item.placeName === "string" && item.placeName.trim()
-        ? item.placeName.trim().slice(0, 140)
+        ? item.placeName.trim().slice(0, 200)
         : `${lat.toFixed(4)}, ${lon.toFixed(4)}`;
     const reasoning =
       typeof item.reasoning === "string" && item.reasoning.trim()
-        ? item.reasoning.trim().slice(0, 240)
+        ? item.reasoning.trim().slice(0, 1600)
         : "Inferred from folder path and trip itinerary context.";
 
     const existingAi = getAiGpsForFolder(entry.folderPath);
@@ -474,17 +518,25 @@ export async function calculateFolderTreeGpsWithAi({
     throw new Error("No folders found in the selected album or view.");
   }
 
-  const batchCap = folderEntriesOverride ? 250 : Math.max(5, Math.min(250, gpsCfg.maxFoldersPerBatch || 30));
+  const requestedCap = gpsCfg.maxFoldersPerBatch;
+  const batchCap = folderEntriesOverride
+    ? hierarchy.length
+    : requestedCap <= 0
+      ? hierarchy.length
+      : Math.max(1, requestedCap);
   const batchFolders = hierarchy.slice(0, batchCap);
   const entriesByPath = new Map<string, FolderTreePromptEntry>();
   for (const e of batchFolders) {
     entriesByPath.set(normalizeFolderKey(e.folderPath), e);
   }
 
+  const sampleCap = gpsCfg.sampleFilesPerFolder ?? 12;
   const promptPayload = batchFolders.map((f) => ({
     folderPath: f.folderPath,
     ...(f.siblingFolders?.length ? { neighborFolders: f.siblingFolders } : {}),
-    ...(gpsCfg.includeFilenamesInPass1 && f.sampleFiles?.length ? { sampleFiles: f.sampleFiles.slice(0, 5) } : {}),
+    ...(gpsCfg.includeFilenamesInPass1 && sampleCap > 0 && f.sampleFiles?.length
+      ? { sampleFiles: f.sampleFiles.slice(0, sampleCap) }
+      : {}),
     ...(gpsCfg.includeAnchorContext && f.anchorCoords ? { anchorCoords: f.anchorCoords } : {}),
     itemCount: f.itemCount,
     ...(f.dateHint ? { dateHint: f.dateHint } : {}),
@@ -492,6 +544,11 @@ export async function calculateFolderTreeGpsWithAi({
       ? { existingKnownLocation: f.existingKnownLocation }
       : {}),
   }));
+
+  const pass1SystemPrompt = gpsCfg.detailedResponses
+    ? AI_GPS_DETAILED_SYSTEM_PROMPT
+    : AI_GPS_SYSTEM_PROMPT;
+  const configuredMaxTokens = gpsCfg.maxResponseTokens === 0 ? 0 : Math.max(512, gpsCfg.maxResponseTokens || 16384);
 
   if (config.provider === "gemini_server") {
     const model = config.geminiServerModel || "gemini-helium";
@@ -517,6 +574,7 @@ export async function calculateFolderTreeGpsWithAi({
     return {
       suggestions,
       totalFoldersAnalyzed: batchFolders.length,
+      totalFoldersAvailable: hierarchy.length,
       model: data.model || model,
     };
   }
@@ -534,16 +592,15 @@ export async function calculateFolderTreeGpsWithAi({
       headers["Authorization"] = `Bearer ${config.lmStudioApiKey.trim()}`;
     }
     const model = config.lmStudioModel || config.lastVerifiedModel || "local-model";
-    const maxTok = Math.max(1024, gpsCfg.maxResponseTokens || config.lmStudioMaxTokens || 4096);
     const res = await fetch(`${baseUrl}/chat/completions`, {
       method: "POST",
       headers,
       body: JSON.stringify({
         model,
         temperature: gpsCfg.promptTemperature ?? 0.1,
-        max_tokens: maxTok,
+        ...(configuredMaxTokens > 0 ? { max_tokens: configuredMaxTokens } : {}),
         messages: [
-          { role: "system", content: AI_GPS_SYSTEM_PROMPT },
+          { role: "system", content: pass1SystemPrompt },
           { role: "user", content: userPrompt },
         ],
       }),
@@ -586,10 +643,13 @@ export async function calculateFolderTreeGpsWithAi({
         stream: false,
         format: "json",
         messages: [
-          { role: "system", content: AI_GPS_SYSTEM_PROMPT },
+          { role: "system", content: pass1SystemPrompt },
           { role: "user", content: userPrompt },
         ],
-        options: { temperature: gpsCfg.promptTemperature ?? 0.1, num_predict: Math.max(1024, gpsCfg.maxResponseTokens || 4096) },
+        options: {
+          temperature: gpsCfg.promptTemperature ?? 0.1,
+          ...(configuredMaxTokens > 0 ? { num_predict: configuredMaxTokens } : {}),
+        },
       }),
       signal,
     });
@@ -623,11 +683,12 @@ export async function calculateFolderTreeGpsWithAi({
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        systemInstruction: { parts: [{ text: AI_GPS_SYSTEM_PROMPT }] },
+        systemInstruction: { parts: [{ text: pass1SystemPrompt }] },
         contents: [{ role: "user", parts: [{ text: userPrompt }] }],
         generationConfig: {
           responseMimeType: "application/json",
-          temperature: 0.1,
+          temperature: gpsCfg.promptTemperature ?? 0.1,
+          ...(configuredMaxTokens > 0 ? { maxOutputTokens: configuredMaxTokens } : {}),
         },
       }),
       signal,
@@ -665,7 +726,23 @@ Return ONLY a strict JSON array matching:
     "reasoning": "Shot 12 minutes after Hoover Dam anchor along US-93."
   }
 ]
-Keep reasoning to ONE short sentence.`;
+Keep reasoning to ONE concise sentence.`;
+
+export const AI_DEEP_GPS_DETAILED_SYSTEM_PROMPT = `You are an expert geographic & timeline forensics detective for StitchDVR, a photo and video timeline organizer.
+You will receive a JSON array of photos/videos with their folderPath, filename, timestamp, folder anchor (if any), and neighboring items' filenames/locations.
+Analyze every item carefully using folder hierarchy, chronological timestamps, burst sequences, filename prefixes/clues, and itinerary travel speeds between known anchors to estimate the most accurate GPS coordinates for EACH item.
+Provide DETAILED detective reasoning explaining the timeline, folder, filename, and geographic route clues used.
+Return ONLY a strict JSON array matching:
+[
+  {
+    "videoId": "...",
+    "placeName": "Hoover Dam Overlook, NV",
+    "lat": 36.0161,
+    "lon": -114.7377,
+    "confidence": 0.85,
+    "reasoning": "Captured 12 minutes after the Boulder City EXIF anchor heading east along US-93 toward Hoover Dam, matching neighboring spillway clip timestamps and folder chronology."
+  }
+]`;
 
 export interface DeepGpsPromptItem {
   video: VideoFile;
@@ -688,7 +765,7 @@ export async function calculateDeepItemGpsWithAi({
   items: DeepGpsPromptItem[];
   config?: AiVisionConfig;
   signal?: AbortSignal;
-}): Promise<{ suggestions: AiGpsDeepItemSuggestion[]; model: string }> {
+}): Promise<{ suggestions: AiGpsDeepItemSuggestion[]; model: string; truncated?: boolean }> {
   const config = providedConfig || getAiVisionConfig();
   const gpsCfg = getAiGpsConfig();
   if (!isLlmConnected(config)) {
@@ -696,9 +773,15 @@ export async function calculateDeepItemGpsWithAi({
   }
   if (!items.length) return { suggestions: [], model: "" };
 
-  const capped = items.slice(0, Math.max(1, Math.min(60, gpsCfg.maxItemsPerDeepBatch || 20)));
+  const deepCap = gpsCfg.maxItemsPerDeepBatch === 0 ? items.length : Math.max(1, gpsCfg.maxItemsPerDeepBatch || 25);
+  const capped = items.slice(0, deepCap);
   const byId = new Map<string, DeepGpsPromptItem>();
   for (const it of capped) byId.set(it.video.id, it);
+
+  const deepSystemPrompt = gpsCfg.detailedResponses
+    ? AI_DEEP_GPS_DETAILED_SYSTEM_PROMPT
+    : AI_DEEP_GPS_SYSTEM_PROMPT;
+  const configuredMaxTokens = gpsCfg.maxResponseTokens === 0 ? 0 : Math.max(512, gpsCfg.maxResponseTokens || 16384);
 
   const payload = capped.map((it) => ({
     videoId: it.video.id,
@@ -734,14 +817,14 @@ export async function calculateDeepItemGpsWithAi({
         folderPath: source.folderPath,
         placeName:
           typeof r.placeName === "string" && r.placeName.trim()
-            ? r.placeName.trim().slice(0, 140)
+            ? r.placeName.trim().slice(0, 200)
             : `${lat.toFixed(4)}, ${lon.toFixed(4)}`,
         lat: Math.round(lat * 1e6) / 1e6,
         lon: Math.round(lon * 1e6) / 1e6,
         confidence,
         reasoning:
           typeof r.reasoning === "string" && r.reasoning.trim()
-            ? r.reasoning.trim().slice(0, 240)
+            ? r.reasoning.trim().slice(0, 1600)
             : "Refined from folder structure and timeline context.",
         model: modelUsed,
       });
@@ -768,7 +851,7 @@ export async function calculateDeepItemGpsWithAi({
   }
 
   const userPrompt = `Refine GPS coordinates for these items and return strictly typed JSON:\n${JSON.stringify(
-    { items: payload },
+    { totalItems: payload.length, items: payload },
     null,
     2,
   )}`;
@@ -784,9 +867,9 @@ export async function calculateDeepItemGpsWithAi({
       body: JSON.stringify({
         model,
         temperature: gpsCfg.promptTemperature ?? 0.1,
-        max_tokens: Math.max(1024, gpsCfg.maxResponseTokens || config.lmStudioMaxTokens || 4096),
+        ...(configuredMaxTokens > 0 ? { max_tokens: configuredMaxTokens } : {}),
         messages: [
-          { role: "system", content: AI_DEEP_GPS_SYSTEM_PROMPT },
+          { role: "system", content: deepSystemPrompt },
           { role: "user", content: userPrompt },
         ],
       }),
@@ -801,8 +884,12 @@ export async function calculateDeepItemGpsWithAi({
     const finishReason = choice?.finish_reason || null;
     const rawContent = String(choice?.message?.content || "").trim();
     const content = rawContent || String(choice?.message?.reasoning_content || "");
-    const { items: parsed } = parseJsonArrayFromText(content, { finishReason });
-    return { suggestions: sanitizeDeep(parsed, model), model };
+    const { items: parsed, salvagedFromTruncation } = parseJsonArrayFromText(content, { finishReason });
+    return {
+      suggestions: sanitizeDeep(parsed, model),
+      model,
+      truncated: finishReason === "length" || salvagedFromTruncation,
+    };
   }
 
   if (config.provider === "ollama") {
@@ -819,12 +906,12 @@ export async function calculateDeepItemGpsWithAi({
         stream: false,
         format: "json",
         messages: [
-          { role: "system", content: AI_DEEP_GPS_SYSTEM_PROMPT },
+          { role: "system", content: deepSystemPrompt },
           { role: "user", content: userPrompt },
         ],
         options: {
           temperature: gpsCfg.promptTemperature ?? 0.1,
-          num_predict: Math.max(1024, gpsCfg.maxResponseTokens || 4096),
+          ...(configuredMaxTokens > 0 ? { num_predict: configuredMaxTokens } : {}),
         },
       }),
       signal,
@@ -836,8 +923,12 @@ export async function calculateDeepItemGpsWithAi({
     const data = await res.json();
     const finishReason = data?.done_reason || null;
     const content = String(data?.message?.content || "");
-    const { items: parsed } = parseJsonArrayFromText(content, { finishReason });
-    return { suggestions: sanitizeDeep(parsed, model), model };
+    const { items: parsed, salvagedFromTruncation } = parseJsonArrayFromText(content, { finishReason });
+    return {
+      suggestions: sanitizeDeep(parsed, model),
+      model,
+      truncated: finishReason === "length" || salvagedFromTruncation,
+    };
   }
 
   if (config.provider === "gemini") {
@@ -851,9 +942,13 @@ export async function calculateDeepItemGpsWithAi({
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        systemInstruction: { parts: [{ text: AI_DEEP_GPS_SYSTEM_PROMPT }] },
+        systemInstruction: { parts: [{ text: deepSystemPrompt }] },
         contents: [{ role: "user", parts: [{ text: userPrompt }] }],
-        generationConfig: { responseMimeType: "application/json", temperature: gpsCfg.promptTemperature ?? 0.1 },
+        generationConfig: {
+          responseMimeType: "application/json",
+          temperature: gpsCfg.promptTemperature ?? 0.1,
+          ...(configuredMaxTokens > 0 ? { maxOutputTokens: configuredMaxTokens } : {}),
+        },
       }),
       signal,
     });
@@ -863,8 +958,8 @@ export async function calculateDeepItemGpsWithAi({
     }
     const data = await res.json();
     const text = String(data?.candidates?.[0]?.content?.parts?.[0]?.text || "[]");
-    const { items: parsed } = parseJsonArrayFromText(text);
-    return { suggestions: sanitizeDeep(parsed, model), model };
+    const { items: parsed, salvagedFromTruncation } = parseJsonArrayFromText(text);
+    return { suggestions: sanitizeDeep(parsed, model), model, truncated: salvagedFromTruncation };
   }
 
   throw new Error("Unsupported LLM provider.");

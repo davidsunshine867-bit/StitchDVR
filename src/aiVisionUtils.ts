@@ -324,7 +324,7 @@ export function getAiVisionConfig(): AiVisionConfig {
       gridRows: clampGridDimension(parsed?.gridRows, 10),
       gridShowCoords: parsed?.gridShowCoords !== false,
       gridTwoPassVerify: Boolean(parsed?.gridTwoPassVerify),
-      concurrency: Math.max(1, Math.min(8, Math.round(Number(parsed?.concurrency) || 1))),
+      concurrency: Math.max(1, Math.min(16, Math.round(Number(parsed?.concurrency) || 1))),
       detectedContextSize:
         Number.isFinite(Number(parsed?.detectedContextSize)) && Number(parsed?.detectedContextSize) > 0
           ? Math.round(Number(parsed.detectedContextSize))

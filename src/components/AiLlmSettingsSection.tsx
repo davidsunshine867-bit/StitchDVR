@@ -697,22 +697,52 @@ export const AiLlmSettingsSection: React.FC<AiLlmSettingsSectionProps> = ({
               AI GPS Strategy &amp; Performance Settings
             </h4>
             <p className="text-[11px] text-zinc-400 mt-1 max-w-2xl leading-relaxed">
-              <strong className="text-cyan-300">Fastest Accurate Method:</strong> Pass 1 sends a compact JSON tree of GPS-less folders (plus sample filenames &amp; nearby real anchors) to drop one high-confidence <span className="font-mono text-zinc-200">ai_calculated</span> anchor per folder so your map populates in seconds. Pass 2 then runs in the background as a geographic detective, refining individual unlocated photos/videos using sibling names and timelines.
+              <strong className="text-cyan-300">Fastest Accurate Method:</strong> Pass 1 sends folder hierarchy (with neighboring folders, filenames &amp; nearby anchors) for quick folder anchors, then Pass 2 refines every unlocated photo/video. Set batch sizes to <span className="font-mono text-zinc-200">0</span> to send everything in <span className="font-mono text-zinc-200">1 shot</span> for high-context models (up to 480K+ tokens).
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => {
-              const def = resetAiGpsConfig();
-              setGpsCfg(def);
-              commit({ concurrency: def.concurrentPredictions });
-              showAppToast({ variant: "info", title: "AI GPS Defaults Restored", message: "Performance settings reset to recommended defaults." });
-            }}
-            className="px-2.5 py-1 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-[11px] font-mono text-zinc-300 flex items-center gap-1 cursor-pointer"
-          >
-            <RotateCcw className="w-3 h-3" />
-            <span>Defaults</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                const targetTok =
+                  config.detectedContextSize && config.detectedContextSize >= 65536
+                    ? Math.min(480000, config.detectedContextSize)
+                    : 256000;
+                commitGps({
+                  maxFoldersPerBatch: 0,
+                  maxItemsPerDeepBatch: 0,
+                  neighborFoldersWindow: 12,
+                  sampleFilesPerFolder: 2000,
+                  maxResponseTokens: targetTok,
+                  detailedResponses: true,
+                  includeFilenamesInPass1: true,
+                  includeAnchorContext: true,
+                });
+                showAppToast({
+                  variant: "success",
+                  title: "1-Shot High Context Applied",
+                  message: `All folders & items in 1 shot · ${targetTok.toLocaleString()} max tokens · ±12 neighbors · up to 2,000 filenames/folder.`,
+                });
+              }}
+              className="px-2.5 py-1 rounded-lg bg-cyan-600/20 hover:bg-cyan-600/35 border border-cyan-500/40 text-[11px] font-mono text-cyan-200 cursor-pointer"
+              title="Send all folders/items in 1 shot with rich filename & neighbor context for 256K–480K+ context models"
+            >
+              1-Shot High Context (256K+)
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const def = resetAiGpsConfig();
+                setGpsCfg(def);
+                commit({ concurrency: def.concurrentPredictions });
+                showAppToast({ variant: "info", title: "AI GPS Defaults Restored", message: "Performance settings reset to recommended defaults." });
+              }}
+              className="px-2.5 py-1 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-[11px] font-mono text-zinc-300 flex items-center gap-1 cursor-pointer"
+            >
+              <RotateCcw className="w-3 h-3" />
+              <span>Defaults</span>
+            </button>
+          </div>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs font-mono">
@@ -735,35 +765,88 @@ export const AiLlmSettingsSection: React.FC<AiLlmSettingsSectionProps> = ({
             <input
               type="number"
               min={1}
-              max={8}
+              max={16}
               value={gpsCfg.concurrentPredictions}
               onChange={(e) =>
-                commitGps({ concurrentPredictions: Math.max(1, Math.min(8, Math.round(Number(e.target.value) || 1))) })
+                commitGps({ concurrentPredictions: Math.max(1, Math.min(16, Math.round(Number(e.target.value) || 1))) })
               }
               className="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-zinc-100 tabular-nums"
             />
           </div>
 
           <div className="space-y-1">
-            <label className="text-[10.5px] text-zinc-400 block">Pass 1 Folders / Batch</label>
+            <div className="flex items-center justify-between gap-1">
+              <label className="text-[10.5px] text-zinc-400 block">Pass 1 Folders / Batch (0 = All)</label>
+              <button
+                type="button"
+                onClick={() => commitGps({ maxFoldersPerBatch: gpsCfg.maxFoldersPerBatch === 0 ? 30 : 0 })}
+                className="text-[9.5px] text-cyan-300 hover:underline cursor-pointer"
+              >
+                {gpsCfg.maxFoldersPerBatch === 0 ? "All (1 Shot)" : "Set 1-Shot"}
+              </button>
+            </div>
             <input
               type="number"
-              min={5}
-              max={120}
+              min={0}
+              max={10000}
               value={gpsCfg.maxFoldersPerBatch}
-              onChange={(e) => commitGps({ maxFoldersPerBatch: Number(e.target.value) || 30 })}
+              onChange={(e) => commitGps({ maxFoldersPerBatch: Number(e.target.value) })}
               className="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-zinc-100 tabular-nums"
             />
           </div>
 
           <div className="space-y-1">
-            <label className="text-[10.5px] text-zinc-400 block">Pass 2 Items / Batch</label>
+            <div className="flex items-center justify-between gap-1">
+              <label className="text-[10.5px] text-zinc-400 block">Pass 2 Items / Batch (0 = All)</label>
+              <button
+                type="button"
+                onClick={() => commitGps({ maxItemsPerDeepBatch: gpsCfg.maxItemsPerDeepBatch === 0 ? 25 : 0 })}
+                className="text-[9.5px] text-cyan-300 hover:underline cursor-pointer"
+              >
+                {gpsCfg.maxItemsPerDeepBatch === 0 ? "All (1 Shot)" : "Set 1-Shot"}
+              </button>
+            </div>
             <input
               type="number"
-              min={5}
-              max={60}
+              min={0}
+              max={50000}
               value={gpsCfg.maxItemsPerDeepBatch}
-              onChange={(e) => commitGps({ maxItemsPerDeepBatch: Number(e.target.value) || 20 })}
+              onChange={(e) => commitGps({ maxItemsPerDeepBatch: Number(e.target.value) })}
+              className="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-zinc-100 tabular-nums"
+            />
+          </div>
+
+          <div className="space-y-1">
+            <label
+              className="text-[10.5px] text-zinc-400 block"
+              title="Number of sibling folders included before AND after each folder for route context (e.g. 2 = 2 before + 2 after)"
+            >
+              Neighbor Folders (± Before/After)
+            </label>
+            <input
+              type="number"
+              min={0}
+              max={100}
+              value={gpsCfg.neighborFoldersWindow}
+              onChange={(e) => commitGps({ neighborFoldersWindow: Number(e.target.value) })}
+              className="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-zinc-100 tabular-nums"
+            />
+          </div>
+
+          <div className="space-y-1">
+            <label
+              className="text-[10.5px] text-zinc-400 block"
+              title="Maximum sample filenames sent per folder in Pass 1 (set 2000–10000 to send entire folders)"
+            >
+              Sample Filenames / Folder
+            </label>
+            <input
+              type="number"
+              min={0}
+              max={10000}
+              step={5}
+              value={gpsCfg.sampleFilesPerFolder}
+              onChange={(e) => commitGps({ sampleFilesPerFolder: Number(e.target.value) })}
               className="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-zinc-100 tabular-nums"
             />
           </div>
@@ -782,39 +865,65 @@ export const AiLlmSettingsSection: React.FC<AiLlmSettingsSectionProps> = ({
           </div>
 
           <div className="space-y-1">
-            <label className="text-[10.5px] text-zinc-400 block">Idle Delay (sec)</label>
-            <input
-              type="number"
-              min={1}
-              max={30}
-              value={Math.round(gpsCfg.idleDelayMs / 1000)}
-              onChange={(e) => commitGps({ idleDelayMs: Math.max(1, Math.min(30, Number(e.target.value) || 3)) * 1000 })}
-              className="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-zinc-100 tabular-nums"
-            />
+            <label className="text-[10.5px] text-zinc-400 block">Idle Delay (sec) &amp; Temp</label>
+            <div className="grid grid-cols-2 gap-1.5">
+              <input
+                type="number"
+                min={1}
+                max={30}
+                title="Idle Delay (seconds)"
+                value={Math.round(gpsCfg.idleDelayMs / 1000)}
+                onChange={(e) => commitGps({ idleDelayMs: Math.max(1, Math.min(30, Number(e.target.value) || 3)) * 1000 })}
+                className="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-2 py-1.5 text-zinc-100 tabular-nums"
+              />
+              <input
+                type="number"
+                min={0}
+                max={1}
+                step={0.05}
+                title="LLM Temperature"
+                value={gpsCfg.promptTemperature}
+                onChange={(e) => commitGps({ promptTemperature: Number(e.target.value) })}
+                className="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-2 py-1.5 text-zinc-100 tabular-nums"
+              />
+            </div>
           </div>
 
-          <div className="space-y-1">
-            <label className="text-[10.5px] text-zinc-400 block">Temperature</label>
+          <div className="space-y-1 sm:col-span-2 lg:col-span-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label className="text-[10.5px] text-zinc-400">
+                Max Response Tokens (up to 500,000 · <span className="text-zinc-300">0 = Model / Server Max</span>)
+              </label>
+              <div className="flex flex-wrap items-center gap-1 text-[10px]">
+                {[
+                  { label: "16K", val: 16384 },
+                  { label: "64K", val: 65536 },
+                  { label: "256K", val: 262144 },
+                  { label: "480K", val: 480000 },
+                  { label: "Auto (0)", val: 0 },
+                ].map((p) => (
+                  <button
+                    key={p.label}
+                    type="button"
+                    onClick={() => commitGps({ maxResponseTokens: p.val })}
+                    className={`px-2 py-0.5 rounded border cursor-pointer ${
+                      gpsCfg.maxResponseTokens === p.val
+                        ? "bg-cyan-600/25 border-cyan-500/60 text-cyan-200"
+                        : "bg-zinc-900 border-zinc-800 text-zinc-400 hover:text-zinc-200"
+                    }`}
+                  >
+                    {p.label}
+                  </button>
+                ))}
+              </div>
+            </div>
             <input
               type="number"
               min={0}
-              max={1}
-              step={0.05}
-              value={gpsCfg.promptTemperature}
-              onChange={(e) => commitGps({ promptTemperature: Number(e.target.value) })}
-              className="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-zinc-100 tabular-nums"
-            />
-          </div>
-
-          <div className="space-y-1">
-            <label className="text-[10.5px] text-zinc-400 block">Max Response Tokens (4096+ for reasoning)</label>
-            <input
-              type="number"
-              min={512}
-              max={16384}
-              step={256}
+              max={500000}
+              step={4096}
               value={gpsCfg.maxResponseTokens}
-              onChange={(e) => commitGps({ maxResponseTokens: Number(e.target.value) || 4096 })}
+              onChange={(e) => commitGps({ maxResponseTokens: Number(e.target.value) })}
               className="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-zinc-100 tabular-nums"
             />
           </div>
@@ -832,6 +941,10 @@ export const AiLlmSettingsSection: React.FC<AiLlmSettingsSectionProps> = ({
           <label className="flex items-center gap-2 cursor-pointer">
             <input type="checkbox" checked={gpsCfg.autoRunPass2AfterPass1} onChange={(e) => commitGps({ autoRunPass2AfterPass1: e.target.checked })} className="accent-cyan-500" />
             <span>Auto-chain Pass 2 after Pass 1</span>
+          </label>
+          <label className="flex items-center gap-2 cursor-pointer">
+            <input type="checkbox" checked={gpsCfg.detailedResponses} onChange={(e) => commitGps({ detailedResponses: e.target.checked })} className="accent-cyan-500" />
+            <span>Detailed detective reasoning</span>
           </label>
           <label className="flex items-center gap-2 cursor-pointer">
             <input type="checkbox" checked={gpsCfg.includeFilenamesInPass1} onChange={(e) => commitGps({ includeFilenamesInPass1: e.target.checked })} className="accent-cyan-500" />

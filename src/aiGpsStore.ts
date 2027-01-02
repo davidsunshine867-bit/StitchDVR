@@ -485,10 +485,10 @@ export function applyAiCalculatedItemRefinements(
     const confidence = Number.isFinite(entry.confidence)
       ? Math.max(0, Math.min(1, Math.round(entry.confidence * 100) / 100))
       : 0.65;
-    const placeName = (entry.placeName || `${lat.toFixed(4)}, ${lon.toFixed(4)}`).trim().slice(0, 140);
+    const placeName = (entry.placeName || `${lat.toFixed(4)}, ${lon.toFixed(4)}`).trim().slice(0, 200);
     const reasoning = (entry.reasoning || "Refined via Pass 2 timeline and folder detective analysis.")
       .trim()
-      .slice(0, 260);
+      .slice(0, 1600);
     const folderPath = getItemFolderPath(v) || v.relativePath || "";
 
     const key = buildItemFileKey(v);

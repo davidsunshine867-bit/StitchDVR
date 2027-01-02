@@ -270,39 +270,39 @@ async function startServer() {
       res.status(400).json({ ok: false, error: "Request must include a non-empty folders array." });
       return;
     }
-    if (rawFolders.length > 250) {
-      res.status(400).json({ ok: false, error: "Too many folders in a single batch (max 250)." });
+    if (rawFolders.length > 5000) {
+      res.status(400).json({ ok: false, error: "Too many folders in a single batch (max 5000)." });
       return;
     }
 
     const sanitized: FolderGpsPromptEntry[] = [];
     for (const entry of rawFolders) {
       if (!entry || typeof entry !== "object") continue;
-      const folderPath = typeof entry.folderPath === "string" ? entry.folderPath.trim().slice(0, 400) : "";
+      const folderPath = typeof entry.folderPath === "string" ? entry.folderPath.trim().slice(0, 600) : "";
       if (!folderPath) continue;
       const folderName = typeof entry.folderName === "string"
-        ? entry.folderName.trim().slice(0, 180)
+        ? entry.folderName.trim().slice(0, 220)
         : folderPath.split(/[\\/]/).filter(Boolean).pop() || folderPath;
-      const parentPath = typeof entry.parentPath === "string" ? entry.parentPath.trim().slice(0, 350) : undefined;
+      const parentPath = typeof entry.parentPath === "string" ? entry.parentPath.trim().slice(0, 450) : undefined;
       const itemCount = Number.isFinite(Number(entry.itemCount))
         ? Math.max(0, Math.floor(Number(entry.itemCount)))
         : 0;
-      const dateHint = typeof entry.dateHint === "string" ? entry.dateHint.trim().slice(0, 80) : undefined;
+      const dateHint = typeof entry.dateHint === "string" ? entry.dateHint.trim().slice(0, 100) : undefined;
       const existingKnownLocation = typeof entry.existingKnownLocation === "string"
-        ? entry.existingKnownLocation.trim().slice(0, 140)
+        ? entry.existingKnownLocation.trim().slice(0, 180)
         : undefined;
       const siblingFolders = Array.isArray(entry.siblingFolders)
         ? entry.siblingFolders
             .filter((s: unknown): s is string => typeof s === "string" && s.trim().length > 0)
-            .slice(0, 20)
-            .map((s: string) => s.trim().slice(0, 100))
+            .slice(0, 200)
+            .map((s: string) => s.trim().slice(0, 140))
         : undefined;
 
       const sampleFiles = Array.isArray(entry.sampleFiles)
         ? entry.sampleFiles
             .filter((s: unknown): s is string => typeof s === "string" && s.trim().length > 0)
-            .slice(0, 10)
-            .map((s: string) => s.trim().slice(0, 120))
+            .slice(0, 5000)
+            .map((s: string) => s.trim().slice(0, 180))
         : undefined;
       const anchorCoords =
         typeof entry.anchorCoords === "string" ? entry.anchorCoords.trim().slice(0, 80) : undefined;
@@ -374,11 +374,11 @@ async function startServer() {
         .map((item: any) => {
           if (!item || typeof item !== "object") return null;
           const folderPath = typeof item.folderPath === "string" ? item.folderPath.trim() : "";
-          const placeName = typeof item.placeName === "string" ? item.placeName.trim().slice(0, 140) : "";
+          const placeName = typeof item.placeName === "string" ? item.placeName.trim().slice(0, 200) : "";
           const lat = Number(item.lat);
           const lon = Number(item.lon ?? item.lng);
           const confidence = Number(item.confidence);
-          const reasoning = typeof item.reasoning === "string" ? item.reasoning.trim().slice(0, 240) : "";
+          const reasoning = typeof item.reasoning === "string" ? item.reasoning.trim().slice(0, 1600) : "";
           if (!folderPath || !validFolderSet.has(folderPath)) return null;
           if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
           if (lat < -90 || lat > 90 || lon < -180 || lon > 180) return null;
@@ -419,8 +419,8 @@ async function startServer() {
       res.status(400).json({ ok: false, error: "Request must include a non-empty items array." });
       return;
     }
-    if (rawItems.length > 60) {
-      res.status(400).json({ ok: false, error: "Too many items in a single deep batch (max 60)." });
+    if (rawItems.length > 5000) {
+      res.status(400).json({ ok: false, error: "Too many items in a single deep batch (max 5000)." });
       return;
     }
 
@@ -489,11 +489,11 @@ async function startServer() {
           const conf = Number(item.confidence);
           return {
             videoId,
-            placeName: (typeof item.placeName === "string" ? item.placeName.trim().slice(0, 140) : "") || `${lat.toFixed(4)}, ${lon.toFixed(4)}`,
+            placeName: (typeof item.placeName === "string" ? item.placeName.trim().slice(0, 200) : "") || `${lat.toFixed(4)}, ${lon.toFixed(4)}`,
             lat: Math.round(lat * 1e6) / 1e6,
             lon: Math.round(lon * 1e6) / 1e6,
             confidence: Number.isFinite(conf) ? Math.max(0, Math.min(1, Math.round(conf * 100) / 100)) : 0.65,
-            reasoning: (typeof item.reasoning === "string" ? item.reasoning.trim().slice(0, 240) : "") || "Inferred from folder and timeline clues.",
+            reasoning: (typeof item.reasoning === "string" ? item.reasoning.trim().slice(0, 1600) : "") || "Inferred from folder and timeline clues.",
           };
         })
         .filter((x): x is NonNullable<typeof x> => x !== null);
