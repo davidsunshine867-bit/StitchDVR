@@ -1,8 +1,8 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from "react";
 import { useSurfaceWindow } from "../multiscreen/surfaceContext";
 import { useAppVersion } from "../config/version";
+import { CakeCandleIcon } from "./CakeCandleIcon";
 import {
-  CakeSlice,
   Plus,
   Minus,
   X,
@@ -1734,7 +1734,7 @@ export const AgeClockHudOverlay: React.FC<AgeClockHudOverlayProps> = ({
           </div>
 
           <span className="text-[10px] font-mono font-medium text-zinc-400 uppercase tracking-wider flex items-center gap-1 truncate">
-            <CakeSlice className="w-3 h-3 text-emerald-400 shrink-0" />
+            <CakeCandleIcon className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
             Age Clock {isRightAligned ? "(Right)" : "(Left)"}
           </span>
 

@@ -1536,3 +1536,142 @@ html.stitch-modal-cursor-visible .stitch-force-cursor *,
   visibility: hidden !important;
   animation-play-state: paused !important;
 }
+
+/* =========================================================================
+   StitchDVR Animated Vector Startup Splash Screen
+   ========================================================================= */
+@keyframes stitchSplashFlareLeft {
+  0%, 100% {
+    transform: translateX(-14px) scaleX(0.95);
+    opacity: 0.52;
+  }
+  50% {
+    transform: translateX(26px) scaleX(1.06);
+    opacity: 0.96;
+  }
+}
+
+@keyframes stitchSplashFlareRight {
+  0%, 100% {
+    transform: translateX(18px) scaleX(0.94);
+    opacity: 0.55;
+  }
+  50% {
+    transform: translateX(-28px) scaleX(1.08);
+    opacity: 1;
+  }
+}
+
+@keyframes stitchSplashBreatheGlow {
+  0%, 100% {
+    opacity: 0.72;
+    transform: scale(0.98);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.05);
+  }
+}
+
+@keyframes stitchSplashStageIn {
+  from {
+    opacity: 0;
+    transform: translateY(12px) scale(0.975);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.stitch-splash-flare {
+  position: absolute;
+  height: 2px;
+  border-radius: 999px;
+  filter: blur(0.6px);
+  will-change: transform, opacity;
+}
+
+.stitch-splash-flare::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 28%;
+  height: 18px;
+  border-radius: 50%;
+  filter: blur(12px);
+  opacity: 0.55;
+}
+
+.stitch-splash-flare-1 {
+  width: min(52vw, 720px);
+  top: 34%;
+  left: 3%;
+  background: linear-gradient(90deg, transparent 0%, rgba(52, 211, 153, 0.15) 20%, rgba(52, 211, 153, 0.9) 50%, rgba(52, 211, 153, 0.15) 80%, transparent 100%);
+  box-shadow: 0 0 18px rgba(52, 211, 153, 0.65), 0 0 40px rgba(52, 211, 153, 0.25);
+  animation: stitchSplashFlareLeft 7.5s ease-in-out infinite;
+}
+.stitch-splash-flare-1::before {
+  background: #34d399;
+}
+
+.stitch-splash-flare-2 {
+  width: min(56vw, 780px);
+  top: 37%;
+  right: 2%;
+  height: 2.5px;
+  background: linear-gradient(90deg, transparent 0%, rgba(56, 189, 248, 0.15) 22%, rgba(224, 242, 254, 0.95) 50%, rgba(56, 189, 248, 0.15) 78%, transparent 100%);
+  box-shadow: 0 0 22px rgba(56, 189, 248, 0.78), 0 0 48px rgba(56, 189, 248, 0.3);
+  animation: stitchSplashFlareRight 6.2s ease-in-out infinite;
+}
+.stitch-splash-flare-2::before {
+  background: #38bdf8;
+  height: 22px;
+}
+
+.stitch-splash-flare-3 {
+  width: min(46vw, 620px);
+  top: 56%;
+  left: 0%;
+  background: linear-gradient(90deg, transparent 0%, rgba(56, 189, 248, 0.2) 30%, rgba(56, 189, 248, 0.75) 52%, transparent 100%);
+  box-shadow: 0 0 16px rgba(56, 189, 248, 0.5);
+  animation: stitchSplashFlareLeft 8.8s ease-in-out infinite reverse;
+  opacity: 0.75;
+}
+.stitch-splash-flare-3::before {
+  background: #38bdf8;
+}
+
+.stitch-splash-flare-4 {
+  width: min(42vw, 560px);
+  top: 61%;
+  right: 6%;
+  height: 1.5px;
+  background: linear-gradient(90deg, transparent 0%, rgba(52, 211, 153, 0.2) 25%, rgba(167, 243, 208, 0.85) 50%, transparent 100%);
+  box-shadow: 0 0 14px rgba(52, 211, 153, 0.55);
+  animation: stitchSplashFlareRight 9.2s ease-in-out infinite reverse;
+  opacity: 0.7;
+}
+.stitch-splash-flare-4::before {
+  background: #34d399;
+}
+
+.stitch-splash-center-glow {
+  animation: stitchSplashBreatheGlow 5s ease-in-out infinite;
+}
+
+.stitch-splash-stage-in {
+  animation: stitchSplashStageIn 0.85s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.stitch-splash-wordmark-text {
+  font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-weight: 800;
+  font-size: 118px;
+  letter-spacing: -0.025em;
+  text-anchor: middle;
+  dominant-baseline: central;
+}
+

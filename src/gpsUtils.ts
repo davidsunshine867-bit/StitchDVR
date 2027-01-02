@@ -2246,12 +2246,30 @@ export interface CalculatedGpsDiagnosis {
     totalItemsChecked: number;
     donorCount: number;
     maxHours: number;
+    beforeHours: number;
+    afterHours: number;
+    windowLabel: string;
     maxFolderSteps: number;
+    donorDirection?: "before" | "after";
     nearestTimeDonor?: CalculatedGpsDonorSummary;
     nearestStepDonor?: CalculatedGpsDonorSummary;
     suggestedHours?: number;
     suggestedSteps?: number;
   };
+}
+
+function formatWindowHoursCompact(hours: number): string {
+  const rounded = Math.round(hours * 100) / 100;
+  return Number.isInteger(rounded) ? `${rounded}` : `${Number(rounded.toFixed(2))}`;
+}
+
+function formatAsymmetricWindowLabel(beforeHours: number, afterHours: number): string {
+  const bStr = formatWindowHoursCompact(beforeHours);
+  const aStr = formatWindowHoursCompact(afterHours);
+  if (Math.abs(beforeHours - afterHours) < 0.01) {
+    return `±${bStr}h`;
+  }
+  return `-${bStr}h / +${aStr}h`;
 }
 
 /**
@@ -2264,15 +2282,27 @@ export function diagnoseCalculatedGpsForItem(
   settings: CalculatedGpsSettings,
   getRealGps?: (item: GpsMediaItemLike) => GpsCoordinates | null,
 ): CalculatedGpsDiagnosis {
-  const maxHours = Math.max(0.25, settings.maxHours);
+  const symHours = Math.max(5, settings.normalSymmetricMinutes ?? 60) / 60;
+  const postBackHours = Math.max(0.25, settings.postArrivalBackHours ?? 2);
+  const postFwdHours = Math.max(0.25, settings.postArrivalForwardHours ?? 8);
+  const preBackHours = Math.max(0.25, settings.preDepartureBackHours ?? 8);
+  const preFwdHours = Math.max(0.25, settings.preDepartureForwardHours ?? 2);
+  const beforeHours = Math.max(symHours, postBackHours, preBackHours);
+  const afterHours = Math.max(symHours, postFwdHours, preFwdHours);
+  const windowLabel = formatAsymmetricWindowLabel(beforeHours, afterHours);
+  const beforeMs = beforeHours * 3600 * 1000;
+  const afterMs = afterHours * 3600 * 1000;
+  const maxHours = Math.max(0.25, settings.maxHours ?? Math.max(beforeHours, afterHours));
   const maxSteps = Math.max(0, Math.round(settings.maxFolderSteps));
-  const maxTimeDiffMs = maxHours * 3600 * 1000;
   const resolveGps = getRealGps || ((item: GpsMediaItemLike) => normalizeGpsInput(item.gps));
 
   const baseDetails = {
     totalItemsChecked: allItems.length,
     donorCount: 0,
     maxHours,
+    beforeHours,
+    afterHours,
+    windowLabel,
     maxFolderSteps: maxSteps,
   };
 
@@ -2332,7 +2362,9 @@ export function diagnoseCalculatedGpsForItem(
   let anyWithinSteps = false;
   let bestWithinTime: CalculatedGpsDonorSummary | undefined;
   let bestWithinSteps: CalculatedGpsDonorSummary | undefined;
+  let bestWithinStepsIsBefore = false;
   let nearestTimeDonor: CalculatedGpsDonorSummary | undefined;
+  let nearestTimeIsBefore = false;
   let nearestStepDonor: CalculatedGpsDonorSummary | undefined;
 
   for (let i = 0; i < allItems.length; i++) {
@@ -2348,7 +2380,10 @@ export function diagnoseCalculatedGpsForItem(
       continue;
     }
 
-    const dt = Math.abs(t - targetTime);
+    const signedDt = t - targetTime;
+    const dt = Math.abs(signedDt);
+    const isBefore = signedDt <= 0;
+    const withinTimeForDir = isBefore ? dt <= beforeMs : dt <= afterMs;
     const folder = getItemFolderPath(item);
     const steps = stepDistanceSegments(targetSegs, getFolderPathSegments(folder));
     const summary: CalculatedGpsDonorSummary = {
@@ -2360,12 +2395,13 @@ export function diagnoseCalculatedGpsForItem(
 
     if (!nearestTimeDonor || dt < nearestTimeDonor.timeDiffMs || (dt === nearestTimeDonor.timeDiffMs && steps < nearestTimeDonor.folderSteps)) {
       nearestTimeDonor = summary;
+      nearestTimeIsBefore = isBefore;
     }
     if (!nearestStepDonor || steps < nearestStepDonor.folderSteps || (steps === nearestStepDonor.folderSteps && dt < nearestStepDonor.timeDiffMs)) {
       nearestStepDonor = summary;
     }
 
-    if (dt <= maxTimeDiffMs) {
+    if (withinTimeForDir) {
       anyWithinTime = true;
       if (!bestWithinTime || steps < bestWithinTime.folderSteps || (steps === bestWithinTime.folderSteps && dt < bestWithinTime.timeDiffMs)) {
         bestWithinTime = summary;
@@ -2375,10 +2411,11 @@ export function diagnoseCalculatedGpsForItem(
       anyWithinSteps = true;
       if (!bestWithinSteps || dt < bestWithinSteps.timeDiffMs || (dt === bestWithinSteps.timeDiffMs && steps < bestWithinSteps.folderSteps)) {
         bestWithinSteps = summary;
+        bestWithinStepsIsBefore = isBefore;
       }
     }
 
-    if (dt <= maxTimeDiffMs && steps <= maxSteps) {
+    if (withinTimeForDir && steps <= maxSteps) {
       if (!bestMatch || steps < bestMatch.steps || (steps === bestMatch.steps && dt < bestMatch.dt)) {
         bestMatch = { item, coords, folder, steps, dt };
       }
@@ -2447,7 +2484,7 @@ export function diagnoseCalculatedGpsForItem(
       match: null,
       reasonCode: "folder_steps_too_strict",
       title: "Folder Step Limit Too Strict",
-      reason: `Found a geotagged file ("${bestWithinTime.name}") taken ${formatTimeDeltaShort(bestWithinTime.timeDiffMs)} apart (within your ±${maxHours}h window), but it is ${bestWithinTime.folderSteps} folder step${bestWithinTime.folderSteps === 1 ? "" : "s"} away, above your limit of ${maxSteps} step${maxSteps === 1 ? "" : "s"}.`,
+      reason: `Found a geotagged file ("${bestWithinTime.name}") taken ${formatTimeDeltaShort(bestWithinTime.timeDiffMs)} apart (within your ${windowLabel} window), but it is ${bestWithinTime.folderSteps} folder step${bestWithinTime.folderSteps === 1 ? "" : "s"} away, above your limit of ${maxSteps} step${maxSteps === 1 ? "" : "s"}.`,
       suggestion:
         bestWithinTime.folderSteps <= 10
           ? `Increase Max Folder Steps to at least ${suggestedSteps} in Calculated GPS Settings to match "${bestWithinTime.name}".`
@@ -2466,17 +2503,20 @@ export function diagnoseCalculatedGpsForItem(
     const hrsRaw = bestWithinSteps.timeDiffMs / (3600 * 1000);
     const suggestedHours = formatHoursNeeded(bestWithinSteps.timeDiffMs);
     const withinCap = hrsRaw <= 168;
+    const dirSide = bestWithinStepsIsBefore ? "before" : "after";
+    const settingLabel = bestWithinStepsIsBefore ? "Look Back (-)" : "Look Forward (+)";
     return {
       match: null,
       reasonCode: "time_window_too_narrow",
       title: "Time Window Too Narrow",
-      reason: `Found a geotagged file ("${bestWithinSteps.name}") inside your folder limit (${bestWithinSteps.folderSteps} step${bestWithinSteps.folderSteps === 1 ? "" : "s"}), but it was taken ${formatTimeDeltaShort(bestWithinSteps.timeDiffMs)} apart, outside your ±${maxHours}h limit.`,
+      reason: `Found a geotagged file ("${bestWithinSteps.name}") inside your folder limit (${bestWithinSteps.folderSteps} step${bestWithinSteps.folderSteps === 1 ? "" : "s"}), but it was taken ${formatTimeDeltaShort(bestWithinSteps.timeDiffMs)} ${dirSide}, outside your ${windowLabel} window.`,
       suggestion: withinCap
-        ? `Increase Max Time Difference to at least ${suggestedHours}h in Calculated GPS Settings to match "${bestWithinSteps.name}".`
-        : `The closest geotagged file in range is over 7 days away (${formatTimeDeltaShort(bestWithinSteps.timeDiffMs)}). Consider adding a closer geotagged photo/video from the same day.`,
+        ? `Increase ${settingLabel} to at least ${suggestedHours}h in Calculated GPS Settings to match "${bestWithinSteps.name}".`
+        : `The closest geotagged file in range is over 7 days away (${formatTimeDeltaShort(bestWithinSteps.timeDiffMs)} ${dirSide}). Consider adding a closer geotagged photo/video from the same day.`,
       details: {
         ...baseDetails,
         donorCount,
+        donorDirection: dirSide,
         nearestTimeDonor,
         nearestStepDonor,
         suggestedHours: withinCap ? suggestedHours : undefined,
@@ -2488,16 +2528,18 @@ export function diagnoseCalculatedGpsForItem(
     const hrsRaw = nearestTimeDonor.timeDiffMs / (3600 * 1000);
     const suggestedHours = formatHoursNeeded(nearestTimeDonor.timeDiffMs);
     const suggestedSteps = Math.min(10, nearestTimeDonor.folderSteps);
-    const needsTime = hrsRaw > maxHours;
+    const limitForDir = nearestTimeIsBefore ? beforeHours : afterHours;
+    const settingLabel = nearestTimeIsBefore ? "Look Back (-)" : "Look Forward (+)";
+    const needsTime = hrsRaw > limitForDir;
     const needsSteps = nearestTimeDonor.folderSteps > maxSteps;
     const parts: string[] = [];
-    if (needsTime && hrsRaw <= 168) parts.push(`Max Time Difference to at least ${suggestedHours}h`);
+    if (needsTime && hrsRaw <= 168) parts.push(`${settingLabel} to at least ${suggestedHours}h`);
     if (needsSteps && nearestTimeDonor.folderSteps <= 10) parts.push(`Max Folder Steps to at least ${suggestedSteps}`);
     return {
       match: null,
       reasonCode: "both_too_strict",
       title: "No Geotagged File Within Parameters",
-      reason: `Checked ${donorCount.toLocaleString()} geotagged file${donorCount === 1 ? "" : "s"}, but none matched both your ±${maxHours}h and ${maxSteps} folder step limit. Closest by time is "${nearestTimeDonor.name}" (${formatTimeDeltaShort(nearestTimeDonor.timeDiffMs)} apart, ${nearestTimeDonor.folderSteps} step${nearestTimeDonor.folderSteps === 1 ? "" : "s"} away).`,
+      reason: `Checked ${donorCount.toLocaleString()} geotagged file${donorCount === 1 ? "" : "s"}, but none matched both your ${windowLabel} window and ${maxSteps} folder step limit. Closest by time is "${nearestTimeDonor.name}" (${formatTimeDeltaShort(nearestTimeDonor.timeDiffMs)} ${nearestTimeIsBefore ? "before" : "after"}, ${nearestTimeDonor.folderSteps} step${nearestTimeDonor.folderSteps === 1 ? "" : "s"} away).`,
       suggestion:
         parts.length > 0
           ? `Open Calculated GPS Settings and increase ${parts.join(" and ")}.`
@@ -2505,6 +2547,7 @@ export function diagnoseCalculatedGpsForItem(
       details: {
         ...baseDetails,
         donorCount,
+        donorDirection: nearestTimeIsBefore ? "before" : "after",
         nearestTimeDonor,
         nearestStepDonor,
         suggestedHours: needsTime && hrsRaw <= 168 ? suggestedHours : undefined,

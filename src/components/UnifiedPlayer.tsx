@@ -6,6 +6,7 @@ import {
   type AdvancedInfoResizeAxis,
   type AdvancedInfoSize,
 } from "./AdvancedInfoPanel";
+import { CakeCandleIcon } from "./CakeCandleIcon";
 import {
   Play,
   Pause,
@@ -49,7 +50,6 @@ import {
   RefreshCw,
   CheckCircle2,
   Clock,
-  CakeSlice,
   Timer,
   Layers,
   FileQuestion,
@@ -18733,7 +18733,7 @@ function UnifiedPlayerCore({
             }`}
             title={isAgeClockOverlayOpen ? "Hide Age Clock Overlay" : "Show Age Clock Overlay (Birthdays & Object Ages)"}
           >
-            <CakeSlice className={`w-4 h-4 ${isAgeClockOverlayOpen ? "text-white" : "text-emerald-400"}`} />
+            <CakeCandleIcon className={`w-4 h-4 ${isAgeClockOverlayOpen ? "text-white" : "text-emerald-400"}`} />
           </button>
           <button
             type="button"
@@ -23599,7 +23599,7 @@ function UnifiedPlayerCore({
                   <div className="rounded-lg bg-zinc-900/80 border border-zinc-800 px-2 py-1.5">
                     <div className="text-[9px] uppercase text-zinc-500">Time Limit</div>
                     <div className="text-[11px] text-zinc-200 font-semibold">
-                      ±{calcGpsFailureModal.diagnosis.details.maxHours}h
+                      {calcGpsFailureModal.diagnosis.details.windowLabel}
                     </div>
                   </div>
                   <div className="rounded-lg bg-zinc-900/80 border border-zinc-800 px-2 py-1.5">
