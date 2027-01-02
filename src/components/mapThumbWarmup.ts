@@ -15,6 +15,8 @@ import { isTauriDesktop } from "../platformFs";
 import { canStoreThumbs, lookUpStoredThumbs } from "../thumbDiskStore";
 import { getMediaQualitySettings } from "./mediaQualitySettings";
 import {
+  clearHighResMapPreviewCache,
+  clearMapImageElementCache,
   getMapThumbVariant,
   hasMapThumbFailed,
   isMapThumbQueueBusy,
@@ -181,14 +183,84 @@ function pickFromView(): VideoFile | null {
 const REST_CHUNK = 1000;
 /** Jobs that had to stop are at most this far back. */
 const REST_STEP_BACK = 100;
-let rest: { points: MapThumbView["allPoints"]; variant: string; at: number; lookedUpTo: number } | null = null;
+/** Wait before re-walking the full library after a pass completes and new items arrive. */
+const REST_RECHECK_COOLDOWN_MS = 15 * 60_000;
+const HIGH_HEAP_BYTES = 1800 * 1024 * 1024;
+const HIGH_HEAP_RATIO = 0.72;
+const HEAP_RECOVER_BYTES = 1350 * 1024 * 1024;
+const HEAP_RECOVER_RATIO = 0.58;
+
+let isMemoryPaused = false;
+let lastMemoryTrimAt = 0;
+
+function checkMemoryPressure(): boolean {
+  const mem = (performance as { memory?: { usedJSHeapSize?: number; jsHeapSizeLimit?: number } })?.memory;
+  const used = mem?.usedJSHeapSize ?? 0;
+  const limit = mem?.jsHeapSizeLimit ?? 0;
+  if (!used) return false;
+  const ratio = limit > 0 ? used / limit : 0;
+  const high = used >= HIGH_HEAP_BYTES || ratio >= HIGH_HEAP_RATIO;
+  const low = used <= HEAP_RECOVER_BYTES && (limit <= 0 || ratio <= HEAP_RECOVER_RATIO);
+  if (high) {
+    isMemoryPaused = true;
+    const now = Date.now();
+    if (now - lastMemoryTrimAt >= 30_000) {
+      lastMemoryTrimAt = now;
+      clearMapImageElementCache();
+      clearHighResMapPreviewCache();
+      emitPerfSpan(
+        "ENGINE",
+        `Map thumbnail warmup paused under high memory (${Math.round(used / (1024 * 1024))} MB used)`,
+      );
+    }
+    return true;
+  }
+  if (isMemoryPaused && low) {
+    isMemoryPaused = false;
+  }
+  return isMemoryPaused;
+}
+
+let rest: {
+  points: MapThumbView["allPoints"];
+  variant: string;
+  at: number;
+  lookedUpTo: number;
+  initialCount: number;
+  finishedAt: number;
+} | null = null;
 
 /** What is out of view, once everything in view is there. Only for the disk: memory is too small. */
 function pickFromRest(): VideoFile | null {
   if (!view || !isViewDone || !isTauriDesktop() || !canStoreThumbs()) return null;
+  if (checkMemoryPressure()) return null;
   const variant = getMapThumbVariant();
   const points = view.allPoints;
-  if (rest?.points !== points || rest.variant !== variant) rest = { points, variant, at: 0, lookedUpTo: 0 };
+  if (!rest || rest.variant !== variant || points.length < rest.initialCount * 0.85) {
+    rest = {
+      points,
+      variant,
+      at: 0,
+      lookedUpTo: 0,
+      initialCount: points.length,
+      finishedAt: 0,
+    };
+  } else if (rest.points !== points) {
+    // Map dataset refreshes swap the array reference every few minutes; keep advancing instead of restarting at 0.
+    rest.points = points;
+    rest.at = Math.min(rest.at, points.length);
+    rest.lookedUpTo = Math.min(rest.lookedUpTo, points.length);
+    if (
+      rest.finishedAt > 0 &&
+      points.length !== rest.initialCount &&
+      Date.now() - rest.finishedAt >= REST_RECHECK_COOLDOWN_MS
+    ) {
+      rest.at = 0;
+      rest.lookedUpTo = 0;
+      rest.initialCount = points.length;
+      rest.finishedAt = 0;
+    }
+  }
   while (rest.at < points.length) {
     if (rest.at >= rest.lookedUpTo) {
       const chunk = points.slice(rest.lookedUpTo, rest.lookedUpTo + REST_CHUNK).map((p) => p.video);
@@ -203,6 +275,9 @@ function pickFromRest(): VideoFile | null {
     const { video } = points[rest.at];
     if (isMissing(video)) return video;
     rest.at++;
+  }
+  if (rest.finishedAt === 0) {
+    rest.finishedAt = Date.now();
   }
   return null;
 }

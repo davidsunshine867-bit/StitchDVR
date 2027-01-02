@@ -81,6 +81,8 @@ interface BuildRun {
 const QUIET_START_MS = 2500;
 /** The GPS scan finds locations all the time: put them on the map at most this often. */
 const GPS_UPDATE_EVERY_MS = 3 * 60_000;
+const LARGE_LIBRARY_POINT_THRESHOLD = 50_000;
+const LARGE_LIBRARY_GPS_UPDATE_EVERY_MS = 10 * 60_000;
 
 let data: BuiltMapDataset | null = null;
 let dataSignature = "";
@@ -764,8 +766,17 @@ export const ensureUnassignedPointsLoaded = async (): Promise<PlottedMediaPoint[
 /** Puts locations on the map that the GPS scan found since the last build. */
 const addScannedLocations = (): void => {
   if (!isMapOpen || run || !data || !sources) return;
-  if (Date.now() - lastBuiltAt < GPS_UPDATE_EVERY_MS) return;
-  if (getRealCount(sources.albums) !== dataRealCount) invalidateMapData();
+  const isLargeLibrary = data.poolCount > LARGE_LIBRARY_POINT_THRESHOLD;
+  const minIntervalMs = isLargeLibrary ? LARGE_LIBRARY_GPS_UPDATE_EVERY_MS : GPS_UPDATE_EVERY_MS;
+  if (Date.now() - lastBuiltAt < minIntervalMs) return;
+  const nextRealCount = getRealCount(sources.albums);
+  if (nextRealCount === dataRealCount) return;
+  if (isLargeLibrary && !isGpsScanDone(sources.albums)) {
+    const delta = Math.abs(nextRealCount - dataRealCount);
+    const minDelta = Math.max(50, Math.round(dataRealCount * 0.01));
+    if (delta < minDelta) return;
+  }
+  invalidateMapData();
 };
 
 if (typeof window !== "undefined") {

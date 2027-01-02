@@ -20,7 +20,18 @@ import {
 } from "./gpsUtils";
 import { getManualGpsOverride } from "./gpsManualStore";
 
+const MAX_DETAILS_CACHE_ENTRIES = 15_000;
 const detailsCache = new Map<string, MediaFileDetailsInfo>();
+function setDetailsCacheEntry(key: string, info: MediaFileDetailsInfo): void {
+  if (!key) return;
+  if (detailsCache.has(key)) {
+    detailsCache.delete(key);
+  } else if (detailsCache.size >= MAX_DETAILS_CACHE_ENTRIES) {
+    const oldest = detailsCache.keys().next().value;
+    if (oldest !== undefined) detailsCache.delete(oldest);
+  }
+  detailsCache.set(key, info);
+}
 const inFlightPromises = new Map<string, Promise<MediaFileDetailsInfo | null>>();
 
 interface ProbeQueueItem {
@@ -90,8 +101,8 @@ export function updateCachedMediaDetailsGps(
   const gpsCoordinates = coords ? formatGpsCoordinates(coords) : null;
   if (existing) {
     const next: MediaFileDetailsInfo = { ...existing, gpsCoordinates };
-    detailsCache.set(key, next);
-    detailsCache.set(v.id, next);
+    setDetailsCacheEntry(key, next);
+    setDetailsCacheEntry(v.id, next);
   }
   if (typeof window !== "undefined") {
     window.dispatchEvent(
@@ -138,8 +149,8 @@ export function updateCachedMediaDetailsDateTaken(
         gpsCoordinates: null,
         cameraModel: null,
       };
-  detailsCache.set(key, next);
-  detailsCache.set(v.id, next);
+  setDetailsCacheEntry(key, next);
+  setDetailsCacheEntry(v.id, next);
   if (typeof window !== "undefined") {
     window.dispatchEvent(
       new CustomEvent(MEDIA_DETAILS_UPDATED_EVENT, {
@@ -651,8 +662,8 @@ function processProbeQueue() {
   probeSingleMediaDetails(next.video)
     .then((result) => {
       if (result) {
-        detailsCache.set(next.key, result);
-        detailsCache.set(next.video.id, result);
+        setDetailsCacheEntry(next.key, result);
+        setDetailsCacheEntry(next.video.id, result);
         if (typeof window !== "undefined") {
           window.dispatchEvent(
             new CustomEvent(MEDIA_DETAILS_UPDATED_EVENT, {

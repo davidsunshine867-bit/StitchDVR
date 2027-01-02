@@ -145,13 +145,26 @@ export async function readStoredThumb(video: VideoFile, variant: string): Promis
   return bytes && toDataUrl(bytes);
 }
 
+const MAX_PENDING_WRITES = 1000;
+const WRITE_BATCH_SIZE = 64;
 const pendingWrites = new Map<string, { bytes: Uint8Array; onFailed?: () => void }>();
 let writeTimer: number | null = null;
+let isFlushingWrites = false;
 
 /** Stores something that can be made again at any time. */
 export function storeBytes(key: string, bytes: Uint8Array, onFailed?: () => void): void {
+  if (!pendingWrites.has(key) && pendingWrites.size >= MAX_PENDING_WRITES) {
+    const oldestKey = pendingWrites.keys().next().value;
+    if (oldestKey !== undefined) {
+      const evicted = pendingWrites.get(oldestKey);
+      pendingWrites.delete(oldestKey);
+      evicted?.onFailed?.();
+    }
+  }
   pendingWrites.set(key, { bytes, onFailed });
-  if (writeTimer === null) writeTimer = window.setTimeout(() => void flushWrites(), WRITE_DELAY_MS);
+  if (writeTimer === null && !isFlushingWrites) {
+    writeTimer = window.setTimeout(() => void flushWrites(), WRITE_DELAY_MS);
+  }
 }
 
 const jpegFromDataUrl = (dataUrl: string): Uint8Array | null => {
@@ -174,9 +187,19 @@ export function storeThumb(video: VideoFile, variant: string, dataUrl: string): 
 }
 
 async function flushWrites(): Promise<void> {
-  const writes = [...pendingWrites];
-  pendingWrites.clear();
-  writeTimer = null;
+  if (writeTimer !== null) {
+    window.clearTimeout(writeTimer);
+    writeTimer = null;
+  }
+  if (isFlushingWrites || pendingWrites.size === 0) return;
+  const writes: Array<[string, { bytes: Uint8Array; onFailed?: () => void }]> = [];
+  for (const entry of pendingWrites) {
+    writes.push(entry);
+    pendingWrites.delete(entry[0]);
+    if (writes.length >= WRITE_BATCH_SIZE) break;
+  }
+  if (writes.length === 0) return;
+  isFlushingWrites = true;
   let isStored = false;
   try {
     const encoder = new TextEncoder();
@@ -185,8 +208,13 @@ async function flushWrites(): Promise<void> {
     isDriveFull = !isStored;
   } catch (err) {
     console.warn("Could not store thumbnails:", err);
+  } finally {
+    isFlushingWrites = false;
   }
   if (!isStored) writes.forEach(([, { onFailed }]) => onFailed?.());
+  if (pendingWrites.size > 0 && writeTimer === null) {
+    writeTimer = window.setTimeout(() => void flushWrites(), WRITE_DELAY_MS);
+  }
 }
 
 // ---- Pictures with a note, such as how many frames a filmstrip has ----

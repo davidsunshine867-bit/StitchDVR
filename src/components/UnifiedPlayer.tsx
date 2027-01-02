@@ -49,7 +49,7 @@ import {
   RefreshCw,
   CheckCircle2,
   Clock,
-  Hourglass,
+  CakeSlice,
   Timer,
   Layers,
   FileQuestion,
@@ -18460,7 +18460,7 @@ function UnifiedPlayerCore({
             }`}
             title={isAgeClockOverlayOpen ? "Hide Age Clock Overlay" : "Show Age Clock Overlay (Birthdays & Object Ages)"}
           >
-            <Hourglass className="w-4 h-4 text-emerald-400" />
+            <CakeSlice className={`w-4 h-4 ${isAgeClockOverlayOpen ? "text-white" : "text-emerald-400"}`} />
           </button>
           <button
             type="button"
@@ -19279,7 +19279,7 @@ function UnifiedPlayerCore({
           hasActiveVideo={Boolean(activeVideo)}
         />
 
-        {/* Age Clock HUD Overlay (toggled via Age Clock / Hourglass icon) */}
+        {/* Age Clock HUD Overlay (toggled via Age Clock / Cake icon) */}
         <AgeClockHudOverlay
           key={`age-${hudKey}`}
           timestamp={currentTimestamp}

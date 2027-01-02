@@ -771,12 +771,53 @@ function syncHighPriorityHeartbeat(): void {
   }, 400);
 }
 
+// Low-overhead high-memory warning watcher (logs only if JS heap approaches WebView2 OOM limits)
+const HEAP_WARN_INTERVAL_MS = 60_000;
+const HEAP_WARN_COOLDOWN_MS = 5 * 60_000;
+const HEAP_WARN_MIN_MB = 1500;
+const HEAP_WARN_RATIO = 0.75;
+let lastHeapWarnAt = 0;
+
+function startMemoryPressureWatcher(): void {
+  if (typeof window === "undefined") return;
+  window.setInterval(() => {
+    const perfMem = (performance as { memory?: { usedJSHeapSize?: number; jsHeapSizeLimit?: number } })?.memory;
+    const usedBytes = perfMem?.usedJSHeapSize ?? 0;
+    const limitBytes = perfMem?.jsHeapSizeLimit ?? 0;
+    if (!usedBytes) return;
+    const usedMB = usedBytes / (1024 * 1024);
+    const ratio = limitBytes > 0 ? usedBytes / limitBytes : 0;
+    if (usedMB < HEAP_WARN_MIN_MB && ratio < HEAP_WARN_RATIO) return;
+    const now = Date.now();
+    if (now - lastHeapWarnAt < HEAP_WARN_COOLDOWN_MS) return;
+    lastHeapWarnAt = now;
+    const snap = getFullSystemPerfSnapshot();
+    reportDiagnostic(
+      "WARN",
+      "PERF",
+      `[MEMORY-HIGH] JS heap reached ${Math.round(usedMB)} MB${limitBytes > 0 ? ` (${Math.round(ratio * 100)}% of ${Math.round(limitBytes / (1024 * 1024))} MB limit)` : ""} in [${snap.app.viewMode || "?"}]`,
+      {
+        heapUsedMB: snap.domMem.jsHeapUsedMB,
+        heapLimitMB: snap.domMem.jsHeapLimitMB,
+        domNodes: snap.domMem.domNodes,
+        videos: snap.domMem.videoElements,
+        imgs: snap.domMem.imgElements,
+        canvases: snap.domMem.canvasElements,
+        thumbs: snap.resources.thumbnailCacheSize,
+        filmstrips: snap.resources.filmstripCacheSize,
+        albumCacheItems: snap.app.albumVideosCacheTotalItems ?? 0,
+      },
+    );
+  }, HEAP_WARN_INTERVAL_MS);
+}
+
 // Initialize global window error handlers & interaction latency tracers once
 if (typeof window !== "undefined") {
   installPerformanceDiagnostics();
   initRollingDiagnostics();
   void listenForNativeStalls();
   syncHighPriorityHeartbeat();
+  startMemoryPressureWatcher();
   window.addEventListener(HIGH_PRIORITY_DIAG_CHANGED_EVENT, syncHighPriorityHeartbeat);
 
   window.addEventListener("error", (event) => {

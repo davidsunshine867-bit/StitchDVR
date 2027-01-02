@@ -68,7 +68,18 @@ let activeCount = 0;
 let activeVideoCount = 0;
 const pendingPromises = new Map<string, Promise<string | null>>();
 const queuedJobsById = new Map<string, QueuedThumbJob>();
+const MAX_FAILED_IDS = 20_000;
 const failedIds = new Set<string>();
+function markFailedId(id: string): void {
+  if (!id) return;
+  if (failedIds.has(id)) {
+    failedIds.delete(id);
+  } else if (failedIds.size >= MAX_FAILED_IDS) {
+    const oldest = failedIds.values().next().value;
+    if (oldest !== undefined) failedIds.delete(oldest);
+  }
+  failedIds.add(id);
+}
 const highQueue: QueuedThumbJob[] = [];
 const normalQueue: QueuedThumbJob[] = [];
 
@@ -213,6 +224,30 @@ export function getCachedMapThumbUrl(video: VideoFile | null | undefined): strin
   return null;
 }
 
+let scratchThumbCanvas: HTMLCanvasElement | null = null;
+let scratchThumbCtx: CanvasRenderingContext2D | null = null;
+
+function releaseImageElement(img: HTMLImageElement | null | undefined): void {
+  if (!img) return;
+  img.onload = null;
+  img.onerror = null;
+  try {
+    img.src = "";
+  } catch {
+    // ignore
+  }
+}
+
+function releaseCanvasBackingStore(canvas: HTMLCanvasElement | null | undefined): void {
+  if (!canvas) return;
+  try {
+    canvas.width = 0;
+    canvas.height = 0;
+  } catch {
+    // ignore
+  }
+}
+
 function drawImageToThumbDataUrl(
   source: HTMLImageElement | HTMLVideoElement | ImageBitmap,
   srcW: number,
@@ -220,11 +255,16 @@ function drawImageToThumbDataUrl(
 ): string | null {
   if (srcW <= 0 || srcH <= 0) return null;
   const { thumbW, thumbH, jpegQuality } = getThumbQualityConfig();
-  const canvas = document.createElement("canvas");
-  canvas.width = thumbW;
-  canvas.height = thumbH;
-  const ctx = canvas.getContext("2d");
+  if (!scratchThumbCanvas) {
+    scratchThumbCanvas = document.createElement("canvas");
+    scratchThumbCtx = scratchThumbCanvas.getContext("2d");
+  }
+  const canvas = scratchThumbCanvas;
+  const ctx = scratchThumbCtx;
   if (!ctx) return null;
+  if (canvas.width !== thumbW) canvas.width = thumbW;
+  if (canvas.height !== thumbH) canvas.height = thumbH;
+  ctx.clearRect(0, 0, thumbW, thumbH);
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = thumbW >= 280 ? "high" : "medium";
 
@@ -262,6 +302,9 @@ function loadPhotoElement(url: string, withCors: boolean, timeoutMs: number): Pr
       if (settled) return;
       settled = true;
       window.clearTimeout(timer);
+      img.onload = null;
+      img.onerror = null;
+      if (!result) releaseImageElement(img);
       resolve(result);
     };
     const timer = window.setTimeout(() => finish(null), timeoutMs);
@@ -297,11 +340,12 @@ async function generateThumbFromPhoto(video: VideoFile): Promise<string | null> 
   if (!url) return null;
   const isBlob = url.startsWith("blob:") || url.startsWith("data:");
   let keepUrl = false;
+  let img: HTMLImageElement | null = null;
   try {
     const quick = await drawPhotoInBackground(url);
     if (quick) return quick;
     // First attempt with proper CORS so canvas.toDataURL() can export without tainting
-    let img = await loadPhotoElement(url, true, 6000);
+    img = await loadPhotoElement(url, true, 6000);
     // Some desktop asset protocols reject CORS headers — retry without crossOrigin if needed
     if (!img && !isBlob) {
       img = await loadPhotoElement(url, false, 6000);
@@ -318,6 +362,7 @@ async function generateThumbFromPhoto(video: VideoFile): Promise<string | null> 
     }
     return null;
   } finally {
+    releaseImageElement(img);
     if (isBlob && !keepUrl) revokePlayableMediaUrl(url);
   }
 }
@@ -437,10 +482,12 @@ async function generateThumbOnProcessor(video: VideoFile): Promise<string | null
     keyframeOnly: true,
   });
   const url = URL.createObjectURL(new Blob([bytes], { type: "image/jpeg" }));
+  let img: HTMLImageElement | null = null;
   try {
-    const img = await loadPhotoElement(url, false, 6000);
+    img = await loadPhotoElement(url, false, 6000);
     return img && drawImageToThumbDataUrl(img, img.naturalWidth, img.naturalHeight);
   } finally {
+    releaseImageElement(img);
     URL.revokeObjectURL(url);
   }
 }
@@ -485,7 +532,7 @@ async function runAhead(video: VideoFile, engine: "cpu" | "gpu", keepInMemory: b
       url = await generateThumbFromVideo(video);
     }
     if (!url) {
-      failedIds.add(video.id);
+      markFailedId(video.id);
       return "failed";
     }
     if (isStorable(url)) storeThumb(video, variant, url);
@@ -493,7 +540,7 @@ async function runAhead(video: VideoFile, engine: "cpu" | "gpu", keepInMemory: b
     return "done";
   } catch (err) {
     if (err instanceof CaptureInterrupted) return "retry";
-    failedIds.add(video.id);
+    markFailedId(video.id);
     return "failed";
   }
 }
@@ -594,7 +641,7 @@ function enqueueThumb(video: VideoFile, { priority, batchTag, front }: ThumbRequ
       let isInterrupted = false;
       generateThumb(video)
         .then((res) => {
-          if (!res) failedIds.add(video.id);
+          if (!res) markFailedId(video.id);
           else failedIds.delete(video.id);
           finish(res);
         })
@@ -603,7 +650,7 @@ function enqueueThumb(video: VideoFile, { priority, batchTag, front }: ThumbRequ
             isInterrupted = true;
             return;
           }
-          failedIds.add(video.id);
+          markFailedId(video.id);
           finish(null);
         })
         .finally(() => {
@@ -922,11 +969,12 @@ async function captureHighResPhotoPreview(
   const natW = img.naturalWidth || 0;
   const natH = img.naturalHeight || 0;
   if (!pCfg.nativePhotos && natW > 0 && natH > 0 && Math.max(natW, natH) > pCfg.maxDim) {
+    let canvas: HTMLCanvasElement | null = null;
     try {
       const scale = pCfg.maxDim / Math.max(natW, natH);
       const dstW = Math.max(1, Math.round(natW * scale));
       const dstH = Math.max(1, Math.round(natH * scale));
-      const canvas = document.createElement("canvas");
+      canvas = document.createElement("canvas");
       canvas.width = dstW;
       canvas.height = dstH;
       const ctx = canvas.getContext("2d");
@@ -935,6 +983,7 @@ async function captureHighResPhotoPreview(
         ctx.imageSmoothingQuality = pCfg.maxDim >= 1024 ? "high" : "medium";
         ctx.drawImage(img, 0, 0, dstW, dstH);
         const dataUrl = canvas.toDataURL("image/jpeg", pCfg.jpegQuality);
+        releaseImageElement(img);
         if (isBlob) revokePlayableMediaUrl(url);
         return {
           url: dataUrl,
@@ -946,9 +995,12 @@ async function captureHighResPhotoPreview(
       }
     } catch {
       // fall through to native URL if canvas scaling blocked by CORS
+    } finally {
+      releaseCanvasBackingStore(canvas);
     }
   }
 
+  releaseImageElement(img);
   return {
     url,
     width: natW,
@@ -972,6 +1024,7 @@ async function captureHighResVideoPreview(
   vid.preload = "metadata";
   applyMediaCorsForUrl(vid, url);
 
+  let canvas: HTMLCanvasElement | null = null;
   try {
     if (!(await loadPosterFrame(vid, url, 6500))) return null;
 
@@ -980,7 +1033,7 @@ async function captureHighResVideoPreview(
     const scale = Math.min(1, pCfg.maxDim / Math.max(srcW, srcH));
     const dstW = Math.max(1, Math.round(srcW * scale));
     const dstH = Math.max(1, Math.round(srcH * scale));
-    const canvas = document.createElement("canvas");
+    canvas = document.createElement("canvas");
     canvas.width = dstW;
     canvas.height = dstH;
     const ctx = canvas.getContext("2d");
@@ -1000,6 +1053,7 @@ async function captureHighResVideoPreview(
     if (err instanceof CaptureInterrupted) throw err;
     return null;
   } finally {
+    releaseCanvasBackingStore(canvas);
     try {
       vid.pause();
       vid.removeAttribute("src");

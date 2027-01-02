@@ -186,23 +186,60 @@ function scheduleProgressEmit(): void {
   }, 1500);
 }
 
+const inFlightIdbWrites = new Set<string>();
+const dirtyAfterIdbWrite = new Set<string>();
+let idbUnloadHookAttached = false;
+
 /** The whole album is written each time, so a big album is saved less often. */
 const getPersistDelayMs = (albumId: string): number => {
   const count = albumSummaries.get(albumId)?.checked ?? 0;
-  return count > 50_000 ? 60_000 : count > 5_000 ? 15_000 : 1200;
+  return count > 100_000 ? 180_000 : count > 50_000 ? 120_000 : count > 5_000 ? 30_000 : 1200;
 };
 
+async function persistAlbumItemsNow(albumId: string): Promise<void> {
+  if (inFlightIdbWrites.has(albumId)) {
+    dirtyAfterIdbWrite.add(albumId);
+    return;
+  }
+  if (!albumItemsLoaded.has(albumId)) await ensureAlbumGpsItemsLoaded(albumId);
+  const items = albumItemsMap.get(albumId);
+  if (!items) return;
+  inFlightIdbWrites.add(albumId);
+  try {
+    const payload: AlbumGpsItemStore = { version: GPS_STORE_VERSION, items };
+    await set(`${GPS_ITEMS_IDB_PREFIX}${albumId}`, payload);
+  } catch {
+    // ignore storage errors
+  } finally {
+    inFlightIdbWrites.delete(albumId);
+    if (dirtyAfterIdbWrite.has(albumId)) {
+      dirtyAfterIdbWrite.delete(albumId);
+      scheduleItemsPersist(albumId);
+    }
+  }
+}
+
+function attachIdbFlushHook(): void {
+  if (idbUnloadHookAttached || typeof window === 'undefined') return;
+  idbUnloadHookAttached = true;
+  const flushAllPending = () => {
+    for (const [albumId, timer] of pendingIdbWriteTimers) {
+      clearTimeout(timer);
+      pendingIdbWriteTimers.delete(albumId);
+      void persistAlbumItemsNow(albumId);
+    }
+  };
+  window.addEventListener('beforeunload', flushAllPending);
+  window.addEventListener('pagehide', flushAllPending);
+}
+
 function scheduleItemsPersist(albumId: string): void {
+  attachIdbFlushHook();
   if (pendingIdbWriteTimers.has(albumId)) return;
-  const timer = setTimeout(async () => {
-    // Saving before the stored records are read would throw them away
-    if (!albumItemsLoaded.has(albumId)) await ensureAlbumGpsItemsLoaded(albumId);
+  const timer = setTimeout(() => {
     if (pendingIdbWriteTimers.get(albumId) !== timer) return;
     pendingIdbWriteTimers.delete(albumId);
-    const items = albumItemsMap.get(albumId);
-    if (!items) return;
-    const payload: AlbumGpsItemStore = { version: GPS_STORE_VERSION, items };
-    void set(`${GPS_ITEMS_IDB_PREFIX}${albumId}`, payload).catch(() => {});
+    void persistAlbumItemsNow(albumId);
   }, getPersistDelayMs(albumId));
   pendingIdbWriteTimers.set(albumId, timer);
 }
@@ -939,15 +976,13 @@ export function startBackgroundGpsScanner(
           activeScanAlbumId = album.id;
           scheduleProgressEmit();
 
-          // Process in gentle micro-batches so UI & scrolling stay 60fps
-          // Every batch starts by going through the whole album again, so it should not be too small
-          const BATCH_LIMIT = 400;
-          let processedInBatch = 0;
-          for (const v of unchecked) {
-            if (workerStopRequested) break;
-            if (shouldScanWait()) {
-              break;
-            }
+          // Process the unchecked list in a single pass per album instead of rescanning the full album every 400 items.
+          // Yield regularly and pause cleanly whenever the user interacts or plays media.
+          const MAX_ITEMS_BEFORE_REORDER = 1600;
+          let processedInPass = 0;
+          for (let ui = 0; ui < unchecked.length; ui++) {
+            if (workerStopRequested || shouldScanWait()) break;
+            const v = unchecked[ui];
 
             // Fast path 1: already has coords in RAM or mediaDetailsCache
             const det = getCachedMediaDetails(v);
@@ -955,8 +990,9 @@ export function startBackgroundGpsScanner(
             if (knownCoords) {
               const loc = v.locationName || reverseGeocodeCoords(knownCoords).label;
               setAlbumGpsItemRecord(album.id, v, knownCoords, loc, total, false);
-              processedInBatch++;
-              if (processedInBatch >= BATCH_LIMIT) break;
+              processedInPass++;
+              if ((processedInPass & 63) === 0) await new Promise((r) => setTimeout(r, 0));
+              if (processedInPass >= MAX_ITEMS_BEFORE_REORDER) break;
               continue;
             }
 
@@ -970,8 +1006,9 @@ export function startBackgroundGpsScanner(
               } else {
                 setAlbumGpsItemRecord(album.id, v, null, null, total);
               }
-              processedInBatch++;
-              if (processedInBatch >= BATCH_LIMIT) break;
+              processedInPass++;
+              if ((processedInPass & 63) === 0) await new Promise((r) => setTimeout(r, 0));
+              if (processedInPass >= MAX_ITEMS_BEFORE_REORDER) break;
               continue;
             }
 
@@ -997,15 +1034,15 @@ export function startBackgroundGpsScanner(
 
             // Mark checked either way (real coordinates OR 'na') so X/Y completes cleanly
             setAlbumGpsItemRecord(album.id, v, extractedCoords, extractedLoc, total, false);
-            processedInBatch++;
+            processedInPass++;
 
             // Yield gently to main thread so scrolling and playback never stutter
             await new Promise((r) => setTimeout(r, 8));
-            if (processedInBatch >= BATCH_LIMIT) break;
+            if (processedInPass >= MAX_ITEMS_BEFORE_REORDER) break;
           }
 
           if (didWork) {
-            // Break out of album loop after one micro-batch to re-check priorities/pause
+            // Break out of album loop after one pass to re-check priorities/pause
             break;
           }
         }
