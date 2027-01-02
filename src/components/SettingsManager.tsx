@@ -107,6 +107,7 @@ import {
 import AiVisionSettingsModal from "./AiVisionSettingsModal";
 import { RifeExportPanel } from "./RifeExportModal";
 import { HotkeySettingsCard } from "./HotkeySettingsCard";
+import { WheelMomentumSettingsCard } from "./WheelMomentumSettingsCard";
 import { FilmstripSettingsCard } from "./FilmstripSettingsCard";
 import { ScrubQualityCard } from "./ScrubQualityCard";
 import { DecoderSwitchSettingsCard } from "./DecoderSwitchSettingsCard";
@@ -509,6 +510,7 @@ const SettingInfoTooltip: React.FC<SettingInfoTooltipProps> = ({
 
 type SettingsTabId =
   | "ui"
+  | "user_interface"
   | "hotkeys"
   | "engine_options"
   | "engine_status"
@@ -529,141 +531,148 @@ interface SettingsSectionMeta {
 const SETTINGS_SEARCH_SECTIONS: SettingsSectionMeta[] = [
   {
     id: "hk_main",
-    tabId: "hotkeys",
-    tabLabel: "Hot Keys",
+    tabId: "user_interface",
+    tabLabel: "User Interface",
     title: "Hot Keys, Jump Times & Hints Box",
     keywords: "hot keys hotkeys keyboard shortcuts keys jump skip seconds back forward rewind arrows hints box snooze memory show",
   },
   {
+    id: "ui_wheel_momentum",
+    tabId: "user_interface",
+    tabLabel: "User Interface",
+    title: "Wheel Momentum & Acceleration (Map, Zoom, Scrub)",
+    keywords: "wheel momentum acceleration exponential inertia coasting flywheel flick map globe zoom scrub mouse scroll speed curve friction volume excluded",
+  },
+  {
     id: "ui_mobile",
     tabId: "ui",
-    tabLabel: "Appearance & Settings",
+    tabLabel: "Appearance",
     title: "Responsive Layout & Mobile View Mode",
     keywords: "mobile view responsive touch phone desktop layout switch single column preview",
   },
   {
     id: "ui_album_load",
-    tabId: "ui",
-    tabLabel: "Appearance & Settings",
+    tabId: "user_interface",
+    tabLabel: "User Interface",
     title: "Album Loading Screen (Auto Close Upon Completion)",
     keywords: "album loading screen auto close upon completion 1000ms minimum modal checkbox enable disable scan finish",
   },
   {
     id: "ui_last_state",
-    tabId: "ui",
-    tabLabel: "Appearance & Settings",
+    tabId: "user_interface",
+    tabLabel: "User Interface",
     title: "Last State & Startup Session Restoration",
     keywords: "last state resume startup reopen reload album auto play pause jump previous location view zoom volume workspace restore clean start",
   },
   {
     id: "ui_fs_mouse_buffer",
-    tabId: "ui",
-    tabLabel: "Appearance & Settings",
+    tabId: "user_interface",
+    tabLabel: "User Interface",
     title: "Full Screen Mouse Move Buffer",
     keywords: "fullscreen full screen mouse move buffer vibration pixels distance time delay hide unhide cursor controls scrub bar 150 750",
   },
   {
     id: "ui_cinema_scrolling",
-    tabId: "ui",
-    tabLabel: "Appearance & Settings",
+    tabId: "user_interface",
+    tabLabel: "User Interface",
     title: "Cinema Scrolling Adjustments",
     keywords: "cinema scrolling adjustments scroll arrows acceleration accelerate speed up top speed page flip jump rest pause mouse-over hover vertical horizontal rows tv shows movies vacations",
   },
   {
     id: "ui_themes",
     tabId: "ui",
-    tabLabel: "Appearance & Settings",
+    tabLabel: "Appearance",
     title: "Visual Theme & Color Customization",
     keywords: "theme dark light mode obsidian studio midnight navy amber cinema cyber matrix crimson monochrome accent color ui density compact comfortable spacious high contrast accessibility wcag",
   },
   {
     id: "ui_playhead",
     tabId: "ui",
-    tabLabel: "Appearance & Settings",
+    tabLabel: "Appearance",
     title: "Playhead & Timeline Scrubber Customization",
     keywords: "playhead needle scrubber cursor handle line diamond triangle pill arrow glow neon pulse animation thickness width color opacity border style reset",
   },
   {
     id: "ui_scrub_hud",
     tabId: "ui",
-    tabLabel: "Appearance & Settings",
+    tabLabel: "Appearance",
     title: "Scrubbing HUD Overlay (Transparency & Blur)",
     keywords: "scrub hud overlay card background transparency opacity frosted glass blur rate badge speed indicator auto off latch",
   },
   {
     id: "ui_min_font",
     tabId: "ui",
-    tabLabel: "Appearance & Settings",
+    tabLabel: "Appearance",
     title: "Minimum Font Size (Accessibility Pt)",
     keywords: "minimum font size floor point pt px 12pt typography readable accessibility text scale",
   },
   {
     id: "ui_global_font",
     tabId: "ui",
-    tabLabel: "Appearance & Settings",
+    tabLabel: "Appearance",
     title: "Global Font Scale Multiplier",
     keywords: "global font scale multiplier zoom text ui size percent 100%",
   },
   {
     id: "ui_wheel_font",
-    tabId: "ui",
-    tabLabel: "Appearance & Settings",
+    tabId: "user_interface",
+    tabLabel: "User Interface",
     title: "Font Wheel Zoom Feature",
     keywords: "font wheel zoom mouse scroll allow scaling lock unlock interactive red box group reset",
   },
   {
     id: "ui_font_groups",
     tabId: "ui",
-    tabLabel: "Appearance & Settings",
+    tabLabel: "Appearance",
     title: "Individual Font Groups (All UI Blocks & Details)",
     keywords: "font groups independent header sidebar player scrubbers list albums modals dialogs system toasts individual scale",
   },
   {
     id: "ui_time_clock",
     tabId: "ui",
-    tabLabel: "Appearance & Settings",
+    tabLabel: "Appearance",
     title: "Time Display & Clock HUD Settings",
     keywords: "time display clock 12h 24h am pm military format frames fps seconds milliseconds deviance age drift overlay",
   },
   {
     id: "ui_scrub_heights",
     tabId: "ui",
-    tabLabel: "Appearance & Settings",
+    tabLabel: "Appearance",
     title: "Timeline Scrub Bar Heights, Album Scrub Stops, Thumbnail Floor & Rows",
     keywords: "scrub bar height current footage gaps removed album scrub px scale minimum scrub thumbnail size width rows experimental multi-row chronological stops 300 downsample limit million slow performance auto adjust automatic",
   },
   {
     id: "ui_hover_thumb",
-    tabId: "ui",
-    tabLabel: "Appearance & Settings",
+    tabId: "user_interface",
+    tabLabel: "User Interface",
     title: "Mouse-Over Hover Thumbnail Preview",
     keywords: "hover thumbnail preview mouse over popup card scale multiplier size cursor bottom offset px spacing",
   },
   {
     id: "ui_scrub_dynamics",
-    tabId: "ui",
-    tabLabel: "Appearance & Settings",
+    tabId: "user_interface",
+    tabLabel: "User Interface",
     title: "Scrub Dynamics & Wheel Mouse Delay",
     keywords: "scrub dynamics behavior wheel mouse scrub delay ms slow scrub 1h 4h 12h drag sensitivity rate",
   },
   {
     id: "ui_photo_duration",
-    tabId: "ui",
-    tabLabel: "Appearance & Settings",
+    tabId: "user_interface",
+    tabLabel: "User Interface",
     title: "Slideshow / Photo Feed Duration",
     keywords: "slideshow photo feed duration picture lifespan jpg png seconds ms milliseconds presets",
   },
   {
     id: "ui_preload_offset",
-    tabId: "ui",
-    tabLabel: "Appearance & Settings",
+    tabId: "user_interface",
+    tabLabel: "User Interface",
     title: "Photo Preload Offset & Auto-Calibrate",
     keywords: "preload offset photo load latency ms auto calibrate adaptive manual override slow system",
   },
   {
     id: "ui_import_filters",
-    tabId: "ui",
-    tabLabel: "Appearance & Settings",
+    tabId: "user_interface",
+    tabLabel: "User Interface",
     title: "Global Import Filters (Photos & Stream Recordings)",
     keywords: "global import filters include graphics photos snapshots stream recordings videos mp4 webm jpg png",
   },
@@ -1402,22 +1411,13 @@ export default function SettingsManager({
     }
   };
 
-  const [activeTab, setActiveTab] = useState<
-    | "ui"
-    | "hotkeys"
-    | "engine_options"
-    | "engine_status"
-    | "audio_codec"
-    | "storage"
-    | "youtube"
-    | "terminal"
-    | "about"
-  >(() => {
+  const [activeTab, setActiveTab] = useState<SettingsTabId>(() => {
     try {
       const saved = sessionStorage.getItem("stitch_dvr_settings_active_tab");
+      if (saved === "hotkeys") return "user_interface";
       if (
         saved === "ui" ||
-        saved === "hotkeys" ||
+        saved === "user_interface" ||
         saved === "engine_options" ||
         saved === "engine_status" ||
         saved === "audio_codec" ||
@@ -1592,7 +1592,7 @@ export default function SettingsManager({
 
   const handleSelectSettingsTab = (tab: SettingsTabId) => {
     setSettingsSearchQuery("");
-    setActiveTab(tab);
+    setActiveTab(tab === "hotkeys" ? "user_interface" : tab);
   };
 
   useEffect(() => {
@@ -1607,19 +1607,35 @@ export default function SettingsManager({
   useEffect(() => {
     const focusSection = (tab: string | null, sectionId: string | null) => {
       if (!sectionId) return;
-      if (
-        tab === "ui" ||
+      const mappedTab =
         tab === "hotkeys" ||
-        tab === "engine_options" ||
-        tab === "engine_status" ||
-        tab === "audio_codec" ||
-        tab === "storage" ||
-        tab === "youtube" ||
-        tab === "terminal" ||
-        tab === "about"
+        sectionId === "hk_main" ||
+        sectionId === "ui_wheel_momentum" ||
+        sectionId === "ui_fs_mouse_buffer" ||
+        sectionId === "ui_cinema_scrolling" ||
+        sectionId === "ui_wheel_font" ||
+        sectionId === "ui_hover_thumb" ||
+        sectionId === "ui_scrub_dynamics" ||
+        sectionId === "ui_album_load" ||
+        sectionId === "ui_last_state" ||
+        sectionId === "ui_photo_duration" ||
+        sectionId === "ui_preload_offset" ||
+        sectionId === "ui_import_filters"
+          ? "user_interface"
+          : tab;
+      if (
+        mappedTab === "ui" ||
+        mappedTab === "user_interface" ||
+        mappedTab === "engine_options" ||
+        mappedTab === "engine_status" ||
+        mappedTab === "audio_codec" ||
+        mappedTab === "storage" ||
+        mappedTab === "youtube" ||
+        mappedTab === "terminal" ||
+        mappedTab === "about"
       ) {
         setSettingsSearchQuery("");
-        setActiveTab(tab);
+        setActiveTab(mappedTab);
       }
       setFocusedSectionId(sectionId);
       if (focusedSectionTimerRef.current) {
@@ -3659,8 +3675,8 @@ export default function SettingsManager({
           }`}
         >
           <span className="flex items-center gap-3">
-            <Sliders className="w-4 h-4 shrink-0" />
-            <span className="whitespace-nowrap">Appearance & Settings</span>
+            <Palette className="w-4 h-4 shrink-0" />
+            <span className="whitespace-nowrap">Appearance</span>
           </span>
           {isSettingsSearching && (matchCountByTab["ui"] || 0) > 0 && (
             <span className="px-1.5 py-0.5 rounded bg-blue-600/30 text-blue-300 text-[10px] font-bold">
@@ -3670,21 +3686,21 @@ export default function SettingsManager({
         </button>
 
         <button
-          onClick={() => handleSelectSettingsTab("hotkeys")}
+          onClick={() => handleSelectSettingsTab("user_interface")}
           data-font-id="tab_hotkeys"
           className={`flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl text-xs font-mono font-medium transition-all cursor-pointer whitespace-nowrap active:scale-95 w-full text-left ${
-            !isSettingsSearching && activeTab === "hotkeys"
+            !isSettingsSearching && activeTab === "user_interface"
               ? "bg-blue-600 text-white shadow-[0_0_15px_rgba(59,130,246,0.25)]"
               : "text-zinc-400 hover:text-white hover:bg-zinc-800/50"
           }`}
         >
           <span className="flex items-center gap-3">
             <Keyboard className="w-4 h-4 shrink-0" />
-            <span className="whitespace-nowrap">Hot Keys</span>
+            <span className="whitespace-nowrap">User Interface</span>
           </span>
-          {isSettingsSearching && (matchCountByTab["hotkeys"] || 0) > 0 && (
+          {isSettingsSearching && (matchCountByTab["user_interface"] || 0) > 0 && (
             <span className="px-1.5 py-0.5 rounded bg-blue-600/30 text-blue-300 text-[10px] font-bold">
-              {matchCountByTab["hotkeys"]}
+              {matchCountByTab["user_interface"]}
             </span>
           )}
         </button>
@@ -3876,22 +3892,46 @@ export default function SettingsManager({
           </div>
         )}
 
-        {/* TAB 1: APPEARANCE & UI */}
-        {(activeTab === "ui" || isSettingsSearching) && (
+        {/* TAB 1: APPEARANCE & TAB 2: USER INTERFACE */}
+        {(activeTab === "ui" || activeTab === "user_interface" || isSettingsSearching) && (
           <div className="space-y-6">
-            {!isSettingsSearching && (
+            {!isSettingsSearching && activeTab === "ui" && (
               <div data-font-group="modal_headers" className="border-b border-zinc-800 pb-4 font-group-hover-highlight">
                 <h2 className="text-lg font-bold text-white flex items-center gap-2">
-                  <Sliders className="w-5 h-5 text-blue-400" />
-                  <span>Appearance & UI Configuration</span>
+                  <Palette className="w-5 h-5 text-blue-400" />
+                  <span>Appearance</span>
                 </h2>
                 <p className="text-xs text-zinc-500 mt-1 font-mono">
-                  Control viewport dimensions, font standardization, color themes, responsive modes, and scaling behaviors.
+                  Customize themes, colors, fonts, playhead styling, scrub HUD visuals, clocks, and layout density.
                 </p>
               </div>
             )}
 
+            {!isSettingsSearching && activeTab === "user_interface" && (
+              <div data-font-group="modal_headers" className="border-b border-zinc-800 pb-4 font-group-hover-highlight">
+                <h2 className="text-lg font-bold text-white flex items-center gap-2">
+                  <Keyboard className="w-5 h-5 text-blue-400" />
+                  <span>User Interface</span>
+                </h2>
+                <p className="text-xs text-zinc-500 mt-1 font-mono">
+                  Hot Keys, Wheel Momentum &amp; Acceleration, mouse/scroll controls, and interaction behaviors.
+                </p>
+              </div>
+            )}
+
+            {(activeTab === "user_interface" || isSettingsSearching) && (
+              <div id="settings-section-hk_main" className="space-y-6">
+                <SearchableSettingCard sectionId="hk_main" isSearching={isSettingsSearching} isMatched={matchingSectionIds.has("hk_main")} onOpenTab={handleSelectSettingsTab}>
+                  <HotkeySettingsCard />
+                </SearchableSettingCard>
+                <SearchableSettingCard sectionId="ui_wheel_momentum" isSearching={isSettingsSearching} isMatched={matchingSectionIds.has("ui_wheel_momentum")} onOpenTab={handleSelectSettingsTab}>
+                  <WheelMomentumSettingsCard />
+                </SearchableSettingCard>
+              </div>
+            )}
+
             {/* RESPONSIVE LAYOUT & MOBILE VIEW MODE TESTER */}
+            {(activeTab === "ui" || isSettingsSearching) && (
             <SearchableSettingCard sectionId="ui_mobile" isSearching={isSettingsSearching} isMatched={matchingSectionIds.has("ui_mobile")} onOpenTab={handleSelectSettingsTab}>
             <div data-font-group="settings_appearance_cards" className="bg-zinc-900/40 p-5 rounded-2xl border border-zinc-800/80 space-y-3 font-group-hover-highlight">
               <div className="flex justify-between items-start flex-wrap gap-2">
@@ -3924,7 +3964,11 @@ export default function SettingsManager({
               </div>
             </div>
             </SearchableSettingCard>
+            )}
 
+            {/* USER INTERFACE: ALBUM LOADING, LAST STATE, MOUSE & SCROLL CONTROLS */}
+            {(activeTab === "user_interface" || isSettingsSearching) && (
+            <>
             {/* ALBUM LOADING SCREEN BEHAVIOR */}
             <SearchableSettingCard sectionId="ui_album_load" isSearching={isSettingsSearching} isMatched={matchingSectionIds.has("ui_album_load")} onOpenTab={handleSelectSettingsTab}>
             <div data-font-group="settings_appearance_cards" className="bg-zinc-900/40 p-5 rounded-2xl border border-zinc-800/80 space-y-3 font-group-hover-highlight">
@@ -4248,7 +4292,12 @@ export default function SettingsManager({
             <SearchableSettingCard sectionId="ui_cinema_scrolling" isSearching={isSettingsSearching} isMatched={matchingSectionIds.has("ui_cinema_scrolling")} onOpenTab={handleSelectSettingsTab}>
               <CinemaScrollCard />
             </SearchableSettingCard>
+            </>
+            )}
 
+            {/* APPEARANCE: THEMES, PLAYHEAD, HUD, FONTS, CLOCK */}
+            {(activeTab === "ui" || isSettingsSearching) && (
+            <>
             {/* THEME & COLOR CUSTOMIZATION SUITE */}
             <SearchableSettingCard sectionId="ui_themes" isSearching={isSettingsSearching} isMatched={matchingSectionIds.has("ui_themes")} onOpenTab={handleSelectSettingsTab}>
             <div data-font-group="settings_appearance_cards" className="bg-zinc-900/40 p-5 rounded-2xl border border-zinc-800/80 space-y-5 font-group-hover-highlight">
@@ -5239,8 +5288,11 @@ export default function SettingsManager({
               </div>
             </div>
             </SearchableSettingCard>
+            </>
+            )}
 
             {/* FONT WHEEL ZOOM MODE & LOCK SWITCH */}
+            {(activeTab === "user_interface" || isSettingsSearching) && (
             <SearchableSettingCard sectionId="ui_wheel_font" isSearching={isSettingsSearching} isMatched={matchingSectionIds.has("ui_wheel_font")} onOpenTab={handleSelectSettingsTab}>
             <div className={`p-5 rounded-2xl border transition-all space-y-5 ${
               wheelZoomEnabled
@@ -5350,8 +5402,11 @@ export default function SettingsManager({
               </div>
             </div>
             </SearchableSettingCard>
+            )}
 
             {/* 40 INDEPENDENT FONT GROUPS FINE-TUNING PANEL */}
+            {(activeTab === "ui" || isSettingsSearching) && (
+            <>
             <SearchableSettingCard sectionId="ui_font_groups" isSearching={isSettingsSearching} isMatched={matchingSectionIds.has("ui_font_groups")} onOpenTab={handleSelectSettingsTab}>
             <div data-font-group="settings_appearance_cards" className="bg-zinc-900/40 p-5 rounded-2xl border border-zinc-800/80 space-y-4 font-group-hover-highlight">
               <div className="flex justify-between items-start flex-wrap gap-2">
@@ -5671,7 +5726,7 @@ export default function SettingsManager({
             </SearchableSettingCard>
 
             {/* Thumbnail Scaling Panels */}
-            <div className={isSettingsSearching ? "space-y-4" : "grid grid-cols-1 md:grid-cols-2 gap-4"}>
+            <div className="space-y-6">
               {/* Scrubber Base Options - 3-Way Independent Height Adjustments */}
               <SearchableSettingCard sectionId="ui_scrub_heights" isSearching={isSettingsSearching} isMatched={matchingSectionIds.has("ui_scrub_heights")} onOpenTab={handleSelectSettingsTab}>
               <div className="bg-zinc-900/40 p-5 rounded-2xl border border-zinc-800/80 space-y-4 flex flex-col h-full">
@@ -6072,7 +6127,13 @@ export default function SettingsManager({
                 </div>
               </div>
               </SearchableSettingCard>
+            </div>
+            </>
+            )}
 
+            {/* USER INTERFACE: HOVER THUMBNAIL, SCRUB DYNAMICS & INPUT BEHAVIOR */}
+            {(activeTab === "user_interface" || isSettingsSearching) && (
+            <>
               {/* Hover Options */}
               <SearchableSettingCard sectionId="ui_hover_thumb" isSearching={isSettingsSearching} isMatched={matchingSectionIds.has("ui_hover_thumb")} onOpenTab={handleSelectSettingsTab}>
               <div className={`bg-zinc-900/40 p-5 rounded-2xl border border-zinc-800/80 flex flex-col h-full ${isSettingsSearching ? "" : "col-span-1 md:col-span-2"}`}>
@@ -6219,7 +6280,6 @@ export default function SettingsManager({
                 </div>
               </div>
               </SearchableSettingCard>
-            </div>
 
             {/* Scrub Dynamics Settings */}
             <SearchableSettingCard sectionId="ui_scrub_dynamics" isSearching={isSettingsSearching} isMatched={matchingSectionIds.has("ui_scrub_dynamics")} onOpenTab={handleSelectSettingsTab}>
@@ -6566,26 +6626,8 @@ export default function SettingsManager({
               </div>
             </div>
             </SearchableSettingCard>
-          </div>
-        )}
-
-        {/* HOT KEYS */}
-        {(activeTab === "hotkeys" || isSettingsSearching) && (
-          <div id="settings-section-hk_main" className="space-y-6">
-            {!isSettingsSearching && (
-              <div className="border-b border-zinc-800 pb-4">
-                <h2 className="text-lg font-bold text-white flex items-center gap-2">
-                  <Keyboard className="w-5 h-5 text-blue-400" />
-                  <span>Hot Keys</span>
-                </h2>
-                <p className="text-xs text-zinc-500 mt-1 font-mono">
-                  Choose the keys, how far each jump goes, and when the hints box shows.
-                </p>
-              </div>
+            </>
             )}
-            <SearchableSettingCard sectionId="hk_main" isSearching={isSettingsSearching} isMatched={matchingSectionIds.has("hk_main")} onOpenTab={handleSelectSettingsTab}>
-              <HotkeySettingsCard />
-            </SearchableSettingCard>
           </div>
         )}
 

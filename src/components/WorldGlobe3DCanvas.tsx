@@ -28,6 +28,10 @@ import {
   isOnThumbButton,
   thumbFilmstripButton,
 } from "./MapThumbMarks";
+import {
+  WheelMomentumController,
+  getWheelPhysicsConfig,
+} from "../wheelPhysicsSettings";
 
 const GLOBE_RADIUS = 1.0;
 const MIN_CAM_DIST = 1.38;
@@ -1634,7 +1638,19 @@ const WorldGlobe3DCanvas: React.FC<WorldGlobe3DCanvasProps> = ({
     return isOnThumbButton(SPRITE_BUTTON, u, v, 5);
   };
 
+  const globeWheelCtrlRef = useRef<WheelMomentumController | null>(null);
+  if (!globeWheelCtrlRef.current) {
+    globeWheelCtrlRef.current = new WheelMomentumController();
+  }
+
+  useEffect(() => {
+    return () => {
+      globeWheelCtrlRef.current?.cancel();
+    };
+  }, []);
+
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    globeWheelCtrlRef.current?.cancel();
     camSphRef.current.isFlying = false;
     dragRef.current = {
       active: true,
@@ -1699,21 +1715,45 @@ const WorldGlobe3DCanvas: React.FC<WorldGlobe3DCanvasProps> = ({
     }
   };
 
-  const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
-    e.preventDefault();
-    camSphRef.current.isFlying = false;
-    showRaisedButton(null);
+  const applyGlobeZoomLogDelta = (logDelta: number): boolean => {
     const prevDist = camSphRef.current.dist;
-    const factor = e.deltaY > 0 ? 1.12 : 0.89;
     const nextDist = Math.max(
       MIN_CAM_DIST,
-      Math.min(MAX_CAM_DIST, prevDist * factor),
+      Math.min(MAX_CAM_DIST, prevDist * Math.exp(logDelta)),
     );
+    if (Math.abs(nextDist - prevDist) < 1e-5) return false;
     camSphRef.current.dist = nextDist;
     if (nextDist > prevDist + 0.001) {
       onMapMoveOrZoomOutRef.current?.("zoom-out");
     }
     sceneRefs.current?.requestRender();
+    return nextDist > MIN_CAM_DIST && nextDist < MAX_CAM_DIST;
+  };
+
+  const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    camSphRef.current.isFlying = false;
+    showRaisedButton(null);
+    const dir = e.deltaY > 0 ? 1 : e.deltaY < 0 ? -1 : 0;
+    if (dir === 0) return;
+    // Match original ~1.12 / 0.89 step in log-distance space
+    const baseLogStep = e.deltaY > 0 ? Math.log(1.12) : -Math.log(1 / 0.89);
+    const profile = getWheelPhysicsConfig().map;
+    const ctrl = globeWheelCtrlRef.current!;
+    const impulse = ctrl.registerWheel(dir, Math.abs(baseLogStep), profile);
+    const canContinue = applyGlobeZoomLogDelta(baseLogStep * impulse.multiplier);
+    if (!canContinue) {
+      ctrl.cancel();
+      return;
+    }
+    if (impulse.shouldCoast) {
+      ctrl.addMomentum(
+        impulse.momentumBoost,
+        6.5 * Math.max(1, profile.baseMultiplier),
+        profile,
+        (deltaUnits) => applyGlobeZoomLogDelta(deltaUnits),
+      );
+    }
   };
 
   if (isFallbackError) {
@@ -1756,6 +1796,7 @@ const WorldGlobe3DCanvas: React.FC<WorldGlobe3DCanvasProps> = ({
         <button
           type="button"
           onClick={() => {
+            globeWheelCtrlRef.current?.cancel();
             camSphRef.current.isFlying = false;
             camSphRef.current.dist = Math.max(MIN_CAM_DIST, camSphRef.current.dist * 0.78);
             sceneRefs.current?.requestRender();
@@ -1768,6 +1809,7 @@ const WorldGlobe3DCanvas: React.FC<WorldGlobe3DCanvasProps> = ({
         <button
           type="button"
           onClick={() => {
+            globeWheelCtrlRef.current?.cancel();
             camSphRef.current.isFlying = false;
             camSphRef.current.dist = Math.min(MAX_CAM_DIST, camSphRef.current.dist * 1.28);
             sceneRefs.current?.requestRender();
@@ -1779,7 +1821,10 @@ const WorldGlobe3DCanvas: React.FC<WorldGlobe3DCanvasProps> = ({
         </button>
         <button
           type="button"
-          onClick={() => flyToCoords(20, 0, 2.95, 900)}
+          onClick={() => {
+            globeWheelCtrlRef.current?.cancel();
+            flyToCoords(20, 0, 2.95, 900);
+          }}
           className="w-8 h-8 rounded-lg flex items-center justify-center bg-slate-900/85 border border-slate-700/70 text-slate-100 shadow-lg cursor-pointer hover:bg-slate-800"
           title="Reset globe view"
         >

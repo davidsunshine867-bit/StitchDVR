@@ -90,6 +90,10 @@ import { DetailFilmstrip } from "./DetailFilmstrip";
 import { EqButton } from "./EqButton";
 import { canHaveDetailFrames, DetailBar, hasDetailFrames, wakeDetailFrames } from "../detailFrames";
 import { getFilmstripSettings, useFilmstripSettings } from "../filmstripSettings";
+import {
+  WheelMomentumController,
+  getWheelPhysicsConfig,
+} from "../wheelPhysicsSettings";
 import AspectLockedFilmstrip, {
   getNeededFilmstripFrameCount,
 } from "./AspectLockedFilmstrip";
@@ -4123,6 +4127,18 @@ function UnifiedPlayerCore({
   const hoverPosRef = useRef<{ clientX: number; clientY: number } | null>(null);
   const hasActivelyPannedRef = useRef<boolean>(false);
 
+  const advancedZoomRef = useRef(advancedZoom);
+  advancedZoomRef.current = advancedZoom;
+  const zoomWheelControllerRef = useRef<WheelMomentumController | null>(null);
+  if (!zoomWheelControllerRef.current) {
+    zoomWheelControllerRef.current = new WheelMomentumController();
+  }
+  const scrubWheelControllerRef = useRef<WheelMomentumController | null>(null);
+  if (!scrubWheelControllerRef.current) {
+    scrubWheelControllerRef.current = new WheelMomentumController();
+  }
+  const scrubMomentumFracRef = useRef<number>(0);
+
   const handleZoomChange = useCallback(
     (newZoomRaw: number | ((prev: number) => number)) => {
       setAdvancedZoom((prev) => {
@@ -4182,6 +4198,161 @@ function UnifiedPlayerCore({
       });
     },
     [],
+  );
+
+  // Mouse-wheel zoom step: strictly floored at 1.0x and resets to default centered position on hit.
+  // Users can still zoom smaller than 1.0x inside the Advanced Zoom menu.
+  const applyWheelZoomDelta = useCallback((deltaZoom: number): boolean => {
+    const cur = advancedZoomRef.current;
+    const curUniform = cur.aspectLocked ? cur.zoomX : Math.max(cur.zoomX, cur.zoomY);
+    if (deltaZoom === 0) return false;
+    if (deltaZoom < 0 && curUniform <= 1) {
+      if (curUniform === 1 && (cur.panX !== 0 || cur.panY !== 0)) {
+        setAdvancedZoom((prev) => ({
+          ...prev,
+          zoomX: prev.aspectLocked ? 1 : Math.max(1, prev.zoomX),
+          zoomY: prev.aspectLocked ? 1 : Math.max(1, prev.zoomY),
+          panX: 0,
+          panY: 0,
+          activeAspectLabel: prev.aspectLocked ? null : prev.activeAspectLabel,
+        }));
+      }
+      return false;
+    }
+    if (deltaZoom > 0 && curUniform >= 10) return false;
+
+    const minFloor = curUniform < 1 ? curUniform : 1;
+    let moved = true;
+    setAdvancedZoom((prev) => {
+      const prevUniform = prev.aspectLocked
+        ? prev.zoomX
+        : Math.max(prev.zoomX, prev.zoomY);
+      const effectiveFloor = prevUniform < 1 ? prevUniform : minFloor;
+      const clampedZoom = clamp2(prevUniform + deltaZoom, effectiveFloor, 10);
+
+      if (clampedZoom <= 1 && prevUniform >= 1) {
+        if (
+          prevUniform === 1 &&
+          prev.panX === 0 &&
+          prev.panY === 0 &&
+          (!prev.aspectLocked || (prev.zoomX === 1 && prev.zoomY === 1))
+        ) {
+          moved = false;
+          return prev;
+        }
+        return {
+          ...prev,
+          zoomX: 1,
+          zoomY: 1,
+          panX: 0,
+          panY: 0,
+          activeAspectLabel: null,
+        };
+      }
+
+      if (clampedZoom === prevUniform) {
+        moved = false;
+        return prev;
+      }
+
+      let nextZoomX = clampedZoom;
+      let nextZoomY = clampedZoom;
+      if (!prev.aspectLocked) {
+        const ratio = prevUniform > 0.01 ? clampedZoom / prevUniform : 1;
+        nextZoomX = clamp2(prev.zoomX * ratio, effectiveFloor, 10);
+        nextZoomY = clamp2(prev.zoomY * ratio, effectiveFloor, 10);
+      }
+
+      let vx = zoomPivotRef.current.vx;
+      let vy = zoomPivotRef.current.vy;
+      const viewport = getInteractionViewport();
+      if (hoverPosRef.current && viewport) {
+        const rect = viewport.getBoundingClientRect();
+        const centerX = rect.left + rect.width / 2;
+        const centerY = rect.top + rect.height / 2;
+        const ratio = getInteractionPanRatio();
+        vx = ((hoverPosRef.current.clientX - centerX) / ratio - prev.panX) / Math.max(0.01, prevUniform);
+        vy = ((hoverPosRef.current.clientY - centerY) / ratio - prev.panY) / Math.max(0.01, prevUniform);
+        zoomPivotRef.current = { vx, vy };
+      }
+
+      return {
+        ...prev,
+        zoomX: nextZoomX,
+        zoomY: nextZoomY,
+        panX: round2(prev.panX + vx * (prevUniform - clampedZoom)),
+        panY: round2(prev.panY + vy * (prevUniform - clampedZoom)),
+        activeAspectLabel: null,
+      };
+    });
+
+    const projected = clamp2(curUniform + deltaZoom, minFloor, 10);
+    return moved && projected > minFloor && projected < 10;
+  }, []);
+
+  const showZoomWheelBadge = useCallback((dir: number, zoomLevel: number) => {
+    setWheelZoomOverlay({
+      dir,
+      zoomLevel: Math.max(1, Math.min(10, zoomLevel)),
+      visible: true,
+    });
+    if (wheelZoomOverlayTimeoutRef.current) {
+      clearTimeout(wheelZoomOverlayTimeoutRef.current);
+    }
+    wheelZoomOverlayTimeoutRef.current = setTimeout(() => {
+      setWheelZoomOverlay((prev) => ({ ...prev, visible: false }));
+    }, 500);
+  }, []);
+
+  const triggerWheelZoomImpulse = useCallback(
+    (dir: number, baseStep: number = 0.45, showOverlay: boolean = true) => {
+      if (dir === 0) return;
+      const profile = getWheelPhysicsConfig().zoom;
+      const ctrl = zoomWheelControllerRef.current!;
+      const impulse = ctrl.registerWheel(dir, baseStep, profile);
+      const stepDelta = dir * baseStep * impulse.multiplier;
+
+      const curBefore = advancedZoomRef.current;
+      const beforeUniform = curBefore.aspectLocked
+        ? curBefore.zoomX
+        : Math.max(curBefore.zoomX, curBefore.zoomY);
+      const nextZoomDisplay =
+        dir < 0 && beforeUniform <= 1
+          ? beforeUniform
+          : Math.max(beforeUniform < 1 ? beforeUniform : 1, Math.min(10, beforeUniform + stepDelta));
+
+      if (showOverlay) {
+        showZoomWheelBadge(dir, nextZoomDisplay);
+      }
+
+      const canContinue = applyWheelZoomDelta(stepDelta);
+      if (!canContinue) {
+        ctrl.cancel();
+        return;
+      }
+
+      if (impulse.shouldCoast) {
+        ctrl.addMomentum(
+          impulse.momentumBoost,
+          12.0 * Math.max(1, profile.baseMultiplier),
+          profile,
+          (deltaUnits) => {
+            const cur = advancedZoomRef.current;
+            const u = cur.aspectLocked ? cur.zoomX : Math.max(cur.zoomX, cur.zoomY);
+            const stillGoing = applyWheelZoomDelta(deltaUnits);
+            if (showOverlay) {
+              const projected =
+                deltaUnits < 0 && u <= 1
+                  ? u
+                  : Math.max(u < 1 ? u : 1, Math.min(10, u + deltaUnits));
+              showZoomWheelBadge(deltaUnits >= 0 ? 1 : -1, projected);
+            }
+            return stillGoing;
+          },
+        );
+      }
+    },
+    [applyWheelZoomDelta, showZoomWheelBadge],
   );
 
   useEffect(() => {
@@ -9954,6 +10125,9 @@ function UnifiedPlayerCore({
   }, [activeVideo, sortedVideos, videos, timeRangeStart, timeRangeEnd, getEffectiveDurationSec, clearGapHold, jumpToSpot, playerId]);
 
   const handleVideoMouseDown = (e: React.MouseEvent) => {
+    zoomWheelControllerRef.current?.cancel();
+    scrubWheelControllerRef.current?.cancel();
+    scrubMomentumFracRef.current = 0;
     if (e.button !== 0) return;
     hasActivelyPannedRef.current = false;
 
@@ -9986,6 +10160,144 @@ function UnifiedPlayerCore({
   const wheelDeltaAccumulatorRef = useRef<number>(0);
   const lastWheelEventTimeRef = useRef<number>(0);
 
+  const executeScrubUnits = useCallback(
+    (signedStepUnits: number, isFrameScrub: boolean, nowMs: number): boolean => {
+      if (continuousMap.totalContig <= 0 || signedStepUnits === 0) return false;
+      const dir: 1 | -1 = signedStepUnits >= 0 ? 1 : -1;
+      notifyActiveVideoInteraction(600);
+      const currentFps =
+        activeVideo?.fps && activeVideo.fps > 0
+          ? activeVideo.fps
+          : activeFpsRef.current || 30;
+      const currentFrameMs = 1000 / currentFps;
+
+      if (isFrameScrub) {
+        scrubMomentumFracRef.current += signedStepUnits * scrubFrameCount;
+        const wholeFrames = Math.trunc(scrubMomentumFracRef.current);
+        if (wholeFrames === 0) return true;
+        scrubMomentumFracRef.current -= wholeFrames;
+        const frameDir: 1 | -1 = wholeFrames >= 0 ? 1 : -1;
+        const framesToJump = Math.abs(wholeFrames);
+
+        const overlayStepMs = framesToJump * currentFrameMs * frameDir;
+        if (nowMs - wheelScrubAccumulatorRef.current.lastEventTime > 500) {
+          wheelScrubAccumulatorRef.current.ms = 0;
+        }
+        wheelScrubAccumulatorRef.current.ms += overlayStepMs;
+        wheelScrubAccumulatorRef.current.lastEventTime = nowMs;
+        setWheelScrubOverlay({
+          accumulatedMs: wheelScrubAccumulatorRef.current.ms,
+          visible: true,
+        });
+        if (wheelScrubOverlayTimeoutRef.current) {
+          clearTimeout(wheelScrubOverlayTimeoutRef.current);
+        }
+        wheelScrubOverlayTimeoutRef.current = setTimeout(() => {
+          setWheelScrubOverlay((prev) => ({ ...prev, visible: false }));
+        }, 500);
+
+        stepFrame(frameDir, framesToJump);
+        return true;
+      }
+
+      const deltaMs = scrubSpeedMs * signedStepUnits;
+      if (nowMs - wheelScrubAccumulatorRef.current.lastEventTime > 500) {
+        wheelScrubAccumulatorRef.current.ms = 0;
+      }
+      wheelScrubAccumulatorRef.current.ms += deltaMs;
+      wheelScrubAccumulatorRef.current.lastEventTime = nowMs;
+      setWheelScrubOverlay({
+        accumulatedMs: wheelScrubAccumulatorRef.current.ms,
+        visible: true,
+      });
+      if (wheelScrubOverlayTimeoutRef.current) {
+        clearTimeout(wheelScrubOverlayTimeoutRef.current);
+      }
+      wheelScrubOverlayTimeoutRef.current = setTimeout(() => {
+        setWheelScrubOverlay((prev) => ({ ...prev, visible: false }));
+      }, 500);
+
+      const currentContig = getCurrentContigTimeMs();
+      let targetContig = currentContig + deltaMs;
+      let hitEdge = false;
+      if (targetContig <= 0) {
+        targetContig = 0;
+        hitEdge = true;
+      } else if (targetContig >= continuousMap.totalContig) {
+        targetContig = continuousMap.totalContig;
+        hitEdge = true;
+      }
+
+      const block = findContigBlockBinarySearch(targetContig);
+      if (block) {
+        const offset = targetContig - block.contigStart;
+        const videoDurationMs = block.duration * 1000;
+        const safeOffset = Math.max(0, Math.min(videoDurationMs - 150, offset));
+        const targetTime = block.startTime + safeOffset;
+
+        if (isPlayingRef.current) {
+          setIsPlaying(false);
+        }
+        setActiveVideoId(block.id);
+
+        if (block.id === activeVideoRef.current?.id && videoRef.current) {
+          const baseOffset = (block as any)?.flagStartOffsetSec || 0;
+          performFastVideoSeek(baseOffset + safeOffset / 1000, block.id, dir);
+        }
+
+        currentTimestampRef.current = targetTime;
+        setCurrentTimestamp(targetTime);
+        setLastManualScrubTime(targetTime);
+        setGlobalFocusTime(targetTime);
+
+        if (continuousZoomStateRef.current) {
+          const { startContig, endContig, spanContig } = continuousZoomStateRef.current;
+          const margin = spanContig * 0.05;
+          if (targetContig < startContig + margin || targetContig > endContig - margin) {
+            const newStart = targetContig - spanContig / 2;
+            const newEnd = targetContig + spanContig / 2;
+            const updated = {
+              startContig: newStart,
+              endContig: newEnd,
+              spanContig,
+              centerContig: targetContig,
+            };
+            setContinuousZoomState(updated);
+            continuousZoomStateRef.current = updated;
+          }
+        }
+      } else if (targetContig <= 0 && continuousMap.blocks.length > 0) {
+        const firstBlock = continuousMap.blocks[0];
+        currentTimestampRef.current = firstBlock.startTime;
+        setCurrentTimestamp(firstBlock.startTime);
+        setLastManualScrubTime(firstBlock.startTime);
+        setGlobalFocusTime(firstBlock.startTime);
+      } else if (targetContig >= continuousMap.totalContig && continuousMap.blocks.length > 0) {
+        const lastBlock = continuousMap.blocks[continuousMap.blocks.length - 1];
+        const lastSafe = lastBlock.startTime + Math.max(0, lastBlock.duration * 1000 - 150);
+        currentTimestampRef.current = lastSafe;
+        setCurrentTimestamp(lastSafe);
+        setLastManualScrubTime(lastSafe);
+        setGlobalFocusTime(lastSafe);
+      }
+
+      return !hitEdge;
+    },
+    [
+      continuousMap,
+      activeVideo,
+      scrubFrameCount,
+      scrubSpeedMs,
+      stepFrame,
+      getCurrentContigTimeMs,
+      findContigBlockBinarySearch,
+      performFastVideoSeek,
+      setLastManualScrubTime,
+    ],
+  );
+  const executeScrubUnitsRef = useRef(executeScrubUnits);
+  executeScrubUnitsRef.current = executeScrubUnits;
+
   const handleWheelScrub = useCallback(
     (e: React.WheelEvent | WheelEvent) => {
       if (e.cancelable && typeof e.preventDefault === "function") {
@@ -10009,18 +10321,11 @@ function UnifiedPlayerCore({
       }, wheelScrubDelay);
 
       if (wheelActionOverride === "zoom") {
+        scrubWheelControllerRef.current?.cancel();
+        scrubMomentumFracRef.current = 0;
         const dir = Math.sign(e.deltaY);
         if (dir !== 0) {
-          const nextZoomRaw = videoZoom + dir * 0.45;
-          const nextZoom = Math.max(1, Math.min(10, nextZoomRaw));
-          setWheelZoomOverlay({ dir: dir, zoomLevel: nextZoom, visible: true });
-          if (wheelZoomOverlayTimeoutRef.current) {
-            clearTimeout(wheelZoomOverlayTimeoutRef.current);
-          }
-          wheelZoomOverlayTimeoutRef.current = setTimeout(() => {
-            setWheelZoomOverlay((prev) => ({ ...prev, visible: false }));
-          }, 500);
-          handleZoomChange(nextZoomRaw); // scroll down = zoom in
+          triggerWheelZoomImpulse(dir, 0.45, true);
         }
         return;
       }
@@ -10078,102 +10383,58 @@ function UnifiedPlayerCore({
       }
 
       if (continuousMap.totalContig > 0) {
-        notifyActiveVideoInteraction(600);
-        const currentFps = activeVideo?.fps && activeVideo.fps > 0 ? activeVideo.fps : (activeFpsRef.current || 30);
+        const currentFps =
+          activeVideo?.fps && activeVideo.fps > 0
+            ? activeVideo.fps
+            : activeFpsRef.current || 30;
         const currentFrameMs = 1000 / currentFps;
-        const isFrameScrub = scrubSpeedMode === "frame" || scrubSpeedMs <= currentFrameMs * 1.5;
+        const isFrameScrub =
+          scrubSpeedMode === "frame" || scrubSpeedMs <= currentFrameMs * 1.5;
 
-        // Overlay update
-        const overlayStepMs = isFrameScrub
-          ? (scrubFrameCount * currentFrameMs * stepCount * dir)
-          : (scrubSpeedMs * stepCount * dir);
-
-        if (now - wheelScrubAccumulatorRef.current.lastEventTime > 500) {
-          wheelScrubAccumulatorRef.current.ms = 0;
+        const scrubProfile = getWheelPhysicsConfig().scrub;
+        const scrubCtrl = scrubWheelControllerRef.current!;
+        const impulse = scrubCtrl.registerWheel(dir, stepCount, scrubProfile, now);
+        if (impulse.reversed) {
+          scrubMomentumFracRef.current = 0;
         }
-        wheelScrubAccumulatorRef.current.ms += overlayStepMs;
-        wheelScrubAccumulatorRef.current.lastEventTime = now;
+        const effectiveSteps = stepCount * impulse.multiplier;
+        const signedStepUnits = isFrameScrub
+          ? Math.max(1, Math.round(effectiveSteps)) * dir
+          : effectiveSteps * dir;
 
-        setWheelScrubOverlay({ accumulatedMs: wheelScrubAccumulatorRef.current.ms, visible: true });
-
-        if (wheelScrubOverlayTimeoutRef.current) {
-          clearTimeout(wheelScrubOverlayTimeoutRef.current);
-        }
-        wheelScrubOverlayTimeoutRef.current = setTimeout(() => {
-          setWheelScrubOverlay((prev) => ({ ...prev, visible: false }));
-        }, 500);
-
+        // Avoid double-counting fractional frame accumulation on discrete clicks
         if (isFrameScrub) {
-          // Precise frame stepping: exactly scrubFrameCount * stepCount frames
-          const framesToJump = scrubFrameCount * stepCount;
-          stepFrame(dir, framesToJump);
+          scrubMomentumFracRef.current = 0;
+        }
+        const canContinue = executeScrubUnits(signedStepUnits, isFrameScrub, now);
+        if (!canContinue) {
+          scrubCtrl.cancel();
+          scrubMomentumFracRef.current = 0;
           return;
         }
 
-        // Time scrubbing
-        const currentContig = getCurrentContigTimeMs();
-        let targetContig = currentContig + scrubSpeedMs * dir * stepCount;
-
-        if (targetContig < 0) {
-          targetContig = 0;
-        }
-        if (targetContig > continuousMap.totalContig) {
-          targetContig = continuousMap.totalContig;
-        }
-
-        const block = findContigBlockBinarySearch(targetContig);
-        if (block) {
-          const offset = targetContig - block.contigStart;
-          const videoDurationMs = block.duration * 1000;
-          const safeOffset = Math.max(0, Math.min(videoDurationMs - 150, offset));
-          const targetTime = block.startTime + safeOffset;
-
-          if (isPlaying) {
-            setIsPlaying(false);
-          }
-          setActiveVideoId(block.id);
-
-          // Lightning-fast immediate seek on active video element
-          if (block.id === activeVideo?.id && videoRef.current) {
-            const baseOffset = (block as any)?.flagStartOffsetSec || 0;
-            performFastVideoSeek(baseOffset + safeOffset / 1000, block.id, dir);
-          }
-
-          currentTimestampRef.current = targetTime;
-          setCurrentTimestamp(targetTime);
-          setLastManualScrubTime(targetTime);
-          setGlobalFocusTime(targetTime);
-
-          if (continuousZoomStateRef.current) {
-            const { startContig, endContig, spanContig } = continuousZoomStateRef.current;
-            const margin = spanContig * 0.05;
-            if (targetContig < startContig + margin || targetContig > endContig - margin) {
-              const newStart = targetContig - spanContig / 2;
-              const newEnd = targetContig + spanContig / 2;
-              const updated = { startContig: newStart, endContig: newEnd, spanContig, centerContig: targetContig };
-              setContinuousZoomState(updated);
-              continuousZoomStateRef.current = updated;
-            }
-          }
-        } else {
-          if (targetContig <= 0) {
-            if (continuousMap.blocks.length > 0) {
-              const firstBlock = continuousMap.blocks[0];
-              currentTimestampRef.current = firstBlock.startTime;
-              setCurrentTimestamp(firstBlock.startTime);
-              setLastManualScrubTime(firstBlock.startTime);
-              setGlobalFocusTime(firstBlock.startTime);
-            }
-          } else if (targetContig >= continuousMap.totalContig) {
-            if (continuousMap.blocks.length > 0) {
-              const lastBlock = continuousMap.blocks[continuousMap.blocks.length - 1];
-              const lastSafe = lastBlock.startTime + Math.max(0, lastBlock.duration * 1000 - 150);
-              currentTimestampRef.current = lastSafe;
-              setCurrentTimestamp(lastSafe);
-              setLastManualScrubTime(lastSafe);
-              setGlobalFocusTime(lastSafe);
-            }
-          }
+        if (impulse.shouldCoast) {
+          scrubCtrl.addMomentum(
+            impulse.momentumBoost,
+            60.0 * Math.max(1, scrubProfile.baseMultiplier),
+            scrubProfile,
+            (deltaUnits) => {
+              isWheelScrubbingActiveRef.current = true;
+              if (wheelScrubTimeoutRef.current)
+                clearTimeout(wheelScrubTimeoutRef.current);
+              wheelScrubTimeoutRef.current = setTimeout(() => {
+                isWheelScrubbingActiveRef.current = false;
+              }, wheelScrubDelay);
+              return executeScrubUnitsRef.current(
+                deltaUnits,
+                isFrameScrub,
+                performance.now(),
+              );
+            },
+            () => {
+              scrubMomentumFracRef.current = 0;
+            },
+          );
         }
       }
     },
@@ -10181,20 +10442,32 @@ function UnifiedPlayerCore({
       wheelActionOverride,
       scrubSpeedMs,
       scrubSpeedMode,
-      scrubFrameCount,
       activeVideo,
-      stepFrame,
       continuousMap,
-      findContigBlockBinarySearch,
-      getCurrentContigTimeMs,
-      setLastManualScrubTime,
-      videoZoom,
-      handleZoomChange,
       wheelScrubDelay,
-      performFastVideoSeek,
-      isPlaying,
+      triggerWheelZoomImpulse,
+      executeScrubUnits,
     ]
   );
+
+  // Cleanly cancel wheel momentum when locking player, starting playback, opening Advanced Zoom, or unmounting
+  useEffect(() => {
+    if (isPlayerLocked || isAdvancedZoomOpen) {
+      zoomWheelControllerRef.current?.cancel();
+    }
+    if (isPlayerLocked || isPlaying) {
+      scrubWheelControllerRef.current?.cancel();
+      scrubMomentumFracRef.current = 0;
+    }
+  }, [isPlayerLocked, isAdvancedZoomOpen, isPlaying]);
+
+  useEffect(() => {
+    return () => {
+      zoomWheelControllerRef.current?.cancel();
+      scrubWheelControllerRef.current?.cancel();
+      scrubMomentumFracRef.current = 0;
+    };
+  }, []);
 
   const handleWheelScrubRef = useRef(handleWheelScrub);
   handleWheelScrubRef.current = handleWheelScrub;
@@ -20867,9 +21140,10 @@ function UnifiedPlayerCore({
                         e.stopPropagation();
                         registerPlayerActivity();
                         setWheelActionOverride("zoom");
-                        handleZoomChange(
-                          (prev) => prev + Math.sign(e.deltaY) * 0.45,
-                        );
+                        const dir = Math.sign(e.deltaY);
+                        if (dir !== 0) {
+                          triggerWheelZoomImpulse(dir, 0.45, false);
+                        }
                       }}
                     >
                       <button

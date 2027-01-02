@@ -23,6 +23,10 @@ import {
   isOnThumbButton,
   thumbFilmstripButton,
 } from "./MapThumbMarks";
+import {
+  WheelMomentumController,
+  getWheelPhysicsConfig,
+} from "../wheelPhysicsSettings";
 
 export type OfflineMapTheme = "dark" | "atlas" | "blueprint" | "real";
 
@@ -2327,10 +2331,17 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
     return () => window.clearInterval(id);
   }, [activePulseCoords, arcFrom, arcTo, arcIsFlight]);
 
+  const mapWheelCtrlRef = useRef<WheelMomentumController | null>(null);
+  if (!mapWheelCtrlRef.current) {
+    mapWheelCtrlRef.current = new WheelMomentumController();
+  }
+  const mapWheelAnchorRef = useRef<{ px: number; py: number; mx: number; my: number } | null>(null);
+
   useEffect(() => {
     return () => {
       if (renderRafRef.current) cancelAnimationFrame(renderRafRef.current);
       if (animRef.current) cancelAnimationFrame(animRef.current.rafId);
+      mapWheelCtrlRef.current?.cancel();
     };
   }, []);
 
@@ -2344,6 +2355,7 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
       focusXFrac: number = 0.5,
       focusYFrac: number = 0.5,
     ) => {
+      mapWheelCtrlRef.current?.cancel();
       if (animRef.current) {
         cancelAnimationFrame(animRef.current.rafId);
         animRef.current = null;
@@ -2482,6 +2494,30 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
   );
 
   // Mouse wheel always zooms the map centered on the pointer (never resizes thumbnails)
+  // Supports exponential acceleration and heavy-wheel coasting momentum via Map Wheel Physics settings.
+  const applyAnchoredZoomDelta = useCallback(
+    (deltaZoom: number, px: number, py: number, anchorMx: number, anchorMy: number): boolean => {
+      const cam = camRef.current;
+      const curSize = sizeRef.current;
+      const prevZoom = cam.zoom;
+      const nextZoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, prevZoom + deltaZoom));
+      if (Math.abs(nextZoom - prevZoom) < 1e-6) return false;
+
+      const worldAfter = TILE_SIZE * Math.pow(2, nextZoom);
+      cam.zoom = nextZoom;
+      cam.mx = (((anchorMx - (px - curSize.width / 2) / worldAfter) % 1) + 1) % 1;
+      cam.my = Math.max(0.05, Math.min(0.95, anchorMy - (py - curSize.height / 2) / worldAfter));
+      setHudZoom(nextZoom);
+      if (nextZoom < prevZoom - 0.001) {
+        onMapMoveOrZoomOutRef.current?.("zoom-out");
+      }
+      emitCameraSnapshotNow();
+      scheduleDraw();
+      return nextZoom > MIN_ZOOM && nextZoom < MAX_ZOOM;
+    },
+    [emitCameraSnapshotNow, scheduleDraw],
+  );
+
   const handleWheel = useCallback(
     (e: React.WheelEvent<HTMLCanvasElement>) => {
       e.preventDefault();
@@ -2495,26 +2531,47 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
       }
 
       const cam = camRef.current;
-      const prevZoom = cam.zoom;
-      const worldBefore = TILE_SIZE * Math.pow(2, prevZoom);
-      const anchorMx = cam.mx + (px - size.width / 2) / worldBefore;
-      const anchorMy = cam.my + (py - size.height / 2) / worldBefore;
+      const curSize = sizeRef.current;
+      const worldBefore = TILE_SIZE * Math.pow(2, cam.zoom);
+      const anchorMx = cam.mx + (px - curSize.width / 2) / worldBefore;
+      const anchorMy = cam.my + (py - curSize.height / 2) / worldBefore;
+      mapWheelAnchorRef.current = { px, py, mx: anchorMx, my: anchorMy };
 
-      const delta = -e.deltaY * (e.deltaMode === 1 ? 0.06 : 0.0022);
-      const nextZoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, prevZoom + delta));
-      const worldAfter = TILE_SIZE * Math.pow(2, nextZoom);
+      const baseDelta = -e.deltaY * (e.deltaMode === 1 ? 0.06 : 0.0022);
+      if (baseDelta === 0) return;
 
-      cam.zoom = nextZoom;
-      cam.mx = (((anchorMx - (px - size.width / 2) / worldAfter) % 1) + 1) % 1;
-      cam.my = Math.max(0.05, Math.min(0.95, anchorMy - (py - size.height / 2) / worldAfter));
-      setHudZoom(nextZoom);
-      if (nextZoom < prevZoom - 0.001) {
-        onMapMoveOrZoomOutRef.current?.("zoom-out");
+      const profile = getWheelPhysicsConfig().map;
+      const ctrl = mapWheelCtrlRef.current!;
+      const dir = baseDelta > 0 ? 1 : -1;
+      const impulse = ctrl.registerWheel(dir, Math.abs(baseDelta), profile);
+      const stepDelta = baseDelta * impulse.multiplier;
+
+      const canContinue = applyAnchoredZoomDelta(stepDelta, px, py, anchorMx, anchorMy);
+      if (!canContinue) {
+        ctrl.cancel();
+        return;
       }
-      emitCameraSnapshotNow();
-      scheduleDraw();
+
+      if (impulse.shouldCoast) {
+        ctrl.addMomentum(
+          impulse.momentumBoost,
+          14.0 * Math.max(1, profile.baseMultiplier),
+          profile,
+          (deltaUnits) => {
+            const anchor = mapWheelAnchorRef.current;
+            if (!anchor) return false;
+            return applyAnchoredZoomDelta(
+              deltaUnits,
+              anchor.px,
+              anchor.py,
+              anchor.mx,
+              anchor.my,
+            );
+          },
+        );
+      }
     },
-    [size.width, size.height, emitCameraSnapshotNow, scheduleDraw],
+    [applyAnchoredZoomDelta],
   );
 
   const findHitCluster = useCallback((px: number, py: number): ScreenCluster | null => {
@@ -2650,6 +2707,7 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
 
   const handlePointerDown = useCallback(
     (e: React.PointerEvent<HTMLCanvasElement>) => {
+      mapWheelCtrlRef.current?.cancel();
       if (e.button !== 0 && e.pointerType === "mouse") return;
       if (animRef.current) {
         cancelAnimationFrame(animRef.current.rafId);
