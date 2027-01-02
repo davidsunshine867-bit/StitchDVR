@@ -8,7 +8,6 @@ import {
   Loader2,
   MapPin,
   RefreshCw,
-  Sparkles,
 } from "lucide-react";
 import { Album, VideoFile } from "../types";
 import {
@@ -39,9 +38,6 @@ import {
 import { isTauriDesktop } from "../platformFs";
 import { showAppToast } from "../toastUtils";
 import { reportDiagnostic } from "../diagnostics";
-import { useLlmConnection } from "../aiGpsService";
-import { getAiGpsCount } from "../aiGpsStore";
-import { AiGpsReviewModal } from "./AiGpsReviewModal";
 
 interface GpsInferenceSettingsCardProps {
   calcGpsSettings: CalculatedGpsSettings;
@@ -99,10 +95,6 @@ export const GpsInferenceSettingsCard: React.FC<GpsInferenceSettingsCardProps> =
     getKeepOriginalBackupSetting(),
   );
   const [copiedHint, setCopiedHint] = useState(false);
-  const { isConnected: isLlmConnected } = useLlmConnection();
-  const [aiReviewOpen, setAiReviewOpen] = useState(false);
-  const [aiReviewAutoRun, setAiReviewAutoRun] = useState(false);
-  const [aiSavedCount, setAiSavedCount] = useState<number>(() => getAiGpsCount());
 
   const manualCount = useMemo(() => {
     void rerunProgress;
@@ -754,33 +746,6 @@ export const GpsInferenceSettingsCard: React.FC<GpsInferenceSettingsCardProps> =
                 </>
               )}
             </button>
-            {isLlmConnected && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setAiReviewAutoRun(true);
-                    setAiReviewOpen(true);
-                  }}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition-colors bg-cyan-600 hover:bg-cyan-500 text-white"
-                >
-                  <Sparkles className="w-3.5 h-3.5" />
-                  <span>Calculate GPS with AI</span>
-                </button>
-                {aiSavedCount > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAiReviewAutoRun(false);
-                      setAiReviewOpen(true);
-                    }}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-mono cursor-pointer transition-colors bg-zinc-900 hover:bg-zinc-800 border border-cyan-600/50 text-cyan-200"
-                  >
-                    <span>Review Calculated GPS ({aiSavedCount})</span>
-                  </button>
-                )}
-              </>
-            )}
           </div>
 
           {rerunProgress && (
@@ -870,15 +835,6 @@ export const GpsInferenceSettingsCard: React.FC<GpsInferenceSettingsCardProps> =
           </p>
         </div>
       </div>
-      <AiGpsReviewModal
-        isOpen={aiReviewOpen}
-        onClose={() => setAiReviewOpen(false)}
-        videos={allVideos}
-        albumId={selectedAlbumId || activeAlbum?.id}
-        albumName={activeAlbum?.name || (activeAlbumName !== "None" ? activeAlbumName : undefined)}
-        autoRunOnOpen={aiReviewAutoRun}
-        onApplied={() => setAiSavedCount(getAiGpsCount())}
-      />
     </div>
   );
 };

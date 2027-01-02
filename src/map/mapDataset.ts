@@ -24,12 +24,6 @@ import {
   getAllManualGpsOverrides,
   getManualGpsOverride,
 } from "../gpsManualStore";
-import {
-  AI_GPS_UPDATED_EVENT,
-  getAiGpsForVideo,
-  getAllAiGpsFolderRecords,
-  hydrateAiGpsStore,
-} from "../aiGpsStore";
 import { getCachedMediaDetails, getEffectiveGpsCoords } from "../mediaDetailsCache";
 import type { Album, VideoFile } from "../types";
 import {
@@ -168,9 +162,6 @@ const getSourceSignature = async (s: MapDataSources): Promise<string | null> => 
   let manual = 7;
   for (const m of getAllManualGpsOverrides()) {
     manual = mixText(manual, `${m.key}|${m.lat}|${m.lng}|${m.locationName ?? ""}`);
-  }
-  for (const a of getAllAiGpsFolderRecords()) {
-    manual = mixText(manual, `ai:${a.normalizedPath}|${a.lat}|${a.lon}|${a.confidence}|${a.placeName}`);
   }
   const albums = s.albums.map((a, i) => {
     const gps = getAlbumGpsSummary(a.id);
@@ -364,10 +355,7 @@ const findRealLocation = (
 
 const createPoint = (
   { video, albumIds, copies }: MapPoolEntry,
-  place: Pick<
-    PlottedMediaPoint,
-    "coords" | "isCalculated" | "geo" | "locationLabel" | "calcMatch" | "gpsSource" | "gpsConfidence" | "gpsReasoning" | "gpsPlaceName"
-  >,
+  place: Pick<PlottedMediaPoint, "coords" | "isCalculated" | "geo" | "locationLabel" | "calcMatch">,
 ): PlottedMediaPoint => ({
   video,
   ...place,
@@ -457,11 +445,8 @@ const buildDataset = async (
   slicer: TimeSlicer,
   isAborted: () => boolean,
 ): Promise<FinishedDataset | null> => {
-  // Place names come from the city list; hydrate saved AI GPS records even when LLM is disconnected
-  await Promise.all([
-    ensureOfflineCitiesLoaded().catch(() => undefined),
-    hydrateAiGpsStore().catch(() => undefined),
-  ]);
+  // Place names come from the city list
+  await ensureOfflineCitiesLoaded().catch(() => undefined);
   const entries = await collectMedia(s, slicer, isAborted);
   if (!entries) return null;
 
@@ -469,7 +454,6 @@ const buildDataset = async (
   report({ stageIndex: 1, stageLabel: "Placing files on the map...", percent: 28, processed: 0, total }, true);
   const points: PlottedMediaPoint[] = [];
   const realById = new Map<string, GpsCoordinates>();
-  const aiById = new Map<string, boolean>();
   const previous = data;
   let checked = 0;
   for (let i = 0; i < total; i++) {
@@ -486,43 +470,12 @@ const buildDataset = async (
         before && before.coords.lat === coords.lat && before.coords.lng === coords.lng
           ? before.geo
           : reverseGeocodeCoords(coords);
-      const manualRec = getManualGpsOverride(v);
       const locationLabel =
-        manualRec?.locationName?.trim() ||
+        getManualGpsOverride(v)?.locationName?.trim() ||
         (geo.isOcean ? geo.label : v.locationName?.trim() || real.storedLabel || geo.label) ||
         formatGpsForGoogleMaps(coords) ||
         "";
-      points.push(
-        createPoint(entry, {
-          coords,
-          isCalculated: false,
-          gpsSource: manualRec ? "manual" : "exif",
-          gpsConfidence: 1.0,
-          geo,
-          locationLabel,
-        }),
-      );
-    } else {
-      // Precedence 3: Saved AI Calculated GPS (always displayed even when LLM is disconnected)
-      const aiRec = getAiGpsForVideo(v);
-      if (aiRec) {
-        const coords = { lat: aiRec.lat, lng: aiRec.lon };
-        aiById.set(v.id, true);
-        const geo = reverseGeocodeCoords(coords);
-        const locationLabel = aiRec.placeName || geo.label || formatGpsForGoogleMaps(coords) || "";
-        points.push(
-          createPoint(entry, {
-            coords,
-            isCalculated: true,
-            gpsSource: "ai_calculated",
-            gpsConfidence: aiRec.confidence,
-            gpsReasoning: aiRec.reasoning,
-            gpsPlaceName: aiRec.placeName,
-            geo,
-            locationLabel,
-          }),
-        );
-      }
+      points.push(createPoint(entry, { coords, isCalculated: false, geo, locationLabel }));
     }
     if ((i & 31) === 31) {
       await slicer.tick();
@@ -531,11 +484,11 @@ const buildDataset = async (
     }
   }
 
-  const realFound = points.length - aiById.size;
+  const realFound = points.length;
   if (s.calc.enabled && realFound > 0) {
     report({ stageIndex: 2, stageLabel: "Matching calculated locations...", percent: 56, realFound }, true);
     const matches = await computeCalculatedGpsLookupAsync(
-      entries.map((e) => e.video).filter((v) => !aiById.has(v.id)),
+      entries.map((e) => e.video),
       s.calc,
       (it) => realById.get(it.id) || null,
       {
@@ -548,10 +501,10 @@ const buildDataset = async (
     if (isAborted()) return null;
     for (let i = 0; i < total; i++) {
       const v = entries[i].video;
-      const match = realById.has(v.id) || aiById.has(v.id) ? undefined : matches.get(v.id);
+      const match = realById.has(v.id) ? undefined : matches.get(v.id);
       if (match) {
         const { coords, geo, locationLabel } = match;
-        points.push(createPoint(entries[i], { coords, isCalculated: true, gpsSource: "inferred", geo, locationLabel, calcMatch: match }));
+        points.push(createPoint(entries[i], { coords, isCalculated: true, geo, locationLabel, calcMatch: match }));
       }
       if ((i & 63) === 63) {
         await slicer.tick();
@@ -817,7 +770,6 @@ const addScannedLocations = (): void => {
 
 if (typeof window !== "undefined") {
   window.addEventListener(MANUAL_GPS_OVERRIDES_UPDATED_EVENT, () => invalidateMapData());
-  window.addEventListener(AI_GPS_UPDATED_EVENT, () => invalidateMapData());
   window.addEventListener(RERUN_GPS_INFERENCE_EVENT, () => invalidateMapData());
   window.setInterval(addScannedLocations, 30_000);
 }

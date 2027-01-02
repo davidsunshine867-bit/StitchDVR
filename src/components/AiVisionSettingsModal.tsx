@@ -22,22 +22,17 @@ import {
   AiVisionProvider,
   AiVideoSamplingMode,
   AiScanMode,
-  ModelDiagnostics,
   AI_GRID_PRESETS,
   clampGridDimension,
-  detectVisionCapability,
-  formatContextSize,
   getAiVisionConfig,
   saveAiVisionConfig,
   resetAiVisionConfig,
   fetchLmStudioModels,
-  fetchOllamaModelDiagnostics,
   fetchOllamaModels,
   testGeminiConnection,
   clearAiVisionCache,
   getAiResultCacheSize,
 } from '../aiVisionUtils';
-import { saveAiGpsConfig } from '../aiGpsConfig';
 
 const GEMINI_PRESET_MODELS = [
   { id: 'gemini-2.5-flash', label: 'gemini-2.5-flash (Recommended)' },
@@ -59,12 +54,10 @@ export default function AiVisionSettingsModal({
 }: AiVisionSettingsModalProps) {
   const [config, setConfig] = useState<AiVisionConfig>(() => getAiVisionConfig());
   const [lmModels, setLmModels] = useState<string[]>([]);
-  const [lmModelsMeta, setLmModelsMeta] = useState<Record<string, ModelDiagnostics>>({});
   const [isTestingLm, setIsTestingLm] = useState(false);
   const [lmStatus, setLmStatus] = useState<{ ok: boolean; text: string } | null>(null);
 
   const [ollamaModels, setOllamaModels] = useState<string[]>([]);
-  const [ollamaModelsMeta, setOllamaModelsMeta] = useState<Record<string, ModelDiagnostics>>({});
   const [isTestingOllama, setIsTestingOllama] = useState(false);
   const [ollamaStatus, setOllamaStatus] = useState<{ ok: boolean; text: string } | null>(null);
 
@@ -103,33 +96,15 @@ export default function AiVisionSettingsModal({
     );
     setIsTestingLm(false);
     setLmModels(res.models);
-    setLmModelsMeta(res.modelsMeta || {});
     if (res.ok && res.models.length > 0) {
-      const picked =
-        config.lmStudioModel && res.models.includes(config.lmStudioModel)
-          ? config.lmStudioModel
-          : res.models[0];
-      const meta = res.modelsMeta?.[picked];
-      const visionDetected = meta ? meta.visionCapable : detectVisionCapability(picked);
-      updateLocal({
-        lmStudioModel: picked,
-        connectionVerified: true,
-        enabled: true,
-        lastVerifiedModel: picked,
-        lastConnectedAt: Date.now(),
-        detectedContextSize: meta?.contextSize ?? null,
-        detectedMaxContextSize: meta?.maxContextSize ?? null,
-        detectedVisionCapable: visionDetected,
-        detectedModelInfo: meta?.summary ?? null,
-      });
-      const ctxPart = meta?.contextSize ? ` · Context ${formatContextSize(meta.contextSize)}` : '';
-      const visPart = visionDetected ? ' · Vision detected' : ' · No vision detected';
+      if (!config.lmStudioModel) {
+        updateLocal({ lmStudioModel: res.models[0] });
+      }
       setLmStatus({
         ok: true,
-        text: `Connected · ${res.models.length} model${res.models.length === 1 ? '' : 's'} available (${picked}${ctxPart}${visPart})`,
+        text: `Connected · ${res.models.length} model${res.models.length === 1 ? '' : 's'} available (${res.models[0]})`,
       });
     } else {
-      updateLocal({ connectionVerified: false, enabled: false });
       setLmStatus({
         ok: false,
         text: res.error || 'Failed to connect to LM Studio.',
@@ -144,47 +119,20 @@ export default function AiVisionSettingsModal({
       config.ollamaBaseUrl,
       config.ollamaApiKey
     );
+    setIsTestingOllama(false);
     setOllamaModels(res.models);
-    setOllamaModelsMeta(res.modelsMeta || {});
     if (res.ok && res.models.length > 0) {
-      const preferredVision = res.models.find((m) =>
-        /(vl|vision|llava|gemma3|minicpm|moondream|bakllava)/i.test(m)
-      );
-      const picked =
-        config.ollamaModel && res.models.includes(config.ollamaModel)
-          ? config.ollamaModel
-          : preferredVision || res.models[0];
-      const diag = await fetchOllamaModelDiagnostics(
-        config.ollamaBaseUrl,
-        picked,
-        config.ollamaApiKey
-      );
-      const meta = diag || res.modelsMeta?.[picked];
-      const visionDetected = meta ? meta.visionCapable : detectVisionCapability(picked);
-      if (diag) {
-        setOllamaModelsMeta((prev) => ({ ...prev, [picked]: diag }));
+      if (!config.ollamaModel) {
+        const preferredVision = res.models.find((m) =>
+          /(vl|vision|llava|gemma3|minicpm|moondream|bakllava)/i.test(m)
+        );
+        updateLocal({ ollamaModel: preferredVision || res.models[0] });
       }
-      setIsTestingOllama(false);
-      updateLocal({
-        ollamaModel: picked,
-        connectionVerified: true,
-        enabled: true,
-        lastVerifiedModel: picked,
-        lastConnectedAt: Date.now(),
-        detectedContextSize: meta?.contextSize ?? null,
-        detectedMaxContextSize: meta?.maxContextSize ?? null,
-        detectedVisionCapable: visionDetected,
-        detectedModelInfo: meta?.summary ?? null,
-      });
-      const ctxPart = meta?.contextSize ? ` · Context ${formatContextSize(meta.contextSize)}` : '';
-      const visPart = visionDetected ? ' · Vision detected' : ' · No vision detected';
       setOllamaStatus({
         ok: true,
-        text: `Connected · ${res.models.length} model${res.models.length === 1 ? '' : 's'} installed (${picked}${ctxPart}${visPart})`,
+        text: `Connected · ${res.models.length} model${res.models.length === 1 ? '' : 's'} installed (${res.models[0]})`,
       });
     } else {
-      setIsTestingOllama(false);
-      updateLocal({ connectionVerified: false, enabled: false });
       setOllamaStatus({
         ok: false,
         text: res.error || 'Failed to connect to Ollama.',
@@ -197,26 +145,11 @@ export default function AiVisionSettingsModal({
     setGeminiStatus(null);
     const res = await testGeminiConnection(config);
     setIsTestingGemini(false);
-    if (res.ok) {
-      updateLocal({
-        connectionVerified: true,
-        enabled: true,
-        lastVerifiedModel: config.geminiModel,
-        lastConnectedAt: Date.now(),
-      });
-    } else {
-      updateLocal({ connectionVerified: false, enabled: false });
-    }
     setGeminiStatus({ ok: res.ok, text: res.message });
   };
 
   const handleSave = () => {
-    const saved = saveAiVisionConfig({
-      ...config,
-      enabled: config.provider === 'off' ? false : Boolean(config.enabled && config.connectionVerified),
-      connectionVerified: config.provider === 'off' ? false : Boolean(config.connectionVerified),
-    });
-    saveAiGpsConfig({ concurrentPredictions: saved.concurrency });
+    const saved = saveAiVisionConfig(config);
     onConfigUpdated?.(saved);
     onClose();
   };
@@ -398,17 +331,7 @@ export default function AiVisionSettingsModal({
                   {lmModels.length > 0 ? (
                     <select
                       value={config.lmStudioModel}
-                      onChange={(e) => {
-                        const modelId = e.target.value;
-                        const meta = lmModelsMeta[modelId];
-                        updateLocal({
-                          lmStudioModel: modelId,
-                          detectedContextSize: meta?.contextSize ?? null,
-                          detectedMaxContextSize: meta?.maxContextSize ?? null,
-                          detectedVisionCapable: modelId ? (meta ? meta.visionCapable : detectVisionCapability(modelId)) : null,
-                          detectedModelInfo: meta?.summary ?? null,
-                        });
-                      }}
+                      onChange={(e) => updateLocal({ lmStudioModel: e.target.value })}
                       className="w-full bg-zinc-950 border border-zinc-800 focus:border-blue-500 rounded-lg px-3 py-1.5 text-xs font-mono text-zinc-100 focus:outline-none"
                     >
                       <option value="">Auto-detect loaded model</option>
@@ -462,8 +385,8 @@ export default function AiVisionSettingsModal({
                     <input
                       type="number"
                       min={128}
-                      max={500000}
-                      step={1024}
+                      max={8192}
+                      step={100}
                       value={config.lmStudioMaxTokens}
                       onChange={(e) =>
                         updateLocal({ lmStudioMaxTokens: parseInt(e.target.value, 10) || 1200 })
@@ -491,43 +414,6 @@ export default function AiVisionSettingsModal({
               <div className="text-[11px] font-mono text-zinc-400 bg-zinc-950/70 border border-zinc-800/80 rounded-lg px-3 py-2">
                 Tip: In LM Studio, go to <span className="text-zinc-200">Developer &rarr; Server Settings</span> and turn <span className="text-zinc-200">Enable CORS</span> ON when connecting from a browser window.
               </div>
-
-              {(config.detectedContextSize != null || config.detectedVisionCapable !== null) && (
-                <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg bg-zinc-950/90 border border-zinc-800 text-[11px] font-mono">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-zinc-400">
-                      Context:{' '}
-                      <strong className="text-zinc-100 tabular-nums">
-                        {config.detectedContextSize != null ? formatContextSize(config.detectedContextSize) : 'Unknown'}
-                      </strong>
-                      {config.detectedMaxContextSize != null &&
-                        config.detectedMaxContextSize !== config.detectedContextSize && (
-                          <span className="text-zinc-500"> / max {formatContextSize(config.detectedMaxContextSize)}</span>
-                        )}
-                    </span>
-                    <span
-                      className={`px-2 py-0.5 rounded border text-[10px] font-semibold ${
-                        config.detectedVisionCapable
-                          ? 'bg-emerald-950/60 border-emerald-700/60 text-emerald-300'
-                          : 'bg-amber-950/60 border-amber-700/60 text-amber-300'
-                      }`}
-                    >
-                      {config.detectedVisionCapable ? 'Vision Detected' : 'No Vision Detected'}
-                    </span>
-                  </div>
-                  {!config.detectedVisionCapable && (
-                    <label className="flex items-center gap-1.5 text-[10.5px] text-zinc-300 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={Boolean(config.manualVisionOverride)}
-                        onChange={(e) => updateLocal({ manualVisionOverride: e.target.checked })}
-                        className="rounded border-zinc-700 bg-zinc-950 text-amber-500 focus:ring-0 cursor-pointer"
-                      />
-                      <span>Force Enable Visual Search</span>
-                    </label>
-                  )}
-                </div>
-              )}
             </div>
           )}
 
@@ -596,30 +482,7 @@ export default function AiVisionSettingsModal({
                   {ollamaModels.length > 0 ? (
                     <select
                       value={config.ollamaModel}
-                      onChange={async (e) => {
-                        const modelId = e.target.value;
-                        const baseMeta = ollamaModelsMeta[modelId];
-                        updateLocal({
-                          ollamaModel: modelId,
-                          detectedContextSize: baseMeta?.contextSize ?? null,
-                          detectedMaxContextSize: baseMeta?.maxContextSize ?? null,
-                          detectedVisionCapable: modelId ? (baseMeta ? baseMeta.visionCapable : detectVisionCapability(modelId)) : null,
-                          detectedModelInfo: baseMeta?.summary ?? null,
-                        });
-                        if (modelId) {
-                          const diag = await fetchOllamaModelDiagnostics(config.ollamaBaseUrl, modelId, config.ollamaApiKey);
-                          if (diag) {
-                            setOllamaModelsMeta((prev) => ({ ...prev, [modelId]: diag }));
-                            setConfig((prev) => ({
-                              ...prev,
-                              detectedContextSize: diag.contextSize,
-                              detectedMaxContextSize: diag.maxContextSize,
-                              detectedVisionCapable: diag.visionCapable,
-                              detectedModelInfo: diag.summary ?? null,
-                            }));
-                          }
-                        }
-                      }}
+                      onChange={(e) => updateLocal({ ollamaModel: e.target.value })}
                       className="w-full bg-zinc-950 border border-zinc-800 focus:border-blue-500 rounded-lg px-3 py-1.5 text-xs font-mono text-zinc-100 focus:outline-none"
                     >
                       <option value="">Auto-detect vision model</option>
@@ -673,8 +536,8 @@ export default function AiVisionSettingsModal({
                     <input
                       type="number"
                       min={128}
-                      max={500000}
-                      step={1024}
+                      max={8192}
+                      step={100}
                       value={config.ollamaMaxTokens}
                       onChange={(e) =>
                         updateLocal({ ollamaMaxTokens: parseInt(e.target.value, 10) || 1200 })
@@ -703,43 +566,6 @@ export default function AiVisionSettingsModal({
                 Tip: When connecting from a browser window, start Ollama with{' '}
                 <span className="text-zinc-200">OLLAMA_ORIGINS=*</span> so cross-origin requests to port 11434 are allowed.
               </div>
-
-              {(config.detectedContextSize != null || config.detectedVisionCapable !== null) && (
-                <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg bg-zinc-950/90 border border-zinc-800 text-[11px] font-mono">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-zinc-400">
-                      Context:{' '}
-                      <strong className="text-zinc-100 tabular-nums">
-                        {config.detectedContextSize != null ? formatContextSize(config.detectedContextSize) : 'Unknown'}
-                      </strong>
-                      {config.detectedMaxContextSize != null &&
-                        config.detectedMaxContextSize !== config.detectedContextSize && (
-                          <span className="text-zinc-500"> / max {formatContextSize(config.detectedMaxContextSize)}</span>
-                        )}
-                    </span>
-                    <span
-                      className={`px-2 py-0.5 rounded border text-[10px] font-semibold ${
-                        config.detectedVisionCapable
-                          ? 'bg-emerald-950/60 border-emerald-700/60 text-emerald-300'
-                          : 'bg-amber-950/60 border-amber-700/60 text-amber-300'
-                      }`}
-                    >
-                      {config.detectedVisionCapable ? 'Vision Detected' : 'No Vision Detected'}
-                    </span>
-                  </div>
-                  {!config.detectedVisionCapable && (
-                    <label className="flex items-center gap-1.5 text-[10.5px] text-zinc-300 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={Boolean(config.manualVisionOverride)}
-                        onChange={(e) => updateLocal({ manualVisionOverride: e.target.checked })}
-                        className="rounded border-zinc-700 bg-zinc-950 text-amber-500 focus:ring-0 cursor-pointer"
-                      />
-                      <span>Force Enable Visual Search</span>
-                    </label>
-                  )}
-                </div>
-              )}
             </div>
           )}
 
@@ -1100,10 +926,10 @@ export default function AiVisionSettingsModal({
                 />
               </div>
 
-              {(config.provider === 'lm_studio' || config.provider === 'ollama') && (
+              {(config.provider === 'lm_studio' || config.provider === 'ollama') && config.scanMode === 'single' && (
                 <div className="space-y-1">
                   <div className="flex items-center justify-between text-[11px] font-mono text-zinc-400">
-                    <span>Concurrent Predictions (Default: 1)</span>
+                    <span>Parallel Workers</span>
                     <span className="text-zinc-200 font-semibold tabular-nums">
                       {config.concurrency}
                     </span>
@@ -1111,7 +937,7 @@ export default function AiVisionSettingsModal({
                   <input
                     type="range"
                     min={1}
-                    max={16}
+                    max={4}
                     step={1}
                     value={config.concurrency}
                     onChange={(e) =>

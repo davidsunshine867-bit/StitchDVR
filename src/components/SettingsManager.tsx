@@ -98,9 +98,6 @@ import {
   saveCalculatedGpsSettings,
 } from "../gpsUtils";
 import AiVisionSettingsModal from "./AiVisionSettingsModal";
-import { AiLlmSettingsSection } from "./AiLlmSettingsSection";
-import { AiGpsDashboardModal, AiGpsDashboardTab } from "./AiGpsDashboardModal";
-import { getRegisteredEngineVideos } from "../aiGpsEngine";
 import { RifeExportPanel } from "./RifeExportModal";
 import { HotkeySettingsCard } from "./HotkeySettingsCard";
 import { FilmstripSettingsCard } from "./FilmstripSettingsCard";
@@ -511,7 +508,6 @@ type SettingsTabId =
   | "audio_codec"
   | "storage"
   | "youtube"
-  | "ai_llm"
   | "terminal"
   | "about";
 
@@ -859,13 +855,6 @@ const SETTINGS_SEARCH_SECTIONS: SettingsSectionMeta[] = [
     tabLabel: "System Terminal",
     title: "System Terminal & Live Debug Engine",
     keywords: "system terminal console command line debug live info diagnostics export logs",
-  },
-  {
-    id: "ai_llm_settings",
-    tabId: "ai_llm",
-    tabLabel: "AI & LLM",
-    title: "AI & LLM Connection (Strictly Opt-In)",
-    keywords: "ai llm gemini ollama lm studio endpoint model connect gps calculate vision",
   },
   {
     id: "ab_updates",
@@ -1414,7 +1403,6 @@ export default function SettingsManager({
     | "audio_codec"
     | "storage"
     | "youtube"
-    | "ai_llm"
     | "terminal"
     | "about"
   >(() => {
@@ -1428,7 +1416,6 @@ export default function SettingsManager({
         saved === "audio_codec" ||
         saved === "storage" ||
         saved === "youtube" ||
-        saved === "ai_llm" ||
         saved === "terminal" ||
         saved === "about"
       ) {
@@ -1621,7 +1608,6 @@ export default function SettingsManager({
         tab === "audio_codec" ||
         tab === "storage" ||
         tab === "youtube" ||
-        tab === "ai_llm" ||
         tab === "terminal" ||
         tab === "about"
       ) {
@@ -1689,8 +1675,6 @@ export default function SettingsManager({
   const [selectedGroupCategory, setSelectedGroupCategory] = useState<string>("all");
   const [aiVisionConfig, setAiVisionConfig] = useState<AiVisionConfig>(() => getAiVisionConfig());
   const [isAiVisionModalOpen, setIsAiVisionModalOpen] = useState<boolean>(false);
-  const [aiDashboardOpen, setAiDashboardOpen] = useState<boolean>(false);
-  const [aiDashboardTab, setAiDashboardTab] = useState<AiGpsDashboardTab>("dashboard");
 
   const [perfSettings, setPerfSettings] = useState<VideoPerformanceSettings>(() =>
     getPerformanceSettings(),
@@ -3873,26 +3857,6 @@ export default function SettingsManager({
           {isSettingsSearching && (matchCountByTab["youtube"] || 0) > 0 && (
             <span className="px-1.5 py-0.5 rounded bg-red-600/30 text-red-300 text-[10px] font-bold">
               {matchCountByTab["youtube"]}
-            </span>
-          )}
-        </button>
-
-        <button
-          onClick={() => handleSelectSettingsTab("ai_llm")}
-          data-font-id="tab_ai_llm"
-          className={`flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl text-xs font-mono font-medium transition-all cursor-pointer whitespace-nowrap active:scale-95 w-full text-left ${
-            !isSettingsSearching && activeTab === "ai_llm"
-              ? "bg-cyan-600 text-white shadow-[0_0_15px_rgba(8,145,178,0.28)]"
-              : "text-zinc-400 hover:text-white hover:bg-zinc-800/50"
-          }`}
-        >
-          <span className="flex items-center gap-3">
-            <Sparkles className="w-4 h-4 shrink-0 text-cyan-400" />
-            <span className="whitespace-nowrap">AI &amp; LLM</span>
-          </span>
-          {isSettingsSearching && (matchCountByTab["ai_llm"] || 0) > 0 && (
-            <span className="px-1.5 py-0.5 rounded bg-cyan-600/30 text-cyan-300 text-[10px] font-bold">
-              {matchCountByTab["ai_llm"]}
             </span>
           )}
         </button>
@@ -8254,87 +8218,139 @@ export default function SettingsManager({
                 </div>
               </div>
 
-              {/* Visual Search Grid Presets — shown only when an LLM is connected in Settings -> AI & LLM */}
-              {aiVisionConfig.enabled && aiVisionConfig.connectionVerified && aiVisionConfig.provider !== "off" && (
-                <div className="bg-zinc-950/60 p-4 rounded-xl border border-zinc-800 space-y-3">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              {/* Optional AI Visual Search Hook (Off by Default) */}
+              <div className="bg-zinc-950/60 p-4 rounded-xl border border-zinc-800 space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="space-y-1">
                     <div className="flex items-center gap-2 flex-wrap">
-                      <Sparkles className="w-4 h-4 text-cyan-400 shrink-0" />
+                      <Sparkles className="w-4 h-4 text-emerald-400 shrink-0" />
                       <span className="text-xs font-bold font-mono text-zinc-200">
-                        AI Visual Search Options
+                        AI Visual Search Hook (Off by Default)
                       </span>
-                      <span className="text-[10px] font-mono px-2 py-0.5 rounded border bg-emerald-950/70 border-emerald-500/50 text-emerald-300">
-                        {aiVisionConfig.provider === "lm_studio"
-                          ? `LM Studio (${aiVisionConfig.lmStudioModel || "Auto"})`
-                          : aiVisionConfig.provider === "ollama"
-                          ? `Ollama (${aiVisionConfig.ollamaModel || "Auto"})`
-                          : aiVisionConfig.provider === "gemini_server"
-                          ? `Gemini (${aiVisionConfig.geminiServerModel || "gemini-helium"})`
-                          : `Gemini BYOK (${aiVisionConfig.geminiModel})`}
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => handleSelectSettingsTab("ai_llm")}
-                      className="px-3 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-xs font-mono text-zinc-200 cursor-pointer shrink-0 flex items-center gap-1.5"
-                    >
-                      <Sliders className="w-3.5 h-3.5 text-cyan-400" />
-                      <span>Manage in AI &amp; LLM</span>
-                    </button>
-                  </div>
-
-                  <div className="pt-2.5 border-t border-zinc-800/80 flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="text-[11px] font-mono text-zinc-400 mr-1">
-                        Grid Batch Mode:
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setAiVisionConfig(saveAiVisionConfig({ scanMode: "single" }))
-                        }
-                        className={`px-2 py-1 rounded-md border text-[11px] font-mono cursor-pointer transition-colors ${
-                          aiVisionConfig.scanMode === "single"
-                            ? "bg-zinc-800 border-zinc-500 text-white font-semibold"
-                            : "bg-zinc-900/80 border-zinc-800 text-zinc-400 hover:text-white"
+                      <span
+                        className={`text-[10px] font-mono px-2 py-0.5 rounded border ${
+                          aiVisionConfig.provider === "off"
+                            ? "bg-zinc-900 border-zinc-700 text-zinc-400"
+                            : "bg-emerald-950/70 border-emerald-500/50 text-emerald-300"
                         }`}
                       >
-                        Single (1×1)
-                      </button>
-                      {AI_GRID_PRESETS.map((preset) => {
-                        const active =
-                          aiVisionConfig.scanMode === "grid" &&
-                          aiVisionConfig.gridCols === preset.cols &&
-                          aiVisionConfig.gridRows === preset.rows;
-                        return (
-                          <button
-                            key={preset.id}
-                            type="button"
-                            onClick={() =>
-                              setAiVisionConfig(
-                                saveAiVisionConfig({
-                                  scanMode: "grid",
-                                  gridCols: preset.cols,
-                                  gridRows: preset.rows,
-                                  gridSheetMaxDim: preset.recommendedSheetDim,
-                                })
-                              )
-                            }
-                            title={`${preset.desc} (${preset.tag})`}
-                            className={`px-2 py-1 rounded-md border text-[11px] font-mono cursor-pointer transition-colors ${
-                              active
-                                ? "bg-sky-600/30 border-sky-400 text-sky-200 font-semibold"
-                                : "bg-zinc-900/80 border-zinc-800 text-zinc-400 hover:text-white"
-                            }`}
-                          >
-                            {preset.label} ({preset.tag.split(" ")[0]})
-                          </button>
-                        );
-                      })}
+                        {aiVisionConfig.provider === "off"
+                          ? "OFF"
+                          : aiVisionConfig.provider === "lm_studio"
+                          ? `LM Studio (${aiVisionConfig.lmStudioModel || "Auto-detect"})`
+                          : aiVisionConfig.provider === "ollama"
+                          ? `Ollama (${aiVisionConfig.ollamaModel || "Auto-detect"})`
+                          : `Gemini BYOK (${aiVisionConfig.geminiModel})`}
+                      </span>
+                      <span className="text-[10px] font-mono px-2 py-0.5 rounded border bg-sky-950/60 border-sky-500/40 text-sky-300">
+                        {aiVisionConfig.scanMode === "grid"
+                          ? `Grid ${aiVisionConfig.gridCols}×${aiVisionConfig.gridRows} (${(aiVisionConfig.gridCols * aiVisionConfig.gridRows).toLocaleString()}/prompt)`
+                          : "Single Item (Max Detail)"}
+                      </span>
                     </div>
+                    <p className="text-[11px] text-zinc-500 leading-relaxed max-w-2xl">
+                      No API keys are pre-linked. Optionally connect a local LM Studio or Ollama vision model, or enter your own personal Gemini API key to scan thumbnails using Contact-Sheet Grid mode or Single Item mode.
+                    </p>
                   </div>
+                  <button
+                    type="button"
+                    onClick={() => setIsAiVisionModalOpen(true)}
+                    className="px-3.5 py-2 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 hover:border-emerald-500/60 text-xs font-mono font-semibold text-zinc-200 hover:text-white transition-all cursor-pointer shrink-0 flex items-center gap-1.5"
+                  >
+                    <Sliders className="w-3.5 h-3.5 text-emerald-400" />
+                    <span>Configure AI Visual Search</span>
+                  </button>
                 </div>
-              )}
+
+                {/* Quick Grid Batching Presets in Settings Menu */}
+                <div className="pt-2.5 border-t border-zinc-800/80 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[11px] font-mono text-zinc-400 mr-1">
+                      Grid Batch Mode:
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setAiVisionConfig(saveAiVisionConfig({ scanMode: "single" }))
+                      }
+                      className={`px-2 py-1 rounded-md border text-[11px] font-mono cursor-pointer transition-colors ${
+                        aiVisionConfig.scanMode === "single"
+                          ? "bg-zinc-800 border-zinc-500 text-white font-semibold"
+                          : "bg-zinc-900/80 border-zinc-800 text-zinc-400 hover:text-white"
+                      }`}
+                    >
+                      Single (1×1)
+                    </button>
+                    {AI_GRID_PRESETS.map((preset) => {
+                      const active =
+                        aiVisionConfig.scanMode === "grid" &&
+                        aiVisionConfig.gridCols === preset.cols &&
+                        aiVisionConfig.gridRows === preset.rows;
+                      return (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          onClick={() =>
+                            setAiVisionConfig(
+                              saveAiVisionConfig({
+                                scanMode: "grid",
+                                gridCols: preset.cols,
+                                gridRows: preset.rows,
+                                gridSheetMaxDim: preset.recommendedSheetDim,
+                              })
+                            )
+                          }
+                          title={`${preset.desc} (${preset.tag})`}
+                          className={`px-2 py-1 rounded-md border text-[11px] font-mono cursor-pointer transition-colors ${
+                            active
+                              ? "bg-sky-600/30 border-sky-400 text-sky-200 font-semibold"
+                              : "bg-zinc-900/80 border-zinc-800 text-zinc-400 hover:text-white"
+                          }`}
+                        >
+                          {preset.label} ({preset.tag.split(" ")[0]})
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {aiVisionConfig.scanMode === "grid" && (
+                    <div className="flex items-center gap-2 text-[11px] font-mono">
+                      <span className="text-zinc-500">Sheet Res:</span>
+                      <select
+                        value={aiVisionConfig.gridSheetMaxDim}
+                        onChange={(e) =>
+                          setAiVisionConfig(
+                            saveAiVisionConfig({
+                              gridSheetMaxDim: parseInt(e.target.value, 10) as AiVisionConfig["gridSheetMaxDim"],
+                            })
+                          )
+                        }
+                        className="bg-zinc-900 border border-zinc-800 rounded-md px-2 py-1 text-[11px] font-mono text-zinc-200"
+                      >
+                        <option value={1024}>1024px</option>
+                        <option value={1536}>1536px</option>
+                        <option value={2048}>2048px</option>
+                        <option value={3072}>3072px</option>
+                        <option value={4096}>4096px</option>
+                        <option value={6144}>6144px</option>
+                      </select>
+                      <label className="flex items-center gap-1 text-zinc-400 cursor-pointer ml-1">
+                        <input
+                          type="checkbox"
+                          checked={aiVisionConfig.gridTwoPassVerify}
+                          onChange={(e) =>
+                            setAiVisionConfig(
+                              saveAiVisionConfig({ gridTwoPassVerify: e.target.checked })
+                            )
+                          }
+                          className="rounded border-zinc-700 bg-zinc-950 text-emerald-500 cursor-pointer"
+                        />
+                        <span>2-Pass Verify</span>
+                      </label>
+                    </div>
+                  )}
+                </div>
+              </div>
             </div>
             </SearchableSettingCard>
           </div>
@@ -10412,33 +10428,6 @@ export default function SettingsManager({
           </SearchableSettingCard>
         )}
 
-        {/* TAB 3.75: AI & LLM (STRICTLY OPT-IN) */}
-        {(activeTab === "ai_llm" || isSettingsSearching) && (
-          <SearchableSettingCard sectionId="ai_llm_settings" isSearching={isSettingsSearching} isMatched={matchingSectionIds.has("ai_llm_settings")} onOpenTab={handleSelectSettingsTab}>
-            <div className="space-y-6">
-              {!isSettingsSearching && (
-                <div className="border-b border-zinc-800 pb-4">
-                  <h2 className="text-lg font-bold text-white flex items-center gap-2">
-                    <Sparkles className="w-5 h-5 text-cyan-400" />
-                    <span>AI &amp; LLM</span>
-                  </h2>
-                  <p className="text-xs text-zinc-500 mt-1 font-mono">
-                    Optional, strictly opt-in LLM connection for batch folder-tree GPS inference and visual search.
-                  </p>
-                </div>
-              )}
-              <AiLlmSettingsSection
-                onOpenVisualSettings={() => setIsAiVisionModalOpen(true)}
-                onOpenDashboard={(tab = "dashboard") => {
-                  setAiDashboardTab(tab);
-                  setAiDashboardOpen(true);
-                }}
-                onConfigUpdated={(next) => setAiVisionConfig(next)}
-              />
-            </div>
-          </SearchableSettingCard>
-        )}
-
         {/* TAB 4: SYSTEM TERMINAL */}
         {(activeTab === "terminal" || isSettingsSearching) && (
           <SearchableSettingCard sectionId="term_main" isSearching={isSettingsSearching} isMatched={matchingSectionIds.has("term_main")} onOpenTab={handleSelectSettingsTab}>
@@ -11043,13 +11032,6 @@ export default function SettingsManager({
         isOpen={isAiVisionModalOpen}
         onClose={() => setIsAiVisionModalOpen(false)}
         onConfigUpdated={(next) => setAiVisionConfig(next)}
-      />
-
-      <AiGpsDashboardModal
-        isOpen={aiDashboardOpen}
-        onClose={() => setAiDashboardOpen(false)}
-        videos={getRegisteredEngineVideos()}
-        initialTab={aiDashboardTab}
       />
     </div>
   );

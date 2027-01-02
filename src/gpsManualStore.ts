@@ -8,7 +8,6 @@ import {
 } from "./gpsUtils";
 import { ensureOfflineCitiesLoaded, searchOfflineCities, OfflineCity } from "./map/offlineMapData";
 import { safeLocalStorage } from "./utils";
-import { recordGpsHistoryBatch } from "./gpsHistorianStore";
 
 export const MANUAL_GPS_OVERRIDES_UPDATED_EVENT = "stitch-manual-gps-overrides-updated";
 
@@ -33,10 +32,6 @@ export interface ManualGpsOverrideRecord {
   previousCoords?: { lat: number; lng: number; alt?: number | null } | null;
   previousWasCalculated?: boolean;
   previousLocationName?: string | null;
-  previousSource?: "manual" | "exif" | "ai_calculated" | "inferred" | "none";
-  previousConfidence?: number;
-  previousReasoning?: string | null;
-  previousPlaceName?: string | null;
 }
 
 export interface CachedCityRegionMatch {
@@ -257,12 +252,7 @@ export async function saveManualGpsOverride(
       ? existing.previousWasCalculated
       : isWrapped
         ? Boolean((rawTarget as SaveManualGpsInput).previousWasCalculated)
-        : (item as any).gpsSource === "inferred" || (item as any).gpsSource === "ai_calculated";
-
-    const prevSource = existing?.previousSource ?? (item as any).gpsSource ?? (prevWasCalc ? "inferred" : prevCoords ? "exif" : "none");
-    const prevConfidence = existing?.previousConfidence ?? (item as any).gpsConfidence;
-    const prevReasoning = existing?.previousReasoning ?? (item as any).gpsReasoning ?? null;
-    const prevPlaceName = existing?.previousPlaceName ?? (item as any).gpsPlaceName ?? null;
+        : (item as any).gpsSource === "inferred";
 
     const prevLoc = existing?.previousLocationName !== undefined
       ? existing.previousLocationName
@@ -291,10 +281,6 @@ export async function saveManualGpsOverride(
       previousCoords: prevCoords,
       previousWasCalculated: prevWasCalc,
       previousLocationName: prevLoc,
-      previousSource: prevSource,
-      previousConfidence: prevConfidence,
-      previousReasoning: prevReasoning,
-      previousPlaceName: prevPlaceName,
     };
 
     indexRecord(rec);
@@ -313,22 +299,6 @@ export async function saveManualGpsOverride(
   }
 
   flushManualOverridesNow();
-  recordGpsHistoryBatch(
-    saved.map((s) => ({
-      videoId: s.videoId,
-      fileName: (s.filePath || "").split(/[/\\]/).pop() || s.key.split("/").pop() || "Media",
-      folderPath: (s.filePath || "").replace(/\\/g, "/").split("/").slice(0, -1).join("/"),
-      action: "manual_placed",
-      previousSource: s.previousSource || "none",
-      newSource: "manual",
-      lat: s.lat,
-      lon: s.lng,
-      placeName: s.locationName || null,
-      confidence: 1.0,
-      details: "User placed or edited GPS pin manually",
-      timestamp: now,
-    })),
-  );
   if (typeof window !== "undefined") {
     window.dispatchEvent(
       new CustomEvent(MANUAL_GPS_OVERRIDES_UPDATED_EVENT, {
@@ -386,18 +356,7 @@ export async function revertManualGpsOverride(
       removedAny = true;
 
       try {
-        if (existing.previousCoords && existing.previousSource === "ai_calculated") {
-          (item as any).gps = {
-            lat: existing.previousCoords.lat,
-            lng: existing.previousCoords.lng,
-          };
-          (item as any).altitude = existing.previousCoords.alt ?? null;
-          (item as any).gpsSource = "ai_calculated";
-          (item as any).gpsConfidence = existing.previousConfidence;
-          (item as any).gpsReasoning = existing.previousReasoning ?? null;
-          (item as any).gpsPlaceName = existing.previousPlaceName ?? existing.previousLocationName ?? null;
-          (item as any).locationName = existing.previousLocationName ?? null;
-        } else if (existing.previousCoords && !existing.previousWasCalculated) {
+        if (existing.previousCoords && !existing.previousWasCalculated) {
           (item as any).gps = {
             lat: existing.previousCoords.lat,
             lng: existing.previousCoords.lng,
@@ -411,8 +370,6 @@ export async function revertManualGpsOverride(
           (item as any).altitude = null;
           (item as any).gpsSource = "none";
           (item as any).gpsConfidence = undefined;
-          (item as any).gpsReasoning = null;
-          (item as any).gpsPlaceName = null;
           (item as any).locationName = null;
         }
       } catch {
@@ -424,17 +381,6 @@ export async function revertManualGpsOverride(
 
   if (removedAny) {
     flushManualOverridesNow();
-    recordGpsHistoryBatch(
-      items
-        .filter((it) => revertedIds.includes(it.id))
-        .map((it) => ({
-          video: it as any,
-          action: "manual_reverted",
-          previousSource: "manual",
-          newSource: (it as any).gpsSource || "none",
-          details: "Reverted manual GPS override",
-        })),
-    );
     if (typeof window !== "undefined") {
       window.dispatchEvent(
         new CustomEvent(MANUAL_GPS_OVERRIDES_UPDATED_EVENT, {

@@ -18,7 +18,6 @@ import {
   AiVisionProgress,
   getAiVisionConfig,
   getAiProviderDisplayName,
-  isVisualSearchEnabled,
   runAiVisionSearch,
 } from '../aiVisionUtils';
 import {
@@ -689,7 +688,8 @@ export default function CalendarSidebar({
   }, [dateFilteredVideos, daypartFilter]);
 
   const handleRunSidebarAiScan = useCallback(async () => {
-    if (!isVisualSearchEnabled(aiConfig)) {
+    if (aiConfig.provider === "off") {
+      setIsAiSettingsOpen(true);
       return;
     }
     const q = (searchInput || searchQuery || "").trim();
@@ -1574,66 +1574,81 @@ export default function CalendarSidebar({
             </button>
           </div>
 
-          {/* Optional AI Visual Search Hook Bar — hidden unless LLM is connected & vision-enabled (or manually overridden) */}
-          {isVisualSearchEnabled(aiConfig) && (
-            <div className="flex items-center gap-1 w-full min-w-0">
-              <button
-                type="button"
-                onClick={() => {
-                  if (isAiScanning) {
-                    aiAbortRef.current?.abort();
-                    setIsAiScanning(false);
-                  } else {
-                    handleRunSidebarAiScan();
-                  }
-                }}
-                className={`flex-1 min-w-0 flex items-center justify-center gap-1.5 px-2 py-1 rounded-md text-[11px] font-mono font-semibold border transition-all cursor-pointer ${
-                  isAiScanning
-                    ? "bg-red-600/90 hover:bg-red-500 border-red-400/70 text-white"
-                    : "bg-emerald-600/25 hover:bg-emerald-600/40 border-emerald-500/60 text-emerald-300"
-                }`}
-                title={
-                  isAiScanning
-                    ? "Stop active AI visual scan"
-                    : `Scan visible media thumbnails using ${getAiProviderDisplayName(aiConfig.provider)}`
-                }
-              >
-                {isAiScanning ? (
-                  <>
-                    <Square className="w-3 h-3 fill-current shrink-0" />
-                    <span className="truncate">
-                      Stop AI {aiProgress ? `(${aiProgress.scanned}/${aiProgress.total})` : ""}
-                    </span>
-                  </>
-                ) : (
-                  <>
-                    <Sparkles className="w-3 h-3 shrink-0" />
-                    <span className="truncate">
-                      AI Scan ({getAiProviderDisplayName(aiConfig.provider)})
-                    </span>
-                  </>
-                )}
-              </button>
-              {hasAiResults && !isAiScanning && (
-                <button
-                  type="button"
-                  onClick={handleClearAiSearch}
-                  className="px-1.5 py-1 rounded-md bg-zinc-950 border border-zinc-800 hover:border-zinc-700 text-zinc-400 hover:text-white text-[10px] font-mono cursor-pointer shrink-0"
-                  title="Clear AI results"
-                >
-                  Clear AI
-                </button>
-              )}
+          {/* Optional AI Visual Search Hook Bar (Off by Default) */}
+          <div className="flex items-center gap-1 w-full min-w-0">
+            {aiConfig.provider === "off" ? (
               <button
                 type="button"
                 onClick={() => setIsAiSettingsOpen(true)}
-                className="p-1.5 rounded-md bg-zinc-950 border border-zinc-800 hover:border-zinc-700 text-zinc-400 hover:text-white cursor-pointer shrink-0"
-                title="AI Visual Search Settings"
+                className="flex-1 min-w-0 flex items-center justify-between gap-1.5 px-2 py-1 rounded-md bg-zinc-950/80 border border-zinc-800/90 hover:border-zinc-700 text-[11px] font-mono text-zinc-400 hover:text-zinc-200 transition-colors cursor-pointer"
+                title="AI Visual Search is Off by default. Click to configure LM Studio, Ollama, or your own Gemini API key."
               >
-                <Sliders className="w-3 h-3" />
+                <span className="flex items-center gap-1.5 truncate">
+                  <Sparkles className="w-3 h-3 text-zinc-500 shrink-0" />
+                  <span className="truncate">AI Visual Search: Off</span>
+                </span>
+                <span className="text-[10px] text-blue-400 shrink-0">Connect</span>
               </button>
-            </div>
-          )}
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (isAiScanning) {
+                      aiAbortRef.current?.abort();
+                      setIsAiScanning(false);
+                    } else {
+                      handleRunSidebarAiScan();
+                    }
+                  }}
+                  className={`flex-1 min-w-0 flex items-center justify-center gap-1.5 px-2 py-1 rounded-md text-[11px] font-mono font-semibold border transition-all cursor-pointer ${
+                    isAiScanning
+                      ? "bg-red-600/90 hover:bg-red-500 border-red-400/70 text-white"
+                      : "bg-emerald-600/25 hover:bg-emerald-600/40 border-emerald-500/60 text-emerald-300"
+                  }`}
+                  title={
+                    isAiScanning
+                      ? "Stop active AI visual scan"
+                      : `Scan visible media thumbnails using ${getAiProviderDisplayName(aiConfig.provider)}`
+                  }
+                >
+                  {isAiScanning ? (
+                    <>
+                      <Square className="w-3 h-3 fill-current shrink-0" />
+                      <span className="truncate">
+                        Stop AI {aiProgress ? `(${aiProgress.scanned}/${aiProgress.total})` : ""}
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <Sparkles className="w-3 h-3 shrink-0" />
+                      <span className="truncate">
+                        AI Scan ({getAiProviderDisplayName(aiConfig.provider)})
+                      </span>
+                    </>
+                  )}
+                </button>
+                {hasAiResults && !isAiScanning && (
+                  <button
+                    type="button"
+                    onClick={handleClearAiSearch}
+                    className="px-1.5 py-1 rounded-md bg-zinc-950 border border-zinc-800 hover:border-zinc-700 text-zinc-400 hover:text-white text-[10px] font-mono cursor-pointer shrink-0"
+                    title="Clear AI results"
+                  >
+                    Clear AI
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setIsAiSettingsOpen(true)}
+                  className="p-1.5 rounded-md bg-zinc-950 border border-zinc-800 hover:border-zinc-700 text-zinc-400 hover:text-white cursor-pointer shrink-0"
+                  title="AI Visual Search Settings"
+                >
+                  <Sliders className="w-3 h-3" />
+                </button>
+              </>
+            )}
+          </div>
 
           {/* Found Count & Match Navigator */}
           {((searchQuery && searchQuery.trim() !== "") || (ageSearchConfig.enabled && ageSearchConfig.ranges.length > 0) || hasAiResults) && (

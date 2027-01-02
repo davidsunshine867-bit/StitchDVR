@@ -21,16 +21,6 @@ export interface SponsorBlockSegment {
   actionType?: string;
 }
 
-export type GpsSource = 'manual' | 'exif' | 'ai_calculated' | 'inferred' | 'none';
-
-export const GPS_SOURCE_PRECEDENCE: Record<GpsSource, number> = {
-  manual: 4,
-  exif: 3,
-  ai_calculated: 2,
-  inferred: 1,
-  none: 0,
-};
-
 export interface VideoFile {
   id: string;
   file: File;
@@ -48,10 +38,8 @@ export interface VideoFile {
   gpsRefined?: boolean;
   gps?: { lat: number; lng: number } | string | null;
   altitude?: number | null;
-  gpsSource?: GpsSource;
+  gpsSource?: 'manual' | 'exif' | 'inferred' | 'none';
   gpsConfidence?: number;
-  gpsReasoning?: string | null;
-  gpsPlaceName?: string | null;
   locationName?: string | null;
   gpsExtractionVersion?: number;
   cameraModel?: string;

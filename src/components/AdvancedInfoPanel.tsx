@@ -19,7 +19,6 @@ import {
   Play,
   SlidersHorizontal,
   Waves,
-  History,
   X,
 } from "lucide-react";
 import { Album, VideoFile } from "../types";
@@ -47,11 +46,6 @@ import {
   MANUAL_GPS_OVERRIDES_UPDATED_EVENT,
   getManualGpsOverride,
 } from "../gpsManualStore";
-import {
-  GPS_HISTORIAN_UPDATED_EVENT,
-  getGpsHistoryActionLabel,
-  getGpsHistoryForVideo,
-} from "../gpsHistorianStore";
 import {
   getKeepOriginalBackupSetting,
   writeDateMetadataBatch,
@@ -375,14 +369,12 @@ export const AdvancedInfoPanel: React.FC<AdvancedInfoPanelProps> = ({
     window.addEventListener(MEDIA_DETAILS_UPDATED_EVENT, onUpdated);
     window.addEventListener(MANUAL_GPS_OVERRIDES_UPDATED_EVENT, onOverrideOrRerun);
     window.addEventListener(RERUN_GPS_INFERENCE_EVENT, onOverrideOrRerun);
-    window.addEventListener(GPS_HISTORIAN_UPDATED_EVENT, onOverrideOrRerun);
     setEditingTimeField(null);
     return () => {
       isOld = true;
       window.removeEventListener(MEDIA_DETAILS_UPDATED_EVENT, onUpdated);
       window.removeEventListener(MANUAL_GPS_OVERRIDES_UPDATED_EVENT, onOverrideOrRerun);
       window.removeEventListener(RERUN_GPS_INFERENCE_EVENT, onOverrideOrRerun);
-      window.removeEventListener(GPS_HISTORIAN_UPDATED_EVENT, onOverrideOrRerun);
     };
   }, [video?.id]);
 
@@ -1232,61 +1224,28 @@ export const AdvancedInfoPanel: React.FC<AdvancedInfoPanelProps> = ({
                   </div>
                 </div>
               ) : calculatedGpsOverride ? (
-                <div
-                  className={`space-y-1.5 rounded-md p-2 border ${
-                    video.gpsSource === "ai_calculated"
-                      ? "bg-cyan-950/30 border-cyan-700/40"
-                      : "bg-amber-950/30 border-amber-700/40"
-                  }`}
-                >
-                  <span
-                    className={`text-[9.5px] font-semibold uppercase tracking-wide flex items-center gap-1.5 ${
-                      video.gpsSource === "ai_calculated" ? "text-cyan-300" : "text-amber-400"
-                    }`}
-                  >
-                    <span>{video.gpsSource === "ai_calculated" ? "AI Calculated GPS" : "Calculated GPS"}</span>
-                    {video.gpsSource === "ai_calculated" && typeof video.gpsConfidence === "number" && (
-                      <span className="font-mono text-[9px] text-cyan-200/80 tabular-nums">
-                        ({Math.round(video.gpsConfidence * 100)}%)
-                      </span>
-                    )}
+                <div className="space-y-1.5 rounded-md bg-amber-950/30 border border-amber-700/40 p-2">
+                  <span className="text-[9.5px] font-semibold uppercase tracking-wide text-amber-400 block">
+                    Calculated GPS
                   </span>
-                  <div
-                    className={`flex items-start gap-1.5 text-[11.5px] ${
-                      video.gpsSource === "ai_calculated" ? "text-cyan-100" : "text-amber-200"
-                    }`}
-                  >
+                  <div className="flex items-start gap-1.5 text-[11.5px] text-amber-200">
                     {calculatedGpsOverride.geo.isOcean ? (
                       <Waves className="w-3.5 h-3.5 text-cyan-400 shrink-0 mt-0.5" />
                     ) : (
-                      <MapPin
-                        className={`w-3.5 h-3.5 shrink-0 mt-0.5 ${
-                          video.gpsSource === "ai_calculated" ? "text-cyan-400" : "text-amber-400"
-                        }`}
-                      />
+                      <MapPin className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
                     )}
                     <span className="break-words leading-snug">
-                      {video.gpsPlaceName || calculatedGpsOverride.locationLabel}
+                      {calculatedGpsOverride.locationLabel}
                     </span>
                   </div>
-                  <div
-                    className={`text-[10.5px] font-mono tabular-nums ${
-                      video.gpsSource === "ai_calculated" ? "text-cyan-300/85" : "text-amber-300/85"
-                    }`}
-                  >
+                  <div className="text-[10.5px] font-mono text-amber-300/85 tabular-nums">
                     {formatGpsForGoogleMaps(calculatedGpsOverride.coords)}
                   </div>
-                  {video.gpsSource === "ai_calculated" && video.gpsReasoning ? (
-                    <div className="text-[10px] font-mono text-cyan-200/80 break-words">
-                      {video.gpsReasoning}
-                    </div>
-                  ) : (
-                    <div className="text-[10px] font-mono text-amber-300/75 break-words">
-                      From {calculatedGpsOverride.sourceVideoName} · {calculatedGpsOverride.folderSteps} step
-                      {calculatedGpsOverride.folderSteps === 1 ? "" : "s"} ·{" "}
-                      {formatTimeDeltaShort(calculatedGpsOverride.timeDiffMs)} apart
-                    </div>
-                  )}
+                  <div className="text-[10px] font-mono text-amber-300/75 break-words">
+                    From {calculatedGpsOverride.sourceVideoName} · {calculatedGpsOverride.folderSteps} step
+                    {calculatedGpsOverride.folderSteps === 1 ? "" : "s"} ·{" "}
+                    {formatTimeDeltaShort(calculatedGpsOverride.timeDiffMs)} apart
+                  </div>
                   <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
                     <button
                       type="button"
@@ -1409,29 +1368,6 @@ export const AdvancedInfoPanel: React.FC<AdvancedInfoPanelProps> = ({
                   </div>
                 </div>
               )}
-
-              {(() => {
-                const fileHistory = getGpsHistoryForVideo(video).slice(0, 6);
-                if (fileHistory.length === 0) return null;
-                return (
-                  <div className="pt-1.5 border-t border-zinc-800/70 space-y-1">
-                    <span className="text-[9.5px] uppercase tracking-wide text-zinc-500 font-semibold flex items-center gap-1">
-                      <History className="w-3 h-3 text-cyan-400" />
-                      <span>GPS History ({fileHistory.length})</span>
-                    </span>
-                    <div className="space-y-1">
-                      {fileHistory.map((h) => (
-                        <div key={h.id} className="text-[10px] font-mono text-zinc-400 flex items-center justify-between gap-2">
-                          <span className="text-zinc-200 truncate">{getGpsHistoryActionLabel(h.action)}</span>
-                          <span className="text-zinc-500 shrink-0 tabular-nums">
-                            {new Date(h.timestamp).toLocaleDateString()}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                );
-              })()}
 
               {matchingAlbums.length > 0 && (
                 <div className="mt-auto pt-1.5 border-t border-zinc-800/70">
