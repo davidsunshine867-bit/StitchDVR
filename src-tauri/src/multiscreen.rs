@@ -22,6 +22,7 @@ fn popup_title(panel_id: &str) -> String {
     "hotkeys" => "Hot Keys",
     "caption-style" => "Subtitle Style",
     "audio-eq" => "Sound and EQ",
+    "gps-assignment" => "GPS Assignment Manager",
     _ => "Window",
   };
   format!("StitchDVR {name}")

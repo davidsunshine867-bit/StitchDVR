@@ -287,6 +287,21 @@ export default function DiagnosticsModal({
     showTempFeedback(liveEnabled ? "Live log file on" : "Live log file off. The existing file is kept.");
   };
 
+  const handleToggleHighPriority = () => {
+    const nextHighPrio = !rollingStatus.highPriority;
+    updateRollingDiagConfig({
+      highPriority: nextHighPrio,
+      ...(nextHighPrio && rollingStatus.isDesktop && !rollingStatus.liveEnabled
+        ? { liveEnabled: true }
+        : {}),
+    });
+    showTempFeedback(
+      nextHighPrio
+        ? "Highest Priority Diagnostics ON — live log flushes immediately with disk sync above all background work"
+        : "Highest Priority Diagnostics OFF",
+    );
+  };
+
   const handleMaxBytesChange = (bytes: number) => {
     setMaxBytesState(bytes);
     setAdvancedDiagMaxBytes(bytes);
@@ -429,6 +444,11 @@ export default function DiagnosticsModal({
                     ADVANCED ACTIVE
                   </span>
                 )}
+                {rollingStatus.highPriority && (
+                  <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded border bg-rose-950/90 text-rose-200 border-rose-500 shadow-[0_0_10px_rgba(244,63,94,0.45)]">
+                    HIGHEST PRIORITY
+                  </span>
+                )}
               </div>
               <p className="text-xs text-zinc-400 mt-0.5 truncate">
                 Log files, errors, transition traces, and telemetry.
@@ -536,6 +556,28 @@ export default function DiagnosticsModal({
               {liveLogOn && (
                 <LogUsage used={rollingStatus.liveFileBytes ?? 0} max={rollingStatus.liveMaxBytes} />
               )}
+              <div
+                className={`rounded-lg border px-2 py-1.5 flex items-start justify-between gap-2 transition-colors ${
+                  rollingStatus.highPriority
+                    ? "border-rose-500/60 bg-rose-950/35"
+                    : "border-zinc-800/90 bg-zinc-900/50"
+                }`}
+              >
+                <div className="min-w-0 space-y-0.5">
+                  <div className="text-[11px] font-bold text-rose-300 flex items-center gap-1.5">
+                    <Zap className="w-3 h-3 text-rose-400 shrink-0" />
+                    <span>Highest Priority Mode (Above All Else)</span>
+                  </div>
+                  <p className="text-[10px] text-zinc-400 leading-snug">
+                    Flushes every event to disk immediately with OS sync, detects render loops &amp; stalls, and yields background queues while writing.
+                  </p>
+                </div>
+                <LogSwitch
+                  on={rollingStatus.highPriority}
+                  label="Highest Priority Diagnostics"
+                  onToggle={handleToggleHighPriority}
+                />
+              </div>
             </section>
 
             <section

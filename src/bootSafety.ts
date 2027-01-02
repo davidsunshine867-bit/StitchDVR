@@ -1,4 +1,4 @@
-import { exportConfigTxtWithToast } from "./configExport";
+import { exportConfigTxtWithToast, serializeAlbumConfigSection } from "./configExport";
 import { isTauriDesktop } from "./platformFs";
 import { Album } from "./types";
 import {
@@ -316,21 +316,7 @@ export async function exportSafeModeConfigTxt(albums: Album[], displayVersion: s
   }
 
   albums.forEach((album) => {
-    text += `[Album: ${album.name}]\n`;
-    if (album.includePhotos !== undefined) text += `IncludePhotos=${album.includePhotos}\n`;
-    if (album.includeVideos !== undefined) text += `IncludeVideos=${album.includeVideos}\n`;
-    if (album.scanStats) {
-      if (album.scanStats.totalFiles !== undefined) text += `ScanStats_TotalFiles=${album.scanStats.totalFiles}\n`;
-      if (album.scanStats.totalVideos !== undefined) text += `ScanStats_TotalVideos=${album.scanStats.totalVideos}\n`;
-      if (album.scanStats.totalPhotos !== undefined) text += `ScanStats_TotalPhotos=${album.scanStats.totalPhotos}\n`;
-      if (album.scanStats.totalFolders !== undefined) text += `ScanStats_TotalFolders=${album.scanStats.totalFolders}\n`;
-      if (album.scanStats.scanDurationMs !== undefined) text += `ScanStats_ScanDurationMs=${album.scanStats.scanDurationMs}\n`;
-      if (album.scanStats.lastScannedTimestamp !== undefined) text += `ScanStats_LastScanned=${album.scanStats.lastScannedTimestamp}\n`;
-    }
-    album.directories.forEach((dir) => {
-      text += `${dir}\n`;
-    });
-    text += `\n`;
+    text += serializeAlbumConfigSection(album);
   });
 
   const filename = generateConfigExportFilename(albums, displayVersion);

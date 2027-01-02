@@ -14,7 +14,15 @@ import {
 import { VideoFile, Album, AlbumScanStats, Flag, AlbumGroup, isYouTubeAlbum, YouTubeAlbum, YouTubeVideoItem, YouTubeWatchFilter } from '../types';
 import { isPhoto, isSteamDashFragmentName, createPlayableMediaUrl, doesMediaMatchAlbumEntry, compileAlbumEntryMatcher, doesVideoMatchCompiledEntries, formatBytes, formatDuration, safeLocalStorage, safePrompt, safeConfirm, safeAlert, getMobileFiles, saveMobileFiles, getMediaRotations, setMediaRotation, ThumbnailPrioritization, generateConfigExportFilename, exportMediaDatabaseLines, importMediaDatabaseEntry, generateThumb, isThumbDecoderBusy } from '../utils';
 import { ensurePictureModesPersisted } from '../videoAdjustments';
-import { exportConfigTxtWithToast } from '../configExport';
+import {
+  ParsedAlbumConfigDraft,
+  createParsedAlbumConfigDraft,
+  deduplicateMergedAlbums,
+  exportConfigTxtWithToast,
+  finalizeParsedAlbumConfigDraft,
+  parseAlbumConfigLine,
+  serializeAlbumConfigSection,
+} from '../configExport';
 import { useAppVersion } from '../config/version';
 import { SystemDriveInfo, isTauriDesktop, scanPathMediaSummary, scanNativePaths, createNativeFileProxy } from '../platformFs';
 import { deleteAlbumMediaCache } from '../albumMediaCache';
@@ -3342,43 +3350,7 @@ export default function AlbumManager({
     }
     
     albums.forEach(album => {
-      text += `[Album: ${album.name}]\n`;
-      if (isYouTubeAlbum(album)) {
-        text += `Kind=youtube\n`;
-        text += `YouTubeJson=${JSON.stringify({
-          linkedSources: album.linkedSources || [],
-          videos: album.videos || [],
-          stitch: album.stitch !== undefined ? album.stitch : true,
-          hideShorts: Boolean(album.hideShorts),
-          watchFilter: album.watchFilter || 'all',
-        })}\n\n`;
-        return;
-      }
-      if (album.stitch !== undefined) {
-        text += `Stitch=${album.stitch}\n`;
-      }
-      if (album.includePhotos !== undefined) {
-        text += `IncludePhotos=${album.includePhotos}\n`;
-      }
-      if (album.includeVideos !== undefined) {
-        text += `IncludeVideos=${album.includeVideos}\n`;
-      }
-      if (album.scanStats) {
-        if (album.scanStats.totalFiles !== undefined) text += `ScanStats_TotalFiles=${album.scanStats.totalFiles}\n`;
-        if (album.scanStats.totalVideos !== undefined) text += `ScanStats_TotalVideos=${album.scanStats.totalVideos}\n`;
-        if (album.scanStats.totalPhotos !== undefined) text += `ScanStats_TotalPhotos=${album.scanStats.totalPhotos}\n`;
-        if (album.scanStats.totalFolders !== undefined) text += `ScanStats_TotalFolders=${album.scanStats.totalFolders}\n`;
-        if (album.scanStats.totalBytes !== undefined) text += `ScanStats_TotalBytes=${album.scanStats.totalBytes}\n`;
-        if (album.scanStats.totalDurationSec !== undefined) text += `ScanStats_TotalDurationSec=${album.scanStats.totalDurationSec}\n`;
-        if (album.scanStats.earliestTimestamp !== undefined) text += `ScanStats_EarliestTimestamp=${album.scanStats.earliestTimestamp}\n`;
-        if (album.scanStats.latestTimestamp !== undefined) text += `ScanStats_LatestTimestamp=${album.scanStats.latestTimestamp}\n`;
-        if (album.scanStats.scanDurationMs !== undefined) text += `ScanStats_ScanDurationMs=${album.scanStats.scanDurationMs}\n`;
-        if (album.scanStats.lastScannedTimestamp !== undefined) text += `ScanStats_LastScanned=${album.scanStats.lastScannedTimestamp}\n`;
-      }
-      album.directories.forEach(dir => {
-        text += `${dir}\n`;
-      });
-      text += `\n`;
+      text += serializeAlbumConfigSection(album);
     });
     
     const filename = generateConfigExportFilename(albums, appDisplayVersion);
@@ -3402,49 +3374,12 @@ export default function AlbumManager({
       const parsedRotations: Record<string, number> = {};
       const parsedMediaDbEntries: string[] = [];
       let currentSection: 'album' | 'settings' | 'rotations' | 'flags' | 'mediadatabase' | null = null;
-      let currentAlbum: {
-        name: string;
-        kind?: 'local' | 'youtube';
-        youtubeJson?: string;
-        directories: string[];
-        stitch?: boolean;
-        includePhotos?: boolean;
-        includeVideos?: boolean;
-        scanStats?: AlbumScanStats;
-      } | null = null;
+      let currentAlbum: ParsedAlbumConfigDraft | null = null;
       let hasSettings = false;
 
       const pushCurrentAlbum = () => {
         if (currentAlbum) {
-          if (currentAlbum.kind === 'youtube' && currentAlbum.youtubeJson) {
-            try {
-              const yt = JSON.parse(currentAlbum.youtubeJson);
-              parsedAlbums.push({
-                id: `album_${Date.now()}_parsed_${Math.random().toString(36).substring(2, 9)}`,
-                name: currentAlbum.name,
-                kind: 'youtube',
-                directories: [],
-                includeSubfolders: false,
-                linkedSources: Array.isArray(yt.linkedSources) ? yt.linkedSources : [],
-                videos: Array.isArray(yt.videos) ? yt.videos : [],
-                stitch: yt.stitch !== undefined ? Boolean(yt.stitch) : true,
-                hideShorts: Boolean(yt.hideShorts),
-                watchFilter: yt.watchFilter || 'all',
-              });
-              currentAlbum = null;
-              return;
-            } catch {}
-          }
-          parsedAlbums.push({
-            id: `album_${Date.now()}_parsed_${Math.random().toString(36).substring(2, 9)}`,
-            name: currentAlbum.name,
-            directories: Array.from(new Set(currentAlbum.directories)).sort((a, b) => b.localeCompare(a)),
-            includeSubfolders: true,
-            stitch: currentAlbum.stitch !== undefined ? currentAlbum.stitch : true,
-            includePhotos: currentAlbum.includePhotos ?? true,
-            includeVideos: currentAlbum.includeVideos ?? true,
-            scanStats: currentAlbum.scanStats,
-          });
+          parsedAlbums.push(finalizeParsedAlbumConfigDraft(currentAlbum));
           currentAlbum = null;
         }
       };
@@ -3489,84 +3424,9 @@ export default function AlbumManager({
         if (albumMatch) {
           pushCurrentAlbum();
           currentSection = 'album';
-          currentAlbum = {
-            name: albumMatch[1].trim(),
-            directories: []
-          };
+          currentAlbum = createParsedAlbumConfigDraft(albumMatch[1].trim());
         } else if (currentSection === 'album' && currentAlbum) {
-          if (trimmed.toLowerCase().startsWith('kind=')) {
-            const val = trimmed.split('=')[1]?.trim().toLowerCase();
-            currentAlbum.kind = val === 'youtube' ? 'youtube' : 'local';
-          } else if (trimmed.toLowerCase().startsWith('youtubejson=')) {
-            currentAlbum.youtubeJson = trimmed.substring(12).trim();
-          } else if (trimmed.toLowerCase().startsWith('stitch=')) {
-            const val = trimmed.split('=')[1]?.trim();
-            currentAlbum.stitch = val?.toLowerCase() !== 'false';
-          } else if (trimmed.toLowerCase().startsWith('includephotos=')) {
-            const val = trimmed.split('=')[1]?.trim();
-            currentAlbum.includePhotos = val?.toLowerCase() === 'true';
-          } else if (trimmed.toLowerCase().startsWith('includevideos=')) {
-            const val = trimmed.split('=')[1]?.trim();
-            currentAlbum.includeVideos = val?.toLowerCase() === 'true';
-          } else if (trimmed.toLowerCase().startsWith('scanstats_totalfiles=')) {
-            const val = parseInt(trimmed.split('=')[1]?.trim(), 10);
-            if (!isNaN(val)) {
-              currentAlbum.scanStats = { ...(currentAlbum.scanStats || {}), totalFiles: val };
-            }
-          } else if (trimmed.toLowerCase().startsWith('scanstats_totalvideos=')) {
-            const val = parseInt(trimmed.split('=')[1]?.trim(), 10);
-            if (!isNaN(val)) {
-              currentAlbum.scanStats = { ...(currentAlbum.scanStats || {}), totalVideos: val };
-            }
-          } else if (trimmed.toLowerCase().startsWith('scanstats_totalphotos=')) {
-            const val = parseInt(trimmed.split('=')[1]?.trim(), 10);
-            if (!isNaN(val)) {
-              currentAlbum.scanStats = { ...(currentAlbum.scanStats || {}), totalPhotos: val };
-            }
-          } else if (trimmed.toLowerCase().startsWith('scanstats_totalfolders=')) {
-            const val = parseInt(trimmed.split('=')[1]?.trim(), 10);
-            if (!isNaN(val)) {
-              currentAlbum.scanStats = { ...(currentAlbum.scanStats || {}), totalFolders: val };
-            }
-          } else if (trimmed.toLowerCase().startsWith('scanstats_totalbytes=')) {
-            const val = parseInt(trimmed.split('=')[1]?.trim(), 10);
-            if (!isNaN(val)) {
-              currentAlbum.scanStats = { ...(currentAlbum.scanStats || {}), totalBytes: val };
-            }
-          } else if (trimmed.toLowerCase().startsWith('scanstats_totaldurationsec=')) {
-            const val = parseInt(trimmed.split('=')[1]?.trim(), 10);
-            if (!isNaN(val)) {
-              currentAlbum.scanStats = { ...(currentAlbum.scanStats || {}), totalDurationSec: val };
-            }
-          } else if (trimmed.toLowerCase().startsWith('scanstats_earliesttimestamp=')) {
-            const val = parseInt(trimmed.split('=')[1]?.trim(), 10);
-            if (!isNaN(val)) {
-              currentAlbum.scanStats = { ...(currentAlbum.scanStats || {}), earliestTimestamp: val };
-            }
-          } else if (trimmed.toLowerCase().startsWith('scanstats_latesttimestamp=')) {
-            const val = parseInt(trimmed.split('=')[1]?.trim(), 10);
-            if (!isNaN(val)) {
-              currentAlbum.scanStats = { ...(currentAlbum.scanStats || {}), latestTimestamp: val };
-            }
-          } else if (trimmed.toLowerCase().startsWith('scanstats_scandurationms=')) {
-            const val = parseInt(trimmed.split('=')[1]?.trim(), 10);
-            if (!isNaN(val)) {
-              currentAlbum.scanStats = { ...(currentAlbum.scanStats || {}), scanDurationMs: val };
-            }
-          } else if (trimmed.toLowerCase().startsWith('scanstats_lastscanned=')) {
-            const val = parseInt(trimmed.split('=')[1]?.trim(), 10);
-            if (!isNaN(val)) {
-              currentAlbum.scanStats = { ...(currentAlbum.scanStats || {}), lastScannedTimestamp: val };
-            }
-          } else {
-            let dirPath = trimmed;
-            if (/^[a-zA-Z]$/.test(dirPath)) {
-              dirPath = dirPath.toUpperCase() + ":\\";
-            } else if (/^[a-zA-Z]:$/.test(dirPath)) {
-              dirPath = dirPath.toUpperCase() + "\\";
-            }
-            currentAlbum.directories.push(dirPath);
-          }
+          parseAlbumConfigLine(trimmed, currentAlbum);
         } else if (currentSection === 'flags') {
           try {
             let flagJson = trimmed;
@@ -6360,7 +6220,7 @@ export default function AlbumManager({
                     ensurePictureModesPersisted();
                   };
 
-                  setAlbums([...albums, ...importData.parsedAlbums]);
+                  setAlbums(deduplicateMergedAlbums(albums, importData.parsedAlbums));
                   if (importData.parsedFlags && importData.parsedFlags.length > 0 && setFlags) {
                     setFlags((prevFlags) => {
                       const existingIds = new Set(prevFlags.map(f => f.id));

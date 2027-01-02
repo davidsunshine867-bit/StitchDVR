@@ -33,7 +33,14 @@ import {
   setSteamDashCacheLimitGb,
 } from "../platformFs";
 import { ensurePictureModesPersisted } from "../videoAdjustments";
-import { exportConfigTxtWithToast } from "../configExport";
+import {
+  ParsedAlbumConfigDraft,
+  createParsedAlbumConfigDraft,
+  exportConfigTxtWithToast,
+  finalizeParsedAlbumConfigDraft,
+  parseAlbumConfigLine,
+  serializeAlbumConfigSection,
+} from "../configExport";
 import {
   VideoPerformanceSettings,
   HardwareAccelerationMode,
@@ -2306,25 +2313,7 @@ export default function SettingsManager({
     }
     
     albums.forEach(album => {
-      text += `[Album: ${album.name}]\n`;
-      if (album.includePhotos !== undefined) {
-        text += `IncludePhotos=${album.includePhotos}\n`;
-      }
-      if (album.includeVideos !== undefined) {
-        text += `IncludeVideos=${album.includeVideos}\n`;
-      }
-      if (album.scanStats) {
-        if (album.scanStats.totalFiles !== undefined) text += `ScanStats_TotalFiles=${album.scanStats.totalFiles}\n`;
-        if (album.scanStats.totalVideos !== undefined) text += `ScanStats_TotalVideos=${album.scanStats.totalVideos}\n`;
-        if (album.scanStats.totalPhotos !== undefined) text += `ScanStats_TotalPhotos=${album.scanStats.totalPhotos}\n`;
-        if (album.scanStats.totalFolders !== undefined) text += `ScanStats_TotalFolders=${album.scanStats.totalFolders}\n`;
-        if (album.scanStats.scanDurationMs !== undefined) text += `ScanStats_ScanDurationMs=${album.scanStats.scanDurationMs}\n`;
-        if (album.scanStats.lastScannedTimestamp !== undefined) text += `ScanStats_LastScanned=${album.scanStats.lastScannedTimestamp}\n`;
-      }
-      album.directories.forEach(dir => {
-        text += `${dir}\n`;
-      });
-      text += `\n`;
+      text += serializeAlbumConfigSection(album);
     });
     
     const filename = generateConfigExportFilename(albums, appDisplayVersion);
@@ -2344,26 +2333,12 @@ export default function SettingsManager({
       const lines = text.split('\n');
       const parsedAlbums: Album[] = [];
       let currentSection: 'album' | 'settings' | 'rotations' | 'mediadatabase' | null = null;
-      let currentAlbum: {
-        name: string;
-        directories: string[];
-        includePhotos?: boolean;
-        includeVideos?: boolean;
-        scanStats?: AlbumScanStats;
-      } | null = null;
+      let currentAlbum: ParsedAlbumConfigDraft | null = null;
       let hasSettings = false;
 
       const pushCurrentAlbum = () => {
         if (currentAlbum) {
-          parsedAlbums.push({
-            id: `album_${Date.now()}_parsed_${Math.random().toString(36).substring(2, 9)}`,
-            name: currentAlbum.name,
-            directories: Array.from(new Set(currentAlbum.directories)).sort((a, b) => b.localeCompare(a)),
-            includeSubfolders: true,
-            includePhotos: currentAlbum.includePhotos ?? true,
-            includeVideos: currentAlbum.includeVideos ?? true,
-            scanStats: currentAlbum.scanStats,
-          });
+          parsedAlbums.push(finalizeParsedAlbumConfigDraft(currentAlbum));
           currentAlbum = null;
         }
       };
@@ -2401,56 +2376,9 @@ export default function SettingsManager({
         if (albumMatch) {
           pushCurrentAlbum();
           currentSection = 'album';
-          currentAlbum = {
-            name: albumMatch[1].trim(),
-            directories: []
-          };
+          currentAlbum = createParsedAlbumConfigDraft(albumMatch[1].trim());
         } else if (currentSection === 'album' && currentAlbum) {
-          if (trimmed.toLowerCase().startsWith('includephotos=')) {
-            const val = trimmed.split('=')[1]?.trim();
-            currentAlbum.includePhotos = val?.toLowerCase() === 'true';
-          } else if (trimmed.toLowerCase().startsWith('includevideos=')) {
-            const val = trimmed.split('=')[1]?.trim();
-            currentAlbum.includeVideos = val?.toLowerCase() === 'true';
-          } else if (trimmed.toLowerCase().startsWith('scanstats_totalfiles=')) {
-            const val = parseInt(trimmed.split('=')[1]?.trim(), 10);
-            if (!isNaN(val)) {
-              currentAlbum.scanStats = { ...(currentAlbum.scanStats || {}), totalFiles: val };
-            }
-          } else if (trimmed.toLowerCase().startsWith('scanstats_totalvideos=')) {
-            const val = parseInt(trimmed.split('=')[1]?.trim(), 10);
-            if (!isNaN(val)) {
-              currentAlbum.scanStats = { ...(currentAlbum.scanStats || {}), totalVideos: val };
-            }
-          } else if (trimmed.toLowerCase().startsWith('scanstats_totalphotos=')) {
-            const val = parseInt(trimmed.split('=')[1]?.trim(), 10);
-            if (!isNaN(val)) {
-              currentAlbum.scanStats = { ...(currentAlbum.scanStats || {}), totalPhotos: val };
-            }
-          } else if (trimmed.toLowerCase().startsWith('scanstats_totalfolders=')) {
-            const val = parseInt(trimmed.split('=')[1]?.trim(), 10);
-            if (!isNaN(val)) {
-              currentAlbum.scanStats = { ...(currentAlbum.scanStats || {}), totalFolders: val };
-            }
-          } else if (trimmed.toLowerCase().startsWith('scanstats_scandurationms=')) {
-            const val = parseInt(trimmed.split('=')[1]?.trim(), 10);
-            if (!isNaN(val)) {
-              currentAlbum.scanStats = { ...(currentAlbum.scanStats || {}), scanDurationMs: val };
-            }
-          } else if (trimmed.toLowerCase().startsWith('scanstats_lastscanned=')) {
-            const val = parseInt(trimmed.split('=')[1]?.trim(), 10);
-            if (!isNaN(val)) {
-              currentAlbum.scanStats = { ...(currentAlbum.scanStats || {}), lastScannedTimestamp: val };
-            }
-          } else {
-            let dirPath = trimmed;
-            if (/^[a-zA-Z]$/.test(dirPath)) {
-              dirPath = dirPath.toUpperCase() + ":\\";
-            } else if (/^[a-zA-Z]:$/.test(dirPath)) {
-              dirPath = dirPath.toUpperCase() + "\\";
-            }
-            currentAlbum.directories.push(dirPath);
-          }
+          parseAlbumConfigLine(trimmed, currentAlbum);
         } else if (currentSection === 'settings') {
           const eqIdx = trimmed.indexOf('=');
           if (eqIdx !== -1) {

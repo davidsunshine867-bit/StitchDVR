@@ -768,6 +768,8 @@ export const isPlaybackBufferingActive = (): boolean => {
 };
 
 let gpsBatchYieldCount = 0;
+let diagHighPriorityActive = false;
+let diagHighPriorityYieldCount = 0;
 
 export const beginBackgroundQueueYield = (): void => {
   gpsBatchYieldCount += 1;
@@ -782,11 +784,31 @@ export const endBackgroundQueueYield = (): void => {
   }
 };
 
+export const setDiagHighPriorityActive = (active: boolean): void => {
+  diagHighPriorityActive = Boolean(active);
+};
+
+export const isDiagHighPriorityActive = (): boolean => diagHighPriorityActive;
+
+export const beginDiagPriorityYield = (): void => {
+  diagHighPriorityYieldCount += 1;
+};
+
+export const endDiagPriorityYield = (): void => {
+  diagHighPriorityYieldCount = Math.max(0, diagHighPriorityYieldCount - 1);
+  if (diagHighPriorityYieldCount === 0 && !isQueuesPausedForUiOrPlayback()) {
+    pumpVideoThumbQueue();
+    pumpPhotoThumbQueue();
+    void processFilmstripQueue();
+  }
+};
+
 export const isGpsBatchYieldActive = (): boolean => gpsBatchYieldCount > 0;
 
 const isUiPausingQueues = (): boolean =>
   isBackgroundProcessingPaused() ||
   gpsBatchYieldCount > 0 ||
+  diagHighPriorityYieldCount > 0 ||
   isViewTransitionBusy() ||
   isMapWorkBusy() ||
   isPlaybackBufferingActive() ||

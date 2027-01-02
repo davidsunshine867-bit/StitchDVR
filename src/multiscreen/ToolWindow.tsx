@@ -20,6 +20,7 @@ export interface ToolWindowSpec {
   openKey: string;
   width: number;
   height: number;
+  defaultAlwaysOnTop?: boolean;
 }
 
 export const SUBTITLE_STYLE_WINDOW: ToolWindowSpec = {
@@ -38,6 +39,16 @@ export const AUDIO_EQ_WINDOW: ToolWindowSpec = {
   openKey: "stitch_dvr_audio_eq_open",
   width: 900,
   height: 820,
+};
+
+export const GPS_ASSIGNMENT_WINDOW: ToolWindowSpec = {
+  id: "gps-assignment",
+  title: "GPS Assignment Manager",
+  placeKey: "stitch_dvr_gps_assignment_window_v1",
+  openKey: "stitch_dvr_gps_assignment_open",
+  width: 1020,
+  height: 760,
+  defaultAlwaysOnTop: false,
 };
 
 interface Place {
@@ -70,7 +81,7 @@ async function lookAfterWindow(spec: ToolWindowSpec, handle: PanelPopupHandle, i
     if (!isOpen() || Date.now() > deadline) return;
     await new Promise((resolve) => window.setTimeout(resolve, 60));
   }
-  await nativeSetDetachedPanelGeometry(spec.id, { alwaysOnTop: true });
+  await nativeSetDetachedPanelGeometry(spec.id, { alwaysOnTop: spec.defaultAlwaysOnTop !== false });
   const place = readPlace(spec);
   if (place && isOnSomeMonitor(await listAvailableMonitors(), place)) {
     await nativeSetDetachedPanelGeometry(spec.id, { ...place });
@@ -214,8 +225,8 @@ export const ToolWindow: React.FC<{
   return createPortal(
     <div
       {...KEEP_EVENTS}
-      className="fixed z-[10060] max-w-[96vw] h-[80vh] flex flex-col rounded-xl overflow-hidden border border-zinc-700 shadow-2xl"
-      style={{ left: pos.x, top: pos.y, width: spec.width }}
+      className="fixed z-[10060] max-w-[96vw] max-h-[92vh] flex flex-col rounded-xl overflow-hidden border border-zinc-700 shadow-2xl resize both bg-zinc-950"
+      style={{ left: pos.x, top: pos.y, width: spec.width, height: spec.height }}
     >
       <div
         className="shrink-0 flex items-center gap-2 px-3 py-2 bg-zinc-900 text-zinc-200 text-xs font-semibold cursor-move touch-none"

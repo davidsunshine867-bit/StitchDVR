@@ -1,13 +1,20 @@
 import { get, set } from "idb-keyval";
 import { isTauriDesktop } from "./platformFs";
-import { safeLocalStorage } from "./utils";
+import {
+  beginDiagPriorityYield,
+  endDiagPriorityYield,
+  safeLocalStorage,
+  setDiagHighPriorityActive,
+} from "./utils";
 
 const ROLLING_CONFIG_KEY = "stitch_dvr_diag_rolling_config_v1";
 const IDB_ROLLING_FILES_KEY = "stitch_diag_rolling_files_v1";
 const MAX_QUEUE_CHARS = 160 * 1024;
+const HIGH_PRIO_MAX_QUEUE_CHARS = 2 * 1024 * 1024;
 const FLUSH_DEBOUNCE_MS = 200;
 
 export const ROLLING_LOG_STATUS_EVENT = "stitch-diag-rolling-status";
+export const HIGH_PRIORITY_DIAG_CHANGED_EVENT = "stitch-diag-high-priority-changed";
 
 export const MIN_LOG_BYTES = 100 * 1024;
 export const MAX_LOG_BYTES = 500 * 1024 * 1024;
@@ -21,6 +28,8 @@ export interface RollingDiagConfig {
   /** Empty means the default live file in the default temp folder. */
   liveFilePath: string;
   liveMaxBytes: number;
+  /** Flush immediately with zero debounce, yield background queues, and sync file buffers. */
+  highPriority: boolean;
 }
 
 export interface BrowserTempDiagFile {
@@ -33,6 +42,7 @@ export interface BrowserTempDiagFile {
 export interface RollingDiagStatus {
   tempEnabled: boolean;
   liveEnabled: boolean;
+  highPriority: boolean;
   isDesktop: boolean;
   tempDir: string;
   defaultTempDir: string;
@@ -62,6 +72,7 @@ const DEFAULT_CONFIG: RollingDiagConfig = {
   liveEnabled: false,
   liveFilePath: "",
   liveMaxBytes: 5 * 1024 * 1024,
+  highPriority: false,
 };
 
 const clampBytes = (n: number): number =>
@@ -90,6 +101,7 @@ function loadConfig(): RollingDiagConfig {
           : oldEnabled && liveFilePath !== "",
       liveFilePath,
       liveMaxBytes: clampBytes(Number(parsed?.liveMaxBytes) || oldFileBytes * maxFiles),
+      highPriority: Boolean(parsed?.highPriority),
     };
   } catch {
     return { ...DEFAULT_CONFIG };
@@ -100,6 +112,11 @@ function loadConfig(): RollingDiagConfig {
 const isAnyLogOn = (): boolean => config.tempEnabled || (config.liveEnabled && isTauriDesktop());
 
 let config: RollingDiagConfig = loadConfig();
+setDiagHighPriorityActive(config.highPriority);
+
+export function isDiagnosticsHighPriority(): boolean {
+  return config.highPriority;
+}
 let currentMaxFileBytesGetter: () => number = () => 1024 * 1024;
 let pendingLines: string[] = [];
 let pendingChars = 0;
@@ -133,11 +150,15 @@ function getEffectiveMaxFileBytes(): number {
   return Math.max(102400, Math.floor(currentMaxFileBytesGetter() || 1024 * 1024));
 }
 
-function emitStatus(): void {
+let lastStatusEmitAt = 0;
+
+function emitStatus(force: boolean = false): void {
+  const now = Date.now();
   const maxFileBytes = getEffectiveMaxFileBytes();
   cachedStatus = {
     tempEnabled: config.tempEnabled,
     liveEnabled: config.liveEnabled,
+    highPriority: config.highPriority,
     isDesktop: isTauriDesktop(),
     tempDir: config.tempDir || cachedDefaultTempDir,
     defaultTempDir: cachedDefaultTempDir,
@@ -158,7 +179,8 @@ function emitStatus(): void {
     files: fileList,
     browserFiles: browserFileMeta,
   };
-  if (typeof window !== "undefined") {
+  if (typeof window !== "undefined" && (force || !config.highPriority || now - lastStatusEmitAt >= 180)) {
+    lastStatusEmitAt = now;
     window.dispatchEvent(new CustomEvent(ROLLING_LOG_STATUS_EVENT, { detail: cachedStatus }));
   }
 }
@@ -168,9 +190,13 @@ function formatStampForFilename(d: Date): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}_${pad(d.getHours())}-${pad(d.getMinutes())}-${pad(d.getSeconds())}-${pad(d.getMilliseconds(), 3)}`;
 }
 
+let cachedTauriInvoke: (<T>(cmd: string, args?: Record<string, unknown>) => Promise<T>) | null = null;
 async function getTauriInvoke() {
-  const mod = await import("@tauri-apps/api/core");
-  return mod.invoke;
+  if (!cachedTauriInvoke) {
+    const mod = await import("@tauri-apps/api/core");
+    cachedTauriInvoke = mod.invoke;
+  }
+  return cachedTauriInvoke;
 }
 
 function attachUnloadHooks(): void {
@@ -218,9 +244,20 @@ export function getRollingDiagStatus(): RollingDiagStatus {
 
 export function updateRollingDiagConfig(partial: Partial<RollingDiagConfig>): RollingDiagConfig {
   const wasOn = isAnyLogOn();
+  const prevHighPrio = config.highPriority;
+  const nextHighPrio =
+    typeof partial.highPriority === "boolean" ? partial.highPriority : config.highPriority;
+  const autoEnableLive =
+    nextHighPrio &&
+    partial.highPriority === true &&
+    partial.liveEnabled === undefined &&
+    isTauriDesktop();
+
   config = {
     ...config,
     ...partial,
+    highPriority: nextHighPrio,
+    liveEnabled: autoEnableLive ? true : (partial.liveEnabled ?? config.liveEnabled),
     tempDir: (partial.tempDir ?? config.tempDir).trim(),
     liveFilePath: (partial.liveFilePath ?? config.liveFilePath).trim(),
     maxFiles: Number.isFinite(partial.maxFiles) ? clampFiles(partial.maxFiles!) : config.maxFiles,
@@ -228,7 +265,8 @@ export function updateRollingDiagConfig(partial: Partial<RollingDiagConfig>): Ro
       ? clampBytes(partial.liveMaxBytes!)
       : config.liveMaxBytes,
   };
-  if (partial.liveFilePath !== undefined || partial.liveEnabled !== undefined) {
+  setDiagHighPriorityActive(config.highPriority);
+  if (partial.liveFilePath !== undefined || partial.liveEnabled !== undefined || autoEnableLive) {
     liveFileError = null;
     activeLiveFile = null;
     liveFileBytes = null;
@@ -239,14 +277,26 @@ export function updateRollingDiagConfig(partial: Partial<RollingDiagConfig>): Ro
     pendingChars = 0;
   }
   saveConfig();
-  emitStatus();
+  emitStatus(true);
+  if (prevHighPrio !== config.highPriority && typeof window !== "undefined") {
+    window.dispatchEvent(
+      new CustomEvent(HIGH_PRIORITY_DIAG_CHANGED_EVENT, {
+        detail: { highPriority: config.highPriority },
+      }),
+    );
+  }
   if (config.tempEnabled) {
     void refreshRollingDiagTempStatus();
   }
   // Create the live file right away, so it is there to see as soon as the switch goes on.
-  if (config.liveEnabled && (partial.liveEnabled || partial.liveFilePath !== undefined)) {
+  if (config.liveEnabled && (partial.liveEnabled || partial.liveFilePath !== undefined || autoEnableLive)) {
     enqueueRollingLogLine(
-      `[${new Date().toISOString()}] [INFO   ] [SYSTEM    ] STITCH DVR live diagnostics log on (max ${(config.liveMaxBytes / (1024 * 1024)).toFixed(1)} MB)`,
+      `[${new Date().toISOString()}] [INFO   ] [SYSTEM    ] STITCH DVR live diagnostics log on (max ${(config.liveMaxBytes / (1024 * 1024)).toFixed(1)} MB${config.highPriority ? ", HIGHEST PRIORITY" : ""})`,
+      true,
+    );
+  } else if (prevHighPrio !== config.highPriority && isAnyLogOn()) {
+    enqueueRollingLogLine(
+      `[${new Date().toISOString()}] [INFO   ] [SYSTEM    ] Diagnostics Highest Priority Mode ${config.highPriority ? "ENABLED (0ms flush, disk sync, background queues yield)" : "DISABLED"}`,
       true,
     );
   }
@@ -285,8 +335,9 @@ export function enqueueRollingLogLine(line: string, urgent: boolean = false): vo
   pendingChars += normalized.length;
 
   // Prevent unbounded queue growth during extreme freezes
-  if (pendingChars > MAX_QUEUE_CHARS) {
-    let excess = pendingChars - MAX_QUEUE_CHARS;
+  const maxQueueChars = config.highPriority ? HIGH_PRIO_MAX_QUEUE_CHARS : MAX_QUEUE_CHARS;
+  if (pendingChars > maxQueueChars) {
+    let excess = pendingChars - maxQueueChars;
     while (excess > 0 && pendingLines.length > 1) {
       const removed = pendingLines.shift()!;
       excess -= removed.length;
@@ -294,7 +345,7 @@ export function enqueueRollingLogLine(line: string, urgent: boolean = false): vo
     }
   }
 
-  if (urgent || pendingChars >= 16 * 1024) {
+  if (config.highPriority || urgent || pendingChars >= 16 * 1024) {
     if (flushTimer) {
       clearTimeout(flushTimer);
       flushTimer = null;
@@ -387,6 +438,8 @@ function applyNativeTempStatus(st: NativeTempStatus): void {
 export async function flushRollingLogQueueNow(): Promise<void> {
   if (flushing || pendingLines.length === 0 || !isAnyLogOn()) return;
   flushing = true;
+  const highPrioFlush = config.highPriority;
+  if (highPrioFlush) beginDiagPriorityYield();
   const chunk = pendingLines.join("");
   pendingLines = [];
   pendingChars = 0;
@@ -412,6 +465,7 @@ export async function flushRollingLogQueueNow(): Promise<void> {
         liveEnabled: config.liveEnabled,
         liveFilePath: config.liveFilePath || null,
         liveMaxBytes: config.liveMaxBytes,
+        highPriority: highPrioFlush,
       });
       if (res.tempStatus) applyNativeTempStatus(res.tempStatus);
       if (config.liveEnabled) {
@@ -429,10 +483,19 @@ export async function flushRollingLogQueueNow(): Promise<void> {
   } catch (err) {
     lastError = err instanceof Error ? err.message : String(err);
   } finally {
+    if (highPrioFlush) endDiagPriorityYield();
     flushing = false;
-    emitStatus();
+    emitStatus(Boolean(lastError || liveFileError));
     if (pendingLines.length > 0 && isAnyLogOn()) {
-      if (!flushTimer) {
+      if (config.highPriority) {
+        if (flushTimer) {
+          clearTimeout(flushTimer);
+          flushTimer = null;
+        }
+        queueMicrotask(() => {
+          void flushRollingLogQueueNow();
+        });
+      } else if (!flushTimer) {
         flushTimer = setTimeout(() => {
           flushTimer = null;
           void flushRollingLogQueueNow();

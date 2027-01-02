@@ -11973,13 +11973,14 @@ export default function App() {
             const targetVideo = allVids.find((v) => v.startTime >= start && v.startTime <= end) || allVids[0];
             if (targetVideo) {
               const fullPath = (
-                targetVideo.file?.webkitRelativePath ||
-                targetVideo.relativePath ||
-                (targetVideo.file as any)?.relativePath ||
                 targetVideo.absolutePath ||
+                (targetVideo.file as any)?.__tauriPath ||
+                targetVideo.relativePath ||
+                targetVideo.file?.webkitRelativePath ||
+                (targetVideo.file as any)?.relativePath ||
                 ""
               ).replace(/\\/g, "/");
-              const parentDir = fullPath.split("/").slice(0, -1).join("/");
+              const parentDir = fullPath.includes("/") ? fullPath.split("/").slice(0, -1).join("/") : "";
               setFolderFilterContext(parentDir);
               setLastViewedVideoId(targetVideo.id);
               setActivePlayingVideo(targetVideo);
@@ -12263,13 +12264,14 @@ export default function App() {
                 const targetVideo = fallbackPool.find((v) => v.startTime >= start && v.startTime <= end) || fallbackPool[0];
                 if (targetVideo) {
                   const fullPath = (
-                    targetVideo.file?.webkitRelativePath ||
-                    targetVideo.relativePath ||
-                    (targetVideo.file as any)?.relativePath ||
                     targetVideo.absolutePath ||
+                    (targetVideo.file as any)?.__tauriPath ||
+                    targetVideo.relativePath ||
+                    targetVideo.file?.webkitRelativePath ||
+                    (targetVideo.file as any)?.relativePath ||
                     ""
                   ).replace(/\\/g, "/");
-                  const parentDir = fullPath.split("/").slice(0, -1).join("/");
+                  const parentDir = fullPath.includes("/") ? fullPath.split("/").slice(0, -1).join("/") : "";
                   setFolderFilterContext(parentDir);
                   setLastViewedVideoId(targetVideo.id);
                   setActivePlayingVideo(targetVideo);
@@ -13258,12 +13260,23 @@ export default function App() {
                   setViewMode("player");
                 }}
                 onGoToFolderView={(v) => {
-                  const parentDir = v.file.webkitRelativePath
-                    ? v.file.webkitRelativePath
-                        .split("/")
-                        .slice(0, -1)
-                        .join("/")
+                  const fullPath = (
+                    v.absolutePath ||
+                    (v.file as any)?.__tauriPath ||
+                    v.relativePath ||
+                    v.file?.webkitRelativePath ||
+                    (v.file as any)?.relativePath ||
+                    ""
+                  ).replace(/\\/g, "/");
+                  const parentDir = fullPath.includes("/")
+                    ? fullPath.split("/").slice(0, -1).join("/")
                     : "";
+                  reportDiagnostic(
+                    "INFO",
+                    "UI",
+                    `[GO-TO-FOLDER] Opening Folders View for "${v.name}" (folder="${parentDir || "(root)"}")`,
+                    { videoId: v.id, parentDir, totalAlbumItems: allAlbumVideos.length },
+                  );
                   setFolderFilterContext(parentDir);
                   setLastViewedVideoId(v.id);
                   setActivePlayingVideo(v);
@@ -13996,13 +14009,14 @@ export default function App() {
                 onToggleExclude={handleToggleExclude}
                 onRevealInList={(v) => {
                   const fullPath = (
-                    v.file?.webkitRelativePath ||
-                    v.relativePath ||
-                    (v.file as any)?.relativePath ||
                     v.absolutePath ||
+                    (v.file as any)?.__tauriPath ||
+                    v.relativePath ||
+                    v.file?.webkitRelativePath ||
+                    (v.file as any)?.relativePath ||
                     ""
                   ).replace(/\\/g, "/");
-                  const parentDir = fullPath.split("/").slice(0, -1).join("/");
+                  const parentDir = fullPath.includes("/") ? fullPath.split("/").slice(0, -1).join("/") : "";
                   setFolderFilterContext(parentDir);
                   setLastViewedVideoId(v.id);
                   setActivePlayingVideo(v);

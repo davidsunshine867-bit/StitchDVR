@@ -22,8 +22,10 @@ import {
 import { formatEtaDuration, rifeExportQueue } from "./rifeExportQueue";
 import { getBookmarkDiagnosticsSummary } from "./bookmarksUtils";
 import {
+  HIGH_PRIORITY_DIAG_CHANGED_EVENT,
   enqueueRollingLogLine,
   initRollingDiagnostics,
+  isDiagnosticsHighPriority,
   notifyRollingLogLimitsChanged,
   registerMaxFileBytesGetter,
 } from "./diagRollingLog";
@@ -444,19 +446,50 @@ function describeTargetElement(el: EventTarget | null): string {
   return label ? `${tag}${idPart} ("${label}")` : `${tag}${idPart}`;
 }
 
+const renderBurstTracker = new Map<string, { windowStart: number; count: number; lastAlertAt: number }>();
+
 export function onReactProfileRender(
   id: string,
   phase: "mount" | "update" | "nested-update",
   actualDuration: number,
   baseDuration: number,
 ): void {
+  const nowPerf = typeof performance !== "undefined" ? performance.now() : Date.now();
   const actMs = Math.round(actualDuration * 10) / 10;
   const baseMs = Math.round(baseDuration * 10) / 10;
-  if (actMs < 6) return;
+
+  // Detect React render loops regardless of individual commit duration
+  const burst = renderBurstTracker.get(id);
+  if (!burst || nowPerf - burst.windowStart > 500) {
+    renderBurstTracker.set(id, { windowStart: nowPerf, count: 1, lastAlertAt: burst?.lastAlertAt ?? 0 });
+  } else {
+    burst.count += 1;
+    if (burst.count >= 25 && nowPerf - burst.lastAlertAt > 2500) {
+      burst.lastAlertAt = nowPerf;
+      const snap = getFullSystemPerfSnapshot();
+      reportDiagnostic(
+        "ERROR",
+        "PERF",
+        `[RENDER-LOOP] <${id}> (${phase}) rendered ${burst.count}x within ${Math.round(nowPerf - burst.windowStart)}ms (last=${actMs}ms, view=${snap.app.viewMode || "?"})`,
+        {
+          component: id,
+          phase,
+          rendersInWindow: burst.count,
+          lastDurationMs: actMs,
+          domNodes: snap.domMem.domNodes,
+          heapUsedMB: snap.domMem.jsHeapUsedMB,
+          viewMode: snap.app.viewMode,
+        },
+      );
+    }
+  }
+
+  const highPrio = isDiagnosticsHighPriority();
+  if (actMs < (highPrio ? 4 : 6)) return;
 
   recordSubsystemActivity("REACT", `${id} [${phase}] commit ${actMs}ms (base ${baseMs}ms)`, actMs);
 
-  if (advancedDiagEnabled && !advancedDiagAutoStopped && actMs >= 12) {
+  if (advancedDiagEnabled && !advancedDiagAutoStopped && actMs >= (highPrio ? 8 : 12)) {
     reportAdvancedDiagnostic(
       actMs >= 50 ? "WARN" : "INFO",
       "PERF",
@@ -699,11 +732,52 @@ async function listenForNativeStalls(): Promise<void> {
   }
 }
 
+let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+function syncHighPriorityHeartbeat(): void {
+  if (typeof window === "undefined") return;
+  const active = isDiagnosticsHighPriority();
+  if (!active) {
+    if (heartbeatTimer !== null) {
+      clearInterval(heartbeatTimer);
+      heartbeatTimer = null;
+    }
+    return;
+  }
+  if (heartbeatTimer !== null) return;
+  let lastTick = performance.now();
+  let lastAliveEmit = lastTick;
+  heartbeatTimer = setInterval(() => {
+    const now = performance.now();
+    const driftMs = Math.round(now - lastTick - 400);
+    lastTick = now;
+    if (driftMs >= 350) {
+      const snap = getFullSystemPerfSnapshot();
+      const recent = recentActivityRing.slice(-6).map((a) => `[${a.subsystem}] ${a.detail}`);
+      enqueueRollingLogLine(
+        `[${new Date().toISOString()}] [${formatClockTime()}] [WARN   ] [PERF      ] [MAIN-THREAD-STALL] Event loop stalled ${driftMs + 400}ms | view=${snap.app.viewMode || "?"} dom=${snap.domMem.domNodes} heapMB=${snap.domMem.jsHeapUsedMB ?? "?"} | recent=${JSON.stringify(recent)}`,
+        true,
+      );
+      lastAliveEmit = now;
+      return;
+    }
+    if (now - lastAliveEmit >= 10000) {
+      lastAliveEmit = now;
+      const snap = getFullSystemPerfSnapshot();
+      enqueueRollingLogLine(
+        `[${new Date().toISOString()}] [${formatClockTime()}] [INFO   ] [SYSTEM    ] [HEARTBEAT] view=${snap.app.viewMode || "?"} dom=${snap.domMem.domNodes} heapMB=${snap.domMem.jsHeapUsedMB ?? "?"} queues=v:${snap.resources.videoThumbQueueLen}/p:${snap.resources.photoThumbQueueLen}/f:${snap.resources.filmstripQueueLen}`,
+        true,
+      );
+    }
+  }, 400);
+}
+
 // Initialize global window error handlers & interaction latency tracers once
 if (typeof window !== "undefined") {
   installPerformanceDiagnostics();
   initRollingDiagnostics();
   void listenForNativeStalls();
+  syncHighPriorityHeartbeat();
+  window.addEventListener(HIGH_PRIORITY_DIAG_CHANGED_EVENT, syncHighPriorityHeartbeat);
 
   window.addEventListener("error", (event) => {
     const msg = String(event.message || "");
@@ -769,7 +843,8 @@ export function reportDiagnostic(
   recordSubsystemActivity(subsystem, message);
 
   // Stream to crash-safe rolling log files (always on when Rolling Log is enabled)
-  const isUrgentRolling = level === "ERROR" || level === "WARN" || subsystem === "UI";
+  const isUrgentRolling =
+    isDiagnosticsHighPriority() || level === "ERROR" || level === "WARN" || subsystem === "UI";
   enqueueRollingLogLine(formatEventForRollingLog(event), isUrgentRolling);
 
   // Also record to advanced diagnostics stream if active
@@ -860,7 +935,10 @@ function formatEventForRollingLog(event: DiagnosticEvent): string {
 function recordToAdvancedStream(event: DiagnosticEvent, alreadyWrittenToRolling: boolean = false) {
   if (!alreadyWrittenToRolling) {
     const isUrgentRolling =
-      event.level === "ERROR" || event.level === "WARN" || event.subsystem === "UI";
+      isDiagnosticsHighPriority() ||
+      event.level === "ERROR" ||
+      event.level === "WARN" ||
+      event.subsystem === "UI";
     enqueueRollingLogLine(formatEventForRollingLog(event), isUrgentRolling);
   }
 

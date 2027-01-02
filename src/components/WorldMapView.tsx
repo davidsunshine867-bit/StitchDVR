@@ -152,6 +152,12 @@ import { MapMediaPopupModal } from "./MapMediaPopupModal";
 import { AdvancedInfoPanel, formatMediaResolution } from "./AdvancedInfoPanel";
 import { MapLocationPickerPanel } from "./MapLocationPickerPanel";
 import {
+  GPS_ASSIGNMENT_WINDOW,
+  ToolWindow,
+  useToolWindow,
+} from "../multiscreen/ToolWindow";
+import { GpsAssignmentManagerWindow } from "./GpsAssignmentManagerWindow";
+import {
   FanoutMediaItem,
   MapFanoutState,
   MapGroupFanoutOverlay,
@@ -1197,6 +1203,9 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
   const lastHandledPickSeqRef = useRef<number>(0);
   const [showUnassignedMode, setShowUnassignedMode] = useState(false);
   const [isLoadingUnassigned, setIsLoadingUnassigned] = useState(false);
+  const gpsAssignmentTool = useToolWindow(GPS_ASSIGNMENT_WINDOW, false);
+  const [gpsAssignCoords, setGpsAssignCoords] = useState<GpsCoordinates | null>(null);
+  const [gpsAssignPickOnMap, setGpsAssignPickOnMap] = useState(true);
 
   // Embedded Map Player state + Config Sync state
   const [mapPlayerSession, setMapPlayerSession] = useState<MapPlayerSessionState | null>(null);
@@ -3004,6 +3013,17 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
     }
   }, [showUnassignedMode, albumScopedPoints, allUnassignedPoints.length, missingCount]);
 
+  const openGpsAssignPopout = gpsAssignmentTool.open;
+  const handleOpenGpsAssignmentManager = useCallback(() => {
+    if (allUnassignedPoints.length === 0 && missingCount > 0) {
+      setIsLoadingUnassigned(true);
+      void ensureUnassignedPointsLoaded().finally(() => {
+        setIsLoadingUnassigned(false);
+      });
+    }
+    openGpsAssignPopout();
+  }, [allUnassignedPoints.length, missingCount, openGpsAssignPopout]);
+
   // Auto-zoom to city match when user presses Enter or types an unambiguous city (e.g. "Vancouver BC", "Paris")
   const handleJumpToCity = useCallback(
     (city: OfflineCity) => {
@@ -4648,6 +4668,24 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
             )}
           </button>
 
+          {(showUnassignedMode || missingCount > 0) && (
+            <button
+              type="button"
+              onClick={handleOpenGpsAssignmentManager}
+              className={`flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold cursor-pointer transition-colors border ${
+                gpsAssignmentTool.state
+                  ? "bg-emerald-600/35 border-emerald-400/80 text-emerald-100 shadow-[0_0_12px_rgba(16,185,129,0.3)]"
+                  : showUnassignedMode
+                    ? "bg-gradient-to-r from-purple-600/85 to-indigo-600/85 hover:from-purple-500 hover:to-indigo-500 border-purple-400/70 text-white shadow"
+                    : "bg-zinc-800 hover:bg-zinc-700 border-transparent text-zinc-200"
+              }`}
+              title="Open independent popout GPS Assignment Manager window (draggable across monitors) to assign minimum representative pins per folder"
+            >
+              <ExternalLink className="w-3.5 h-3.5 text-emerald-300" />
+              <span className="hidden sm:inline">GPS Manager</span>
+            </button>
+          )}
+
           {onOpenCalculatedGpsSettings && (
             <button
               type="button"
@@ -5751,11 +5789,21 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                         ? `${locationPickerSession.clusterTargets.length} items`
                         : locationPickerSession.targets[0]?.name,
                   }
-                : null
+                : gpsAssignmentTool.state && gpsAssignPickOnMap && !mapPlayerSession
+                  ? {
+                      active: true,
+                      coords: gpsAssignCoords,
+                      label: gpsAssignCoords ? "Assign Pin Target" : "Click Map to Pick",
+                    }
+                  : null
             }
             cameraLink={cameraLink}
             onPickLocation={(coords) => {
-              setLocationPickerSession((prev) => (prev ? { ...prev, coords } : prev));
+              if (locationPickerSession) {
+                setLocationPickerSession((prev) => (prev ? { ...prev, coords } : prev));
+              } else if (gpsAssignmentTool.state && gpsAssignPickOnMap) {
+                setGpsAssignCoords(coords);
+              }
             }}
             renderSelectedPopup={({ x, y, width: mapWidth, height: mapHeight }) => {
               if (!selectedCluster || !selectedPoint || !isMapShown) return null;
@@ -6052,6 +6100,28 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
               onSaved={() => invalidateMapData()}
               onClose={() => setLocationPickerSession(null)}
             />
+          )}
+
+          {/* Unassigned Map Quick-Launch Bar for the popout GPS Assignment Manager */}
+          {showUnassignedMode && !locationPickerSession && !mapPlayerSession && !isFullscreen && (
+            <div className="pointer-events-auto absolute bottom-4 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2.5 px-3.5 py-2 rounded-xl bg-zinc-950/92 border border-purple-500/50 shadow-2xl backdrop-blur-md">
+              <Compass className={`w-4 h-4 text-purple-400 shrink-0 ${isLoadingUnassigned ? "animate-spin" : ""}`} />
+              <div className="text-xs text-zinc-200 whitespace-nowrap">
+                <span className="font-semibold text-white">Unassigned Map:</span>{" "}
+                <span className="text-purple-300 font-mono tabular-nums">
+                  {albumScopedUnassignedPoints.length.toLocaleString()}
+                </span>{" "}
+                unlocated items
+              </div>
+              <button
+                type="button"
+                onClick={handleOpenGpsAssignmentManager}
+                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white text-[11px] font-semibold cursor-pointer shadow transition-colors whitespace-nowrap"
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+                <span>{gpsAssignmentTool.state ? "Focus GPS Manager" : "GPS Assignment Manager"}</span>
+              </button>
+            </div>
           )}
 
           {/* Thumbnail size slider (2D map & 3D globe, only while thumbnails are shown) */}
@@ -7274,6 +7344,42 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
         </div>,
           surfacePortalTarget(saveStitchWindow),
         )}
+      <ToolWindow
+        spec={GPS_ASSIGNMENT_WINDOW}
+        state={gpsAssignmentTool.state}
+        onClose={gpsAssignmentTool.close}
+      >
+        <GpsAssignmentManagerWindow
+          unassignedPoints={albumScopedUnassignedPoints}
+          locatedPoints={albumScopedPoints}
+          calcSettings={calculatedGpsSettings}
+          isLoadingUnassigned={isLoadingUnassigned}
+          isPopoutWindow={gpsAssignmentTool.state?.kind === "window"}
+          externalPickedCoords={gpsAssignCoords}
+          pickOnMapActive={gpsAssignPickOnMap}
+          onTogglePickOnMap={setGpsAssignPickOnMap}
+          onClearExternalCoords={() => setGpsAssignCoords(null)}
+          onFlyMapTo={(coords, zoom) => {
+            setIs3DGlobe(false);
+            flyTo(coords, zoom ?? 11);
+          }}
+          onFitUnassignedMap={() => {
+            if (!showUnassignedMode) handleToggleUnassignedMode();
+            else fitAllPoints();
+          }}
+          onOpenCalculatedGpsSettings={onOpenCalculatedGpsSettings}
+          onPlayMedia={(pts, focus, title) =>
+            launchMapPlayerStitch({
+              points: pts,
+              focusPoint: focus,
+              offsetSec: 0,
+              title,
+            })
+          }
+          onSavedGps={() => invalidateMapData()}
+          onClose={gpsAssignmentTool.close}
+        />
+      </ToolWindow>
     </div>
   );
 };

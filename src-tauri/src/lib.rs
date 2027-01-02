@@ -7435,6 +7435,15 @@ fn diag_clear_temp_folder(temp_dir: Option<String>) -> Result<(), String> {
 /// Appends to the live log. When it would pass `max_bytes`, the oldest entries are dropped and the
 /// newest are kept in the same file.
 fn append_live_log(path: &Path, chunk: &[u8], max_bytes: u64) -> std::io::Result<u64> {
+  append_live_log_with_sync(path, chunk, max_bytes, false)
+}
+
+fn append_live_log_with_sync(
+  path: &Path,
+  chunk: &[u8],
+  max_bytes: u64,
+  sync_disk: bool,
+) -> std::io::Result<u64> {
   use std::io::Write;
   let len = fs::metadata(path).map(|m| m.len()).unwrap_or(0);
   if len > 0 && len.saturating_add(chunk.len() as u64) > max_bytes {
@@ -7454,6 +7463,9 @@ fn append_live_log(path: &Path, chunk: &[u8], max_bytes: u64) -> std::io::Result
   let mut file = fs::OpenOptions::new().create(true).append(true).open(path)?;
   file.write_all(chunk)?;
   file.flush()?;
+  if sync_disk {
+    let _ = file.sync_data();
+  }
   Ok(file.metadata()?.len())
 }
 
@@ -7526,11 +7538,13 @@ fn diag_append_rolling_log(
   live_enabled: bool,
   live_file_path: Option<String>,
   live_max_bytes: u64,
+  high_priority: Option<bool>,
 ) -> Result<DiagLogWriteResult, String> {
   // Appends run off the window thread: keep them in order and rotation single-file.
   static LOG_WRITE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
   let _guard = LOG_WRITE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
   let chunk_bytes = chunk.as_bytes();
+  let sync_live_disk = high_priority.unwrap_or(false);
 
   // The two logs are independent: a failure in one must not stop the other.
   let mut live_file_bytes: Option<u64> = None;
@@ -7547,7 +7561,7 @@ fn diag_append_rolling_log(
           let _ = fs::create_dir_all(parent);
         }
         live_file = Some(normalize_win_path_str(&path));
-        match append_live_log(&path, chunk_bytes, live_max_bytes.max(102_400)) {
+        match append_live_log_with_sync(&path, chunk_bytes, live_max_bytes.max(102_400), sync_live_disk) {
           Ok(len) => live_file_bytes = Some(len),
           Err(e) => live_file_error = Some(format!("Live log write failed: {e}")),
         }

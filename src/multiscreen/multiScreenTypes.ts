@@ -14,7 +14,7 @@ export type DockablePanelId =
   | "hotkeys";
 
 /** Windows that are not one of the app's screens, so they are not part of saved layouts. */
-export type ToolWindowId = "caption-style" | "audio-eq";
+export type ToolWindowId = "caption-style" | "audio-eq" | "gps-assignment";
 
 export type MonitorSnapPreset = "center" | "fill" | "left" | "right" | "top" | "bottom";
 
