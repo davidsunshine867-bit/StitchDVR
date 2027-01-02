@@ -145,7 +145,18 @@ export const setGlobalFocusTime = (t: number) => {
 export const getGlobalFocusTime = () => globalFocusTime;
 
 // --- Metadata Caching for Instant Startup ---
-import { get as idbGet, set as idbSet } from 'idb-keyval';
+import { del as idbDel, get as idbGet, set as idbSet } from 'idb-keyval';
+
+const METADATA_CACHE_LEGACY_KEY = 'stitch_dvr_metadata_cache';
+const METADATA_CACHE_MANIFEST_KEY = 'stitch_dvr_metadata_cache_manifest_v2';
+const METADATA_CACHE_CHUNK_PREFIX = 'stitch_dvr_metadata_cache_chunk_v2:';
+const METADATA_CACHE_CHUNK_SIZE = 1500;
+
+interface MetadataCacheManifest {
+  chunkCount: number;
+  totalEntries: number;
+  updatedAt: number;
+}
 
 export interface PersistedMetadata {
   id?: string;
@@ -194,13 +205,39 @@ const buildChecksumKey = (name?: string, size?: number): string => {
   return `${name.toLowerCase()}-${size}`;
 };
 
+const yieldMetadataFlushToUi = (delayMs: number = 8): Promise<void> =>
+  new Promise((resolve) => {
+    setTimeout(resolve, Math.max(0, delayMs));
+  });
+
 export const loadMetadataCache = async () => {
   if (metadataCacheLoaded) return;
   try {
-    const cached = await idbGet<Record<string, PersistedMetadata>>('stitch_dvr_metadata_cache');
-    if (cached) {
+    let loadedMapSource: Record<string, PersistedMetadata> | null = null;
+    const manifest = await idbGet<MetadataCacheManifest>(METADATA_CACHE_MANIFEST_KEY);
+
+    if (manifest && typeof manifest.chunkCount === 'number' && manifest.chunkCount > 0) {
+      const merged: Record<string, PersistedMetadata> = {};
+      for (let i = 0; i < manifest.chunkCount; i++) {
+        const chunk = await idbGet<Record<string, PersistedMetadata>>(`${METADATA_CACHE_CHUNK_PREFIX}${i}`);
+        if (chunk && typeof chunk === 'object') {
+          Object.assign(merged, chunk);
+        }
+        if (i + 1 < manifest.chunkCount) {
+          await yieldMetadataFlushToUi(0);
+        }
+      }
+      loadedMapSource = merged;
+    } else {
+      const legacy = await idbGet<Record<string, PersistedMetadata>>(METADATA_CACHE_LEGACY_KEY);
+      if (legacy && typeof legacy === 'object') {
+        loadedMapSource = legacy;
+      }
+    }
+
+    if (loadedMapSource) {
       let didPurgeLegacyGps = false;
-      const sanitizedEntries: [string, PersistedMetadata][] = Object.entries(cached).map(([id, meta]) => {
+      const sanitizedEntries: [string, PersistedMetadata][] = Object.entries(loadedMapSource).map(([id, meta]) => {
         if (!meta) return [id, meta];
         const hasValidVersion = meta.gpsExtractionVersion === 2;
         const rawGps: any = meta.gps;
@@ -275,12 +312,22 @@ export const emitPerfSpan = (subsystem: string, detail: string, durationMs?: num
 
 let cacheSaveTimeout: any = null;
 let cacheSaveDirty = false;
+let isMetadataFlushActive = false;
+let pendingFlushAfterActive: { needed: boolean; force: boolean } = { needed: false, force: false };
+
 export const flushMetadataCache = async (force: boolean = false) => {
   if (cacheSaveTimeout) {
     clearTimeout(cacheSaveTimeout);
     cacheSaveTimeout = null;
   }
   if (!cacheSaveDirty) return;
+
+  if (isMetadataFlushActive) {
+    pendingFlushAfterActive.needed = true;
+    if (force) pendingFlushAfterActive.force = true;
+    return;
+  }
+
   if (!force && (ThumbnailPrioritization.isPlaying || ThumbnailPrioritization.isFullscreenPriorityActive || isUiBusy() || isMouseMoving())) {
     const waitMs = (ThumbnailPrioritization.isPlaying || ThumbnailPrioritization.isFullscreenPriorityActive)
       ? 3500
@@ -291,43 +338,117 @@ export const flushMetadataCache = async (force: boolean = false) => {
     }, waitMs);
     return;
   }
+
+  isMetadataFlushActive = true;
   cacheSaveDirty = false;
   const t0 = performance.now();
+  let maxSliceMs = 0;
+
   try {
     const MAX_PERSISTED_CACHE = 35000;
-    const obj: Record<string, PersistedMetadata> = {};
+    const chunks: Record<string, PersistedMetadata>[] = [];
+    let currentChunk: Record<string, PersistedMetadata> = {};
+    let currentChunkCount = 0;
+    let totalCollected = 0;
+    let sliceStart = performance.now();
+
+    const pushToChunk = async (k: string, v: PersistedMetadata) => {
+      currentChunk[k] = v;
+      currentChunkCount++;
+      totalCollected++;
+      if (currentChunkCount >= METADATA_CACHE_CHUNK_SIZE) {
+        chunks.push(currentChunk);
+        currentChunk = {};
+        currentChunkCount = 0;
+        const sliceElapsed = Math.round(performance.now() - sliceStart);
+        if (sliceElapsed > maxSliceMs) maxSliceMs = sliceElapsed;
+        await yieldMetadataFlushToUi(force ? 0 : 4);
+        sliceStart = performance.now();
+      }
+    };
+
     if (memoryMetadataCache.size <= MAX_PERSISTED_CACHE) {
       for (const [k, v] of memoryMetadataCache.entries()) {
-        obj[k] = v;
+        if (!v) continue;
+        await pushToChunk(k, v);
       }
     } else {
       // For very large 100k+ libraries, persist high-value user/GPS entries first to avoid multi-second IDB stalls
-      let count = 0;
+      const seenKeys = new Set<string>();
       for (const [k, v] of memoryMetadataCache.entries()) {
         if (!v) continue;
         if (v.userCalibrated || v.excluded || v.gps || v.timeOffsetHours) {
-          obj[k] = v;
-          count++;
-          if (count >= MAX_PERSISTED_CACHE) break;
+          seenKeys.add(k);
+          await pushToChunk(k, v);
+          if (totalCollected >= MAX_PERSISTED_CACHE) break;
         }
       }
-      if (count < MAX_PERSISTED_CACHE) {
+      if (totalCollected < MAX_PERSISTED_CACHE) {
         for (const [k, v] of memoryMetadataCache.entries()) {
-          if (obj[k] !== undefined || !v) continue;
+          if (!v || seenKeys.has(k)) continue;
           if (v.refined && v.duration && v.duration > 0) {
-            obj[k] = v;
-            count++;
-            if (count >= MAX_PERSISTED_CACHE) break;
+            await pushToChunk(k, v);
+            if (totalCollected >= MAX_PERSISTED_CACHE) break;
           }
         }
       }
     }
-    await idbSet('stitch_dvr_metadata_cache', obj);
+
+    if (currentChunkCount > 0) {
+      chunks.push(currentChunk);
+    }
+
+    const prevManifest = await idbGet<MetadataCacheManifest>(METADATA_CACHE_MANIFEST_KEY);
+    const prevChunkCount = prevManifest?.chunkCount ?? 0;
+
+    for (let i = 0; i < chunks.length; i++) {
+      const writeStart = performance.now();
+      await idbSet(`${METADATA_CACHE_CHUNK_PREFIX}${i}`, chunks[i]);
+      const sliceElapsed = Math.round(performance.now() - writeStart);
+      if (sliceElapsed > maxSliceMs) maxSliceMs = sliceElapsed;
+
+      if (i + 1 < chunks.length) {
+        const busyNow = !force && (ThumbnailPrioritization.isPlaying || ThumbnailPrioritization.isFullscreenPriorityActive || isUiBusy() || isMouseMoving());
+        await yieldMetadataFlushToUi(force ? 2 : busyNow ? 45 : 10);
+      }
+    }
+
+    await idbSet(METADATA_CACHE_MANIFEST_KEY, {
+      chunkCount: chunks.length,
+      totalEntries: totalCollected,
+      updatedAt: Date.now(),
+    } satisfies MetadataCacheManifest);
+
+    if (prevChunkCount > chunks.length) {
+      for (let i = chunks.length; i < prevChunkCount; i++) {
+        await idbDel(`${METADATA_CACHE_CHUNK_PREFIX}${i}`).catch(() => {});
+      }
+    }
+    // Remove legacy monolith key after sharded write succeeds so IndexedDB doesn't hold duplicate 35k copies
+    await idbDel(METADATA_CACHE_LEGACY_KEY).catch(() => {});
+
     const dt = Math.round(performance.now() - t0);
     if (dt >= 8) {
-      emitPerfSpan("CACHE", `flushMetadataCache (${memoryMetadataCache.size} items)`, dt);
+      emitPerfSpan(
+        "CACHE",
+        `flushMetadataCache (${totalCollected}/${memoryMetadataCache.size} items in ${chunks.length} chunks, max slice ${maxSliceMs}ms)`,
+        dt,
+      );
     }
-  } catch (e) {}
+  } catch (e) {
+  } finally {
+    isMetadataFlushActive = false;
+    if (pendingFlushAfterActive.needed || cacheSaveDirty) {
+      const shouldForce = pendingFlushAfterActive.force;
+      pendingFlushAfterActive = { needed: false, force: false };
+      cacheSaveDirty = true;
+      if (shouldForce) {
+        void flushMetadataCache(true);
+      } else {
+        saveMetadataCache(false);
+      }
+    }
+  }
 };
 
 export const saveMetadataCache = (immediate: boolean = false) => {

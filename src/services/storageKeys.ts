@@ -24,7 +24,7 @@ export function classifyDbKey(key: string): DbBucketId {
   if (key.startsWith(GPS_PREFIX)) return "idb_gps_cache";
   if (key.startsWith(ALBUM_MEDIA_PREFIX)) return "idb_album_media";
   if (key.startsWith(ALBUM_THUMB_PREFIX)) return "idb_album_thumbs";
-  if (key === "stitch_dvr_metadata_cache") return "idb_metadata";
+  if (key.startsWith("stitch_dvr_metadata_cache")) return "idb_metadata";
   if (key === "stitch_diag_rolling_files_v1") return "idb_diag_logs";
   if (key === "stitch_manual_gps_overrides_idb_v1") return "idb_manual_gps";
   if (key.startsWith("stitch_dvr_remix")) return "idb_remix";
