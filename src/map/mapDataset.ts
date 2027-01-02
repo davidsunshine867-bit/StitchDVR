@@ -45,6 +45,10 @@ import {
   type PlottedMediaPoint,
   getNormalizedCityKey,
 } from "./mapTypes";
+import {
+  BERMUDA_TRIANGLE_GEO,
+  placeUnassignedInBermudaTriangle,
+} from "./bermudaTriangle";
 import { ensureOfflineCitiesLoaded } from "./offlineMapData";
 import { type SlicePace, type TimeSlicer, createTimeSlicer, sortInSlices } from "./timeSlicer";
 
@@ -375,6 +379,7 @@ const finishDataset = async (
   gpsScan: BuiltMapDataset["gpsScan"],
   slicer: TimeSlicer,
   isAborted: () => boolean,
+  unassignedPoints: PlottedMediaPoint[] = [],
 ): Promise<FinishedDataset | null> => {
   const counts = new Map<string, { count: number; isOcean: boolean }>();
   const pointIndexById = new Map<string, number>();
@@ -422,6 +427,7 @@ const finishDataset = async (
   const dataset: BuiltMapDataset = {
     poolCount,
     allPoints: points,
+    unassignedPoints,
     realCount: points.length - calcCount,
     calcCount,
     missingCount: Math.max(0, poolCount - points.length),
@@ -507,10 +513,46 @@ const buildDataset = async (
     }
   }
 
+  const locatedIds = new Set<string>();
+  for (let i = 0; i < points.length; i++) locatedIds.add(points[i].video.id);
+  const rawUnassigned: PlottedMediaPoint[] = [];
+  for (let i = 0; i < total; i++) {
+    const entry = entries[i];
+    if (!locatedIds.has(entry.video.id)) {
+      rawUnassigned.push(
+        createPoint(entry, {
+          coords: { lat: 25.0, lng: -71.0 },
+          isCalculated: false,
+          geo: BERMUDA_TRIANGLE_GEO,
+          locationLabel: "Bermuda Triangle (Unassigned)",
+        }),
+      );
+    }
+    if ((i & 127) === 127) {
+      await slicer.tick();
+      if (isAborted()) return null;
+    }
+  }
+  const unassignedPoints = placeUnassignedInBermudaTriangle(rawUnassigned);
+
   report({ stageIndex: 3, stageLabel: "Grouping pins...", percent: 80, total: points.length, realFound, calcFound: points.length - realFound }, true);
   const sorted = await sortInSlices(points, (a, b) => a.timestampMs - b.timestampMs, slicer, isAborted);
   if (!sorted) return null;
-  return finishDataset(sorted, total, { total: total || getLibraryTotal(s.albums), checked }, slicer, isAborted);
+  const sortedUnassigned = await sortInSlices(
+    unassignedPoints,
+    (a, b) => a.timestampMs - b.timestampMs,
+    slicer,
+    isAborted,
+  );
+  if (!sortedUnassigned) return null;
+  return finishDataset(
+    sorted,
+    total,
+    { total: total || getLibraryTotal(s.albums), checked },
+    slicer,
+    isAborted,
+    sortedUnassigned,
+  );
 };
 
 const publish = ({ dataset, forWorker }: FinishedDataset, forRun: BuildRun): void => {
@@ -595,8 +637,8 @@ const execute = async (requested: MapDataSources, current: BuildRun): Promise<vo
     // The album lists are not there yet: keep what is shown, and try again when the map is opened next
     if (isIncomplete && data) return;
     if (data && data.fingerprint === dataset.fingerprint) {
-      const { poolCount, missingCount, gpsScan } = dataset;
-      data = { ...data, poolCount, missingCount, gpsScan };
+      const { poolCount, missingCount, gpsScan, unassignedPoints } = dataset;
+      data = { ...data, poolCount, missingCount, gpsScan, unassignedPoints };
       markUpToDate(current);
     } else {
       if (data) await waitForCalmMoment(isAborted);
@@ -659,6 +701,64 @@ export const invalidateMapData = (albumId?: string): void => {
   revision += 1;
   if (albumId) loadedAlbums.delete(albumId);
   if (isMapOpen && sources) requestMapData(sources);
+};
+
+let unassignedLoadPromise: Promise<PlottedMediaPoint[]> | null = null;
+
+/**
+ * Loads unassigned media placed in the Bermuda Triangle on demand when the user opened from a
+ * cached snapshot and clicked Unassigned before a full background dataset build finished.
+ */
+export const ensureUnassignedPointsLoaded = async (): Promise<PlottedMediaPoint[]> => {
+  if (!data) return [];
+  if (data.unassignedPoints.length > 0 || data.missingCount === 0) return data.unassignedPoints;
+  if (!sources) return [];
+  if (unassignedLoadPromise) return unassignedLoadPromise;
+
+  const snapSources = sources;
+  const targetVersion = data.datasetVersion;
+  unassignedLoadPromise = (async () => {
+    const slicer = createTimeSlicer(() => ({ workMs: 12, restMs: 0 }), () => !data || data.datasetVersion !== targetVersion);
+    const entries = await collectMedia(
+      snapSources,
+      slicer,
+      () => !data || data.datasetVersion !== targetVersion,
+    );
+    if (!entries || !data || data.datasetVersion !== targetVersion) return data?.unassignedPoints ?? [];
+    const located = data.pointIndexById;
+    const rawUnassigned: PlottedMediaPoint[] = [];
+    for (let i = 0; i < entries.length; i++) {
+      const entry = entries[i];
+      if (!located.has(entry.video.id)) {
+        rawUnassigned.push(
+          createPoint(entry, {
+            coords: { lat: 25.0, lng: -71.0 },
+            isCalculated: false,
+            geo: BERMUDA_TRIANGLE_GEO,
+            locationLabel: "Bermuda Triangle (Unassigned)",
+          }),
+        );
+      }
+      if ((i & 127) === 127) {
+        await slicer.tick();
+        if (!data || data.datasetVersion !== targetVersion) return data?.unassignedPoints ?? [];
+      }
+    }
+    const placed = placeUnassignedInBermudaTriangle(rawUnassigned);
+    const sorted = await sortInSlices(
+      placed,
+      (a, b) => a.timestampMs - b.timestampMs,
+      slicer,
+      () => !data || data.datasetVersion !== targetVersion,
+    );
+    if (!sorted || !data || data.datasetVersion !== targetVersion) return data?.unassignedPoints ?? [];
+    data = { ...data, unassignedPoints: sorted };
+    notify();
+    return sorted;
+  })().finally(() => {
+    unassignedLoadPromise = null;
+  });
+  return unassignedLoadPromise;
 };
 
 /** Puts locations on the map that the GPS scan found since the last build. */

@@ -8,6 +8,7 @@ import {
   Download,
   ExternalLink,
   Flag,
+  Keyboard,
   LayoutGrid,
   Library,
   List,
@@ -101,6 +102,8 @@ const getPanelIcon = (id: DockablePanelId) => {
       return Wand2;
     case "settings":
       return Settings;
+    case "hotkeys":
+      return Keyboard;
   }
 };
 

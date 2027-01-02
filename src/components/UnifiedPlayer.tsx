@@ -16617,18 +16617,20 @@ function UnifiedPlayerCore({
             ? "Mouse wheel: Zoom"
             : `Mouse wheel: Scrub (${formatSpeedMs(scrubSpeedMs)} per click)`,
           "info",
+          { showHotkeyHintsButton: true },
         );
         return;
       }
       case "wheelZoom":
         setWheelActionOverride("zoom");
-        showAppToast("Mouse wheel: Zoom", "info");
+        showAppToast("Mouse wheel: Zoom", "info", { showHotkeyHintsButton: true });
         return;
       case "wheelScrub":
         setWheelActionOverride("scrub");
         showAppToast(
           `Mouse wheel: Scrub (${formatSpeedMs(scrubSpeedMs)} per click)`,
           "info",
+          { showHotkeyHintsButton: true },
         );
         return;
     }

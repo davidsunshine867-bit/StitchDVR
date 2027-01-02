@@ -19,6 +19,7 @@ fn popup_title(panel_id: &str) -> String {
     "bookmarks" => "Bookmarks",
     "remix" => "Remix",
     "settings" => "Settings",
+    "hotkeys" => "Hot Keys",
     "caption-style" => "Subtitle Style",
     "audio-eq" => "Sound and EQ",
     _ => "Window",

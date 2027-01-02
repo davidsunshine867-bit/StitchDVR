@@ -6,6 +6,8 @@ export interface PlottedMediaPoint {
   video: VideoFile;
   coords: GpsCoordinates;
   isCalculated: boolean;
+  /** True when the item has neither real nor calculated GPS and is placed in the Bermuda Triangle. */
+  isUnassigned?: boolean;
   isPhotoItem: boolean;
   geo: ReverseGeocodeResult;
   locationLabel: string;
@@ -20,6 +22,8 @@ export interface PlottedMediaPoint {
 export interface BuiltMapDataset {
   poolCount: number;
   allPoints: PlottedMediaPoint[];
+  /** Media with no real or calculated GPS, grouped by folder in the Bermuda Triangle. */
+  unassignedPoints: PlottedMediaPoint[];
   realCount: number;
   calcCount: number;
   missingCount: number;
@@ -38,6 +42,7 @@ export interface BuiltMapDataset {
 export const EMPTY_BUILT_MAP_DATASET: BuiltMapDataset = {
   poolCount: 0,
   allPoints: [],
+  unassignedPoints: [],
   realCount: 0,
   calcCount: 0,
   missingCount: 0,

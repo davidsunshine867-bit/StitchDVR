@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
-import { AlertTriangle, CheckCircle2, Info, X, XCircle } from "lucide-react";
+import { AlertTriangle, CheckCircle2, HelpCircle, Info, X, XCircle } from "lucide-react";
 import { useIsWindowFullscreen } from "../fullscreenState";
+import { requestOpenHotkeyHints } from "../hotkeys";
 import { APP_TOAST_EVENT, AppToastItem } from "../toastUtils";
 
 const isError = (toast: AppToastItem) => toast.variant === "error" || toast.variant === "warning";
@@ -103,16 +104,32 @@ export const GlobalToast: React.FC = () => {
                 {toast.message}
               </div>
             </div>
-            <button
-              type="button"
-              onClick={() =>
-                setToasts((prev) => prev.filter((item) => item.id !== toast.id))
-              }
-              className="text-zinc-500 hover:text-white p-0.5 rounded transition-colors cursor-pointer shrink-0"
-              aria-label="Dismiss notification"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
+            <div className="flex items-center gap-0.5 shrink-0">
+              {toast.showHotkeyHintsButton && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    requestOpenHotkeyHints("player", window);
+                    setToasts((prev) => prev.filter((item) => item.id !== toast.id));
+                  }}
+                  className="text-sky-400 hover:text-sky-200 hover:bg-sky-500/15 p-0.5 rounded transition-colors cursor-pointer shrink-0"
+                  title="Show all hot keys (unhide & unsnooze hints card)"
+                  aria-label="Show hot keys hints card"
+                >
+                  <HelpCircle className="w-3.5 h-3.5" />
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() =>
+                  setToasts((prev) => prev.filter((item) => item.id !== toast.id))
+                }
+                className="text-zinc-500 hover:text-white p-0.5 rounded transition-colors cursor-pointer shrink-0"
+                aria-label="Dismiss notification"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
           </div>
         );
       })}

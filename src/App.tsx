@@ -15130,7 +15130,12 @@ export default function App() {
         />
       )}
 
-      <HotkeyHints />
+      <HotkeyHints
+        popup={popups.hotkeys ?? null}
+        onPopOut={() => void handleUndockPanel("hotkeys", { skipMainSwitch: true })}
+        onRedock={() => void handleRedockPanel("hotkeys", false)}
+        onFocusPopup={() => void handleFocusPanel("hotkeys")}
+      />
 
       {(["sessions", "favorites", "flags", "bookmarks"] as const).map((id) => {
         const popup = popups[id];

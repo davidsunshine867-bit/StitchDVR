@@ -10,7 +10,8 @@ export type DockablePanelId =
   | "flags"
   | "bookmarks"
   | "remix"
-  | "settings";
+  | "settings"
+  | "hotkeys";
 
 /** Windows that are not one of the app's screens, so they are not part of saved layouts. */
 export type ToolWindowId = "caption-style" | "audio-eq";
@@ -160,6 +161,17 @@ export const DOCKABLE_PANELS: DockablePanelMeta[] = [
     accentClass: "text-slate-300 border-slate-500/40 bg-slate-500/15",
     defaultWidth: 960,
     defaultHeight: 720,
+    group: "tools",
+  },
+  {
+    id: "hotkeys",
+    label: "Hot Keys",
+    shortLabel: "Hot Keys",
+    description: "Keyboard shortcut reference card for player, map & app controls",
+    accentHex: "#38bdf8",
+    accentClass: "text-sky-400 border-sky-500/40 bg-sky-500/15",
+    defaultWidth: 780,
+    defaultHeight: 580,
     group: "tools",
   },
 ];

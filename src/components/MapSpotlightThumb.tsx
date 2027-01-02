@@ -21,6 +21,7 @@ interface MapSpotlightThumbProps {
   mapWidth: number;
   mapHeight: number;
   onPlay: () => void;
+  onContextMenu?: (e: React.MouseEvent) => void;
 }
 
 /** The large, highlighted picture of the item that "Open in Map" went to, above everything on the map. */
@@ -32,6 +33,7 @@ export const MapSpotlightThumb: React.FC<MapSpotlightThumbProps> = ({
   mapWidth,
   mapHeight,
   onPlay,
+  onContextMenu,
 }) => {
   const [url, setUrl] = useState<string | null>(null);
   useEffect(() => {
@@ -59,6 +61,12 @@ export const MapSpotlightThumb: React.FC<MapSpotlightThumbProps> = ({
         onClick={(e) => {
           e.stopPropagation();
           onPlay();
+        }}
+        onContextMenu={(e) => {
+          if (!onContextMenu) return;
+          e.preventDefault();
+          e.stopPropagation();
+          onContextMenu(e);
         }}
         className="group absolute pointer-events-auto rounded-xl overflow-hidden bg-zinc-950 border-4 border-yellow-300 cursor-pointer"
         style={{

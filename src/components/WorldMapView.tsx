@@ -247,6 +247,7 @@ import { MapBuildingOverlay } from "./MapBuildingOverlay";
 import { useAppVersion } from "../config/version";
 import { MapInfoCard, OpenInAlbumButton } from "./MapFloating";
 import {
+  ensureUnassignedPointsLoaded,
   hasMapData,
   invalidateMapData,
   prepareMapData,
@@ -257,6 +258,10 @@ import {
   useMapDataset,
   useMapRefreshPercent,
 } from "../map/mapDataset";
+import {
+  BERMUDA_TRIANGLE_BOUNDS_POINTS,
+  getFolderDisplayName,
+} from "../map/bermudaTriangle";
 import { isSameMapFile } from "../map/mapMediaPool";
 import { type PlottedMediaPoint, getNormalizedCityKey } from "../map/mapTypes";
 import { MapSpotlightThumb, getSpotlightThumbSize } from "./MapSpotlightThumb";
@@ -1190,6 +1195,8 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
     altInput: string;
   } | null>(null);
   const lastHandledPickSeqRef = useRef<number>(0);
+  const [showUnassignedMode, setShowUnassignedMode] = useState(false);
+  const [isLoadingUnassigned, setIsLoadingUnassigned] = useState(false);
 
   // Embedded Map Player state + Config Sync state
   const [mapPlayerSession, setMapPlayerSession] = useState<MapPlayerSessionState | null>(null);
@@ -1855,6 +1862,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
   const {
     poolCount: activePoolCount,
     allPoints,
+    unassignedPoints: allUnassignedPoints,
     realCount: allRealCount,
     calcCount: allCalcCount,
     missingCount,
@@ -1875,6 +1883,17 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
       return false;
     });
   }, [allPoints, selectedAlbumIds, localAlbums.length]);
+
+  const albumScopedUnassignedPoints = useMemo(() => {
+    if (selectedAlbumIds === null || localAlbums.length === 0) return allUnassignedPoints;
+    if (selectedAlbumIds.size === 0) return [];
+    return allUnassignedPoints.filter((pt) => {
+      for (let k = 0; k < pt.albumIds.length; k++) {
+        if (selectedAlbumIds.has(pt.albumIds[k])) return true;
+      }
+      return false;
+    });
+  }, [allUnassignedPoints, selectedAlbumIds, localAlbums.length]);
 
   const realCount = useMemo(() => {
     if (selectedAlbumIds === null || localAlbums.length === 0) return allRealCount;
@@ -1934,25 +1953,28 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
 
   // Powerful Windows Explorer + folder + file + Age + City + Polygon search filtering
   const filteredPoints = useMemo(() => {
+    const basePoints = showUnassignedMode ? albumScopedUnassignedPoints : albumScopedPoints;
     const q = searchQuery.trim();
     const qLow = q.toLowerCase();
-    const usePolygon = isPolygonClosed && polygonPts.length >= 3;
+    const usePolygon = !showUnassignedMode && isPolygonClosed && polygonPts.length >= 3;
     const isUnfiltered =
       !q &&
       !usePolygon &&
-      sourceFilter === "all" &&
+      (showUnassignedMode || sourceFilter === "all") &&
       mediaFilter === "all" &&
-      selectedCityNames === null &&
+      (showUnassignedMode || selectedCityNames === null) &&
       !(isAgeSearchActive && ageSubjects.length > 0) &&
       !compiledAdvFilter.active;
-    if (isUnfiltered) return albumScopedPoints;
-    return albumScopedPoints.filter((pt) => {
-      if (sourceFilter === "real" && pt.isCalculated) return false;
-      if (sourceFilter === "calculated" && !pt.isCalculated) return false;
+    if (isUnfiltered) return basePoints;
+    return basePoints.filter((pt) => {
+      if (!showUnassignedMode) {
+        if (sourceFilter === "real" && pt.isCalculated) return false;
+        if (sourceFilter === "calculated" && !pt.isCalculated) return false;
+      }
       if (mediaFilter === "video" && pt.isPhotoItem) return false;
       if (mediaFilter === "photo" && !pt.isPhotoItem) return false;
 
-      if (selectedCityNames !== null) {
+      if (!showUnassignedMode && selectedCityNames !== null) {
         if (!selectedCityNames.has(getNormalizedCityKey(pt))) return false;
       }
 
@@ -1991,7 +2013,9 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
       return true;
     });
   }, [
+    showUnassignedMode,
     albumScopedPoints,
+    albumScopedUnassignedPoints,
     sourceFilter,
     mediaFilter,
     searchQuery,
@@ -2206,6 +2230,56 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
   ]);
 
   useEffect(() => {
+    if (showUnassignedMode) {
+      if (filteredPoints.length === 0) {
+        setClusters([]);
+        setCanvasClusters([]);
+        setMapWorkBusy(false);
+        return;
+      }
+      const folderGroups = new Map<string, MarkerClusterGroup>();
+      for (let i = 0; i < filteredPoints.length; i++) {
+        const pt = filteredPoints[i];
+        const folderKey =
+          (pt.folderPath || "").replace(/\\/g, "/").replace(/\/+$/, "").trim().toLowerCase() ||
+          "__root__";
+        const key = `unassigned:${folderKey}`;
+        let grp = folderGroups.get(key);
+        if (!grp) {
+          grp = {
+            key,
+            coords: pt.coords,
+            items: [],
+            totalCount: 0,
+            hasReal: false,
+            hasCalculated: false,
+          };
+          folderGroups.set(key, grp);
+        }
+        grp.items.push(pt);
+        grp.totalCount = (grp.totalCount ?? 0) + 1;
+      }
+      const nextClusters = Array.from(folderGroups.values());
+      const nextCanvas: OfflineMapPinCluster[] = nextClusters.map((c) => {
+        const first = c.items[0];
+        const folderName = getFolderDisplayName(first?.folderPath || "");
+        return {
+          key: c.key,
+          coords: c.coords,
+          itemCount: c.items.length,
+          hasReal: false,
+          hasCalculated: false,
+          isUnassigned: true,
+          isOcean: true,
+          primaryLabel: folderName,
+          primarySubLabel: `${c.items.length.toLocaleString()} unassigned · Bermuda Triangle`,
+        };
+      });
+      setClusters(nextClusters);
+      setCanvasClusters(nextCanvas);
+      setMapWorkBusy(false);
+      return;
+    }
     if (uploadedDatasetVersion === 0) return;
     if (allPoints.length === 0 || filteredPoints.length === 0) {
       rememberDrawnClusters("", [], []);
@@ -2348,6 +2422,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
       setMapWorkBusy(false);
     };
   }, [
+    showUnassignedMode,
     uploadedDatasetVersion,
     allPoints,
     filteredPoints,
@@ -2882,6 +2957,11 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
   const filteredPointsRef = useRef(filteredPoints);
   filteredPointsRef.current = filteredPoints;
   const fitAllPoints = useCallback(() => {
+    if (showUnassignedMode) {
+      fitSeqRef.current += 1;
+      setFitTarget({ points: BERMUDA_TRIANGLE_BOUNDS_POINTS, seq: fitSeqRef.current });
+      return;
+    }
     if (clusters.length === 0) return;
     fitSeqRef.current += 1;
     // Zoomed in, the clusters only cover the area in view.
@@ -2890,7 +2970,39 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
       points: (all.length > 0 ? all : clusters).map((c) => c.coords),
       seq: fitSeqRef.current,
     });
-  }, [clusters]);
+  }, [clusters, showUnassignedMode]);
+
+  const handleToggleUnassignedMode = useCallback(() => {
+    if (showUnassignedMode) {
+      setShowUnassignedMode(false);
+      setSelectedClusterKey(null);
+      setFanoutState(null);
+      if (albumScopedPoints.length > 0) {
+        fitSeqRef.current += 1;
+        setFitTarget({
+          points: albumScopedPoints.map((p) => p.coords),
+          seq: fitSeqRef.current,
+        });
+      }
+      return;
+    }
+    setSelectedClusterKey(null);
+    setSpotlight(null);
+    setFanoutState(null);
+    setSelectedCityNames(null);
+    setPolygonPts([]);
+    setIsPolygonClosed(false);
+    setIs3DGlobe(false);
+    setShowUnassignedMode(true);
+    fitSeqRef.current += 1;
+    setFitTarget({ points: BERMUDA_TRIANGLE_BOUNDS_POINTS, seq: fitSeqRef.current });
+    if (allUnassignedPoints.length === 0 && missingCount > 0) {
+      setIsLoadingUnassigned(true);
+      void ensureUnassignedPointsLoaded().finally(() => {
+        setIsLoadingUnassigned(false);
+      });
+    }
+  }, [showUnassignedMode, albumScopedPoints, allUnassignedPoints.length, missingCount]);
 
   // Auto-zoom to city match when user presses Enter or types an unambiguous city (e.g. "Vancouver BC", "Paris")
   const handleJumpToCity = useCallback(
@@ -3083,6 +3195,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
     setSelectedCityNames(null);
     setPolygonPts([]);
     setIsPolygonClosed(false);
+    setShowUnassignedMode(false);
     updateAdvancedFilter({ ...DEFAULT_MAP_ADVANCED_FILTER });
     if (ageSearchConfig.enabled) {
       const next = { ...ageSearchConfig, enabled: false };
@@ -3095,6 +3208,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
   const showInSpotlight = useCallback(
     (point: PlottedMediaPoint) => {
       autoFittedOnceRef.current = true;
+      if (showUnassignedMode) setShowUnassignedMode(false);
       let shown = filteredPointsRef.current;
       if (allPoints.includes(point) && !shown.includes(point)) {
         clearAllMapFilters();
@@ -4078,7 +4192,16 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                   : "Calculated Off"}
               </span>
               <span aria-hidden="true">·</span>
-              <span className="text-zinc-500">{missingCount.toLocaleString()} Unlocated</span>
+              <button
+                type="button"
+                onClick={handleToggleUnassignedMode}
+                className={`cursor-pointer hover:underline transition-colors ${
+                  showUnassignedMode ? "text-purple-300 font-semibold" : "text-zinc-500 hover:text-purple-300"
+                }`}
+                title="View unassigned media grouped by folder in the Bermuda Triangle"
+              >
+                {missingCount.toLocaleString()} Unlocated
+              </button>
               <span aria-hidden="true">·</span>
               <span
                 className="font-semibold text-emerald-400"
@@ -4123,9 +4246,12 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
               <button
                 key={opt.id}
                 type="button"
-                onClick={() => setSourceFilter(opt.id)}
+                onClick={() => {
+                  setShowUnassignedMode(false);
+                  setSourceFilter(opt.id);
+                }}
                 className={`px-2 py-1 rounded-md cursor-pointer transition-colors ${
-                  sourceFilter === opt.id
+                  !showUnassignedMode && sourceFilter === opt.id
                     ? opt.id === "calculated"
                       ? "bg-amber-600/30 text-amber-200"
                       : opt.id === "real"
@@ -4497,6 +4623,29 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
           >
             <Crosshair className="w-3.5 h-3.5 text-sky-400" />
             <span className="hidden sm:inline">Pick Pin</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleToggleUnassignedMode}
+            className={`flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-medium cursor-pointer transition-colors border ${
+              showUnassignedMode
+                ? "bg-purple-600/35 border-purple-400/80 text-purple-100 shadow-[0_0_12px_rgba(168,85,247,0.35)]"
+                : "bg-zinc-800 hover:bg-zinc-700 border-transparent text-zinc-200"
+            }`}
+            title={
+              showUnassignedMode
+                ? "Showing unassigned media grouped by folder around the Bermuda Triangle. Click to return to located pins."
+                : `Zoom to ${missingCount.toLocaleString()} unassigned photos & videos grouped by folder around the Bermuda Triangle`
+            }
+          >
+            <Compass className={`w-3.5 h-3.5 text-purple-400 ${isLoadingUnassigned ? "animate-spin" : ""}`} />
+            <span className="hidden sm:inline">Unassigned</span>
+            {missingCount > 0 && (
+              <span className="text-[9.5px] font-mono text-purple-200/90 tabular-nums">
+                {missingCount.toLocaleString()}
+              </span>
+            )}
           </button>
 
           {onOpenCalculatedGpsSettings && (
@@ -5417,8 +5566,20 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                             {selectedPoint.video.name}
                           </div>
                           <div className="text-[10px] font-mono text-zinc-400 flex flex-wrap items-center gap-1.5 mt-0.5">
-                            <span className={selectedPoint.isCalculated ? "text-amber-400" : "text-emerald-400"}>
-                              {selectedPoint.isCalculated ? "Calc GPS" : "Real GPS"}
+                            <span
+                              className={
+                                selectedPoint.isUnassigned
+                                  ? "text-purple-400"
+                                  : selectedPoint.isCalculated
+                                    ? "text-amber-400"
+                                    : "text-emerald-400"
+                              }
+                            >
+                              {selectedPoint.isUnassigned
+                                ? "Unassigned GPS"
+                                : selectedPoint.isCalculated
+                                  ? "Calc GPS"
+                                  : "Real GPS"}
                             </span>
                             {selectedPoint.timestampMs > 0 && (
                               <>
@@ -5626,6 +5787,7 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                     mapWidth={mapWidth}
                     mapHeight={mapHeight}
                     onPlay={playFromHere}
+                    onContextMenu={(e) => handleOpenPointContextMenu(e, selectedPoint)}
                   />
                 )}
                 <MapInfoCard
@@ -5643,10 +5805,18 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                       <div className="text-[10px] font-mono text-zinc-400 mt-0.5 flex items-center gap-1.5">
                         <span
                           className={
-                            selectedPoint.isCalculated ? "text-amber-400" : "text-emerald-400"
+                            selectedPoint.isUnassigned
+                              ? "text-purple-400"
+                              : selectedPoint.isCalculated
+                                ? "text-amber-400"
+                                : "text-emerald-400"
                           }
                         >
-                          {selectedPoint.isCalculated ? "Calculated GPS" : "Real GPS"}
+                          {selectedPoint.isUnassigned
+                            ? "Unassigned GPS"
+                            : selectedPoint.isCalculated
+                              ? "Calculated GPS"
+                              : "Real GPS"}
                         </span>
                         {selectedPoint.timestampMs > 0 && (
                           <>
@@ -5824,11 +5994,19 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                           selectedCluster.items.map((it) => it.video),
                         )
                       }
-                      className="inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded-md bg-sky-950/80 hover:bg-sky-900 border border-sky-600/60 text-sky-200 text-[11px] font-medium cursor-pointer"
-                      title="Pick / Move GPS Pin"
+                      className={`inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded-md border text-[11px] font-medium cursor-pointer ${
+                        selectedPoint.isUnassigned
+                          ? "bg-purple-950/80 hover:bg-purple-900 border-purple-500/70 text-purple-200"
+                          : "bg-sky-950/80 hover:bg-sky-900 border-sky-600/60 text-sky-200"
+                      }`}
+                      title={
+                        selectedPoint.isUnassigned
+                          ? "Assign a GPS pin (other items in the same folder can use it via GPS Rules)"
+                          : "Pick / Move GPS Pin"
+                      }
                     >
                       <Crosshair className="w-3 h-3" />
-                      <span>Move Pin</span>
+                      <span>{selectedPoint.isUnassigned ? "Assign Pin" : "Move Pin"}</span>
                     </button>
                     {gmUrl && (
                       <a

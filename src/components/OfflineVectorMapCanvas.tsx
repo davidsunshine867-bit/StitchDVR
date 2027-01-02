@@ -10,6 +10,7 @@ import {
   subscribeOfflineMapBundle,
 } from "../map/offlineMapData";
 import { GpsCoordinates } from "../gpsUtils";
+import { BERMUDA_TRIANGLE_VERTICES } from "../map/bermudaTriangle";
 import { getDecodedMapImage } from "./mapThumbnailHelper";
 import {
   getMapThumbScale,
@@ -31,6 +32,7 @@ export interface OfflineMapPinCluster {
   itemCount: number;
   hasReal: boolean;
   hasCalculated: boolean;
+  isUnassigned?: boolean;
   isOcean: boolean;
   primaryLabel: string;
   primarySubLabel: string;
@@ -392,37 +394,98 @@ const THEMES: Record<OfflineMapTheme, ThemePalette> = {
 };
 
 // Bounded LRU cache for optional online Esri World Imagery satellite tiles (Real World theme)
-const MAX_SAT_TILES = 160;
-const satTileCache = new Map<string, { img: HTMLImageElement; status: "loading" | "ok" | "err" }>();
+const MAX_SAT_TILES = 480;
+const MAX_VISIBLE_SAT_TILES = 128;
+const SAT_TILE_RETRY_MS = 15_000;
+interface SatTileRecord {
+  img: HTMLImageElement;
+  status: "loading" | "ok" | "err";
+  errAt?: number;
+  waiters: Array<() => void>;
+}
+// Pinned world base levels (z=0: 1 tile, z=1: 4 tiles) so scaled real imagery never gets evicted
+const satTileBaseCache = new Map<string, SatTileRecord>();
+const satTileCache = new Map<string, SatTileRecord>();
+
+function getSatTileRecord(z: number, wx: number, y: number, touchLru: boolean): SatTileRecord | undefined {
+  const key = `${z}/${y}/${wx}`;
+  const base = satTileBaseCache.get(key);
+  if (base) return base;
+  const existing = satTileCache.get(key);
+  if (existing && touchLru) {
+    satTileCache.delete(key);
+    satTileCache.set(key, existing);
+  }
+  return existing;
+}
+
+function getCachedSatelliteTile(z: number, x: number, y: number): HTMLImageElement | null {
+  const maxIdx = Math.pow(2, z);
+  if (y < 0 || y >= maxIdx) return null;
+  const wx = ((x % maxIdx) + maxIdx) % maxIdx;
+  const rec = getSatTileRecord(z, wx, y, true);
+  if (rec && rec.status === "ok" && rec.img.complete && rec.img.naturalWidth > 0) {
+    return rec.img;
+  }
+  return null;
+}
+
 function getSatelliteTile(z: number, x: number, y: number, onLoaded: () => void): HTMLImageElement | null {
   const maxIdx = Math.pow(2, z);
   if (y < 0 || y >= maxIdx) return null;
   const wx = ((x % maxIdx) + maxIdx) % maxIdx;
   const key = `${z}/${y}/${wx}`;
-  const existing = satTileCache.get(key);
+  const existing = getSatTileRecord(z, wx, y, true);
   if (existing) {
-    satTileCache.delete(key);
-    satTileCache.set(key, existing);
-    return existing.status === "ok" ? existing.img : null;
+    if (existing.status === "ok" && existing.img.complete && existing.img.naturalWidth > 0) {
+      return existing.img;
+    }
+    if (existing.status === "loading") {
+      if (existing.waiters.length < 8 && !existing.waiters.includes(onLoaded)) {
+        existing.waiters.push(onLoaded);
+      }
+      return null;
+    }
+    if (existing.status === "err" && Date.now() - (existing.errAt ?? 0) < SAT_TILE_RETRY_MS) {
+      return null;
+    }
   }
   const img = new Image();
   img.crossOrigin = "anonymous";
   img.decoding = "async";
-  const rec: { img: HTMLImageElement; status: "loading" | "ok" | "err" } = { img, status: "loading" };
-  satTileCache.set(key, rec);
-  if (satTileCache.size > MAX_SAT_TILES) {
-    const oldest = satTileCache.keys().next().value;
-    if (oldest !== undefined) satTileCache.delete(oldest);
+  const rec: SatTileRecord = { img, status: "loading", waiters: [onLoaded] };
+  if (z <= 1) {
+    satTileBaseCache.set(key, rec);
+  } else {
+    satTileCache.set(key, rec);
+    if (satTileCache.size > MAX_SAT_TILES) {
+      const oldest = satTileCache.keys().next().value;
+      if (oldest !== undefined) satTileCache.delete(oldest);
+    }
   }
   img.onload = () => {
-    rec.status = "ok";
-    onLoaded();
+    rec.status = img.naturalWidth > 0 ? "ok" : "err";
+    if (rec.status === "err") rec.errAt = Date.now();
+    const waiters = rec.waiters;
+    rec.waiters = [];
+    for (let i = 0; i < waiters.length; i++) waiters[i]();
   };
   img.onerror = () => {
     rec.status = "err";
+    rec.errAt = Date.now();
+    rec.waiters = [];
   };
   img.src = `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${z}/${y}/${wx}`;
   return null;
+}
+
+function ensureSatelliteBaseTiles(onLoaded: () => void): void {
+  getSatelliteTile(0, 0, 0, onLoaded);
+  for (let y = 0; y < 2; y++) {
+    for (let x = 0; x < 2; x++) {
+      getSatelliteTile(1, x, y, onLoaded);
+    }
+  }
 }
 
 function getRealWorldBiomeColor(minLat: number, maxLat: number, minLng: number, maxLng: number, subtype: number): string {
@@ -545,6 +608,7 @@ interface ScreenCluster {
   itemCount: number;
   hasReal: boolean;
   hasCalculated: boolean;
+  isUnassigned?: boolean;
   isOcean: boolean;
   primaryLabel: string;
   primarySubLabel: string;
@@ -1076,26 +1140,93 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
     // 1b. Optional Real World satellite tile layer (automatically falls back to offline biomes when offline!)
     let drewAnySatTile = false;
     if (theme === "real") {
-      const tz = Math.max(1, Math.min(18, Math.round(cam.zoom)));
+      const onSatLoaded = () => scheduleDrawRef.current();
+      ensureSatelliteBaseTiles(onSatLoaded);
+
+      // Pick the best tile zoom for the viewport and step down if the screen is very wide (e.g. ultrawide/4K)
+      // so we always render scaled real-world imagery instead of dropping out to green/blue fallback.
+      let tz = Math.max(0, Math.min(18, Math.floor(cam.zoom + 0.25)));
+      while (tz > 0) {
+        const n = Math.pow(2, tz);
+        const sx0 = Math.floor(viewLeftMx * n);
+        const sx1 = Math.floor(viewRightMx * n);
+        const sy0 = Math.max(0, Math.floor(viewTopMy * n));
+        const sy1 = Math.min(n - 1, Math.floor(viewBotMy * n));
+        if ((sx1 - sx0 + 1) * (sy1 - sy0 + 1) <= MAX_VISIBLE_SAT_TILES) break;
+        tz--;
+      }
+
       const numTiles = Math.pow(2, tz);
       const tilePx = worldPx / numTiles;
       const startTx = Math.floor(viewLeftMx * numTiles);
       const endTx = Math.floor(viewRightMx * numTiles);
       const startTy = Math.max(0, Math.floor(viewTopMy * numTiles));
       const endTy = Math.min(numTiles - 1, Math.floor(viewBotMy * numTiles));
-      if ((endTx - startTx + 1) * (endTy - startTy + 1) <= 64) {
-        for (let ty = startTy; ty <= endTy; ty++) {
-          for (let tx = startTx; tx <= endTx; tx++) {
-            const tileImg = getSatelliteTile(tz, tx, ty, () => scheduleDrawRef.current());
-            if (tileImg) {
-              const dx = w / 2 + (tx / numTiles - cam.mx) * worldPx;
-              const dy = h / 2 + (ty / numTiles - cam.my) * worldPx;
-              ctx.drawImage(tileImg, dx - 0.5, dy - 0.5, tilePx + 1, tilePx + 1);
-              drewAnySatTile = true;
+
+      const drawSatAncestor = (
+        tx: number,
+        ty: number,
+        dx: number,
+        dy: number,
+        dw: number,
+        dh: number,
+      ): boolean => {
+        const wrappedTx = ((tx % numTiles) + numTiles) % numTiles;
+        for (let pz = tz - 1; pz >= 0; pz--) {
+          const scale = Math.pow(2, tz - pz);
+          const ptx = Math.floor(wrappedTx / scale);
+          const pty = Math.floor(ty / scale);
+          const ancImg = getCachedSatelliteTile(pz, ptx, pty);
+          if (!ancImg) continue;
+          const imgW = ancImg.naturalWidth || TILE_SIZE;
+          const imgH = ancImg.naturalHeight || TILE_SIZE;
+          const sw = imgW / scale;
+          const sh = imgH / scale;
+          const sx = (wrappedTx - ptx * scale) * sw;
+          const sy = (ty - pty * scale) * sh;
+          ctx.drawImage(ancImg, sx, sy, sw, sh, dx, dy, dw, dh);
+          return true;
+        }
+        return false;
+      };
+
+      const prevSmoothing = ctx.imageSmoothingEnabled;
+      const prevSmoothingQuality = ctx.imageSmoothingQuality;
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = "medium";
+
+      for (let ty = startTy; ty <= endTy; ty++) {
+        for (let tx = startTx; tx <= endTx; tx++) {
+          const dx = w / 2 + (tx / numTiles - cam.mx) * worldPx;
+          const dy = h / 2 + (ty / numTiles - cam.my) * worldPx;
+          const tileImg = getSatelliteTile(tz, tx, ty, onSatLoaded);
+          if (tileImg) {
+            ctx.drawImage(tileImg, dx - 0.5, dy - 0.5, tilePx + 1, tilePx + 1);
+            drewAnySatTile = true;
+            continue;
+          }
+          // While loading (or if this tile failed at high zoom), draw cached parent/child imagery scaled seamlessly.
+          const drewAncestor = drawSatAncestor(tx, ty, dx - 0.5, dy - 0.5, tilePx + 1, tilePx + 1);
+          if (drewAncestor) drewAnySatTile = true;
+          if (tz < 18) {
+            const halfPx = tilePx * 0.5;
+            const cBaseX = tx * 2;
+            const cBaseY = ty * 2;
+            for (let cy = 0; cy < 2; cy++) {
+              for (let cx = 0; cx < 2; cx++) {
+                const childImg = getCachedSatelliteTile(tz + 1, cBaseX + cx, cBaseY + cy);
+                if (childImg) {
+                  ctx.drawImage(childImg, dx + cx * halfPx - 0.5, dy + cy * halfPx - 0.5, halfPx + 1, halfPx + 1);
+                  drewAnySatTile = true;
+                }
+              }
             }
           }
         }
       }
+
+      ctx.imageSmoothingEnabled = prevSmoothing;
+      ctx.imageSmoothingQuality = prevSmoothingQuality;
     }
 
     // 2. Graticule / Coordinate reference grid (subtle diagrammatic backdrop)
@@ -1208,21 +1339,21 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
       );
     }
 
-    // 4. Urban areas (city metropolitan footprints at zoom >= 5.2)
+    // 4. Urban areas (city metropolitan footprints at zoom >= 5.2; avoid covering real satellite cities)
     if (layerOptions.showUrban && bundle.urban10m && cam.zoom >= 5.2) {
       drawPolygons(
         bundle.urban10m,
-        () => palette.urbanFill,
+        () => (theme === "real" && drewAnySatTile ? null : palette.urbanFill),
         cam.zoom >= 7 ? palette.urbanStroke : null,
         0.65,
         cam.zoom < 7 ? 2.5 : 1.0,
       );
     }
 
-    // 5. Lakes & Inland Seas
+    // 5. Lakes & Inland Seas (outline-only over real satellite tiles so water stays photorealistic)
     drawPolygons(
       lakesLayer,
-      () => palette.lakeFill,
+      () => (theme === "real" && drewAnySatTile ? null : palette.lakeFill),
       palette.lakeStroke,
       cam.zoom >= 6 ? 0.9 : 0.5,
       cam.zoom < 5 ? 2 : 0.8,
@@ -1504,7 +1635,46 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
     }
 
     // 11. Screen-space clustering & rendering of media GPS pins
-    const clusterRadiusPx = cam.zoom >= 15.5 ? 0 : cam.zoom >= 12 ? 18 : 26;
+    const hasUnassignedClusters = clusters.some((c) => c.isUnassigned);
+    if (hasUnassignedClusters) {
+      const [a, b, c] = BERMUDA_TRIANGLE_VERTICES;
+      const pa = projectPoint(a.lng, a.lat, cam, w, h);
+      const pb = projectPoint(b.lng, b.lat, cam, w, h);
+      const pc = projectPoint(c.lng, c.lat, cam, w, h);
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(pa.x, pa.y);
+      ctx.lineTo(pb.x, pb.y);
+      ctx.lineTo(pc.x, pc.y);
+      ctx.closePath();
+      ctx.fillStyle = "rgba(168, 85, 247, 0.08)";
+      ctx.fill();
+      ctx.setLineDash([8, 6]);
+      ctx.strokeStyle = "rgba(192, 132, 252, 0.72)";
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.setLineDash([]);
+      const cxTri = (pa.x + pb.x + pc.x) / 3;
+      const cyTri = (pa.y + pb.y + pc.y) / 3;
+      ctx.font = "700 12px Inter, system-ui, sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = "rgba(15, 10, 28, 0.9)";
+      ctx.lineJoin = "round";
+      ctx.strokeText("BERMUDA TRIANGLE · UNASSIGNED GPS", cxTri, cyTri);
+      ctx.fillStyle = "#e9d5ff";
+      ctx.fillText("BERMUDA TRIANGLE · UNASSIGNED GPS", cxTri, cyTri);
+      ctx.restore();
+    }
+
+    const clusterRadiusPx = hasUnassignedClusters
+      ? (cam.zoom >= 6.2 ? 0 : 18)
+      : cam.zoom >= 15.5
+        ? 0
+        : cam.zoom >= 12
+          ? 18
+          : 26;
     const screenClusters: ScreenCluster[] = [];
     const thumbScale = getMapThumbScale();
     // Large cards stay visible while their exact location is just outside the viewport
@@ -1529,6 +1699,7 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
             sc.itemCount = total;
             sc.hasReal = sc.hasReal || c.hasReal;
             sc.hasCalculated = sc.hasCalculated || c.hasCalculated;
+            sc.isUnassigned = sc.isUnassigned || Boolean(c.isUnassigned);
             sc.isOcean = sc.isOcean && c.isOcean;
             sc.members.push(c);
             merged = true;
@@ -1546,6 +1717,7 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
         itemCount: c.itemCount,
         hasReal: c.hasReal,
         hasCalculated: c.hasCalculated,
+        isUnassigned: Boolean(c.isUnassigned),
         isOcean: c.isOcean,
         primaryLabel: c.primaryLabel,
         primarySubLabel: c.primarySubLabel,
@@ -1649,7 +1821,7 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
       }
       sc.thumbRect = undefined;
 
-      const accent = sc.hasReal ? "#10b981" : "#f59e0b";
+      const accent = sc.isUnassigned ? "#a855f7" : sc.hasReal ? "#10b981" : "#f59e0b";
 
       if (pinDisplayMode === "thumbnails") {
         const baseW = isSelected ? 78 : sc.itemCount > 10 ? 64 : 54;
@@ -1687,20 +1859,28 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
       }
 
       const r = sc.itemCount > 1 ? Math.min(18, 12 + Math.log2(sc.itemCount) * 2.2) : isSelected ? 10 : 8;
-      const fill = sc.hasReal
+      const fill = sc.isUnassigned
         ? isSelected
-          ? "#059669"
-          : "#10b981"
-        : isSelected
-          ? "#d97706"
-          : "#f59e0b";
-      const ring = isSelected ? "#ffffff" : sc.hasReal ? "#064e3b" : "#78350f";
+          ? "#9333ea"
+          : "#a855f7"
+        : sc.hasReal
+          ? isSelected
+            ? "#059669"
+            : "#10b981"
+          : isSelected
+            ? "#d97706"
+            : "#f59e0b";
+      const ring = isSelected ? "#ffffff" : sc.isUnassigned ? "#4c1d95" : sc.hasReal ? "#064e3b" : "#78350f";
 
       // Soft outer glow on selected or real GPS pins
       if (isSelected) {
         ctx.beginPath();
         ctx.arc(sc.x, sc.y, r + 6, 0, Math.PI * 2);
-        ctx.fillStyle = sc.hasReal ? "rgba(16, 185, 129, 0.35)" : "rgba(245, 158, 11, 0.35)";
+        ctx.fillStyle = sc.isUnassigned
+          ? "rgba(168, 85, 247, 0.35)"
+          : sc.hasReal
+            ? "rgba(16, 185, 129, 0.35)"
+            : "rgba(245, 158, 11, 0.35)";
         ctx.fill();
       } else {
         ctx.beginPath();
@@ -1755,13 +1935,17 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
       ctx.save();
       ctx.shadowColor = isSelected
         ? "rgba(255, 255, 255, 0.92)"
-        : sc.hasReal
+        : sc.isUnassigned
           ? isHovered
-            ? "rgba(52, 211, 153, 0.95)"
-            : "rgba(16, 185, 129, 0.82)"
-          : isHovered
-            ? "rgba(251, 191, 36, 0.95)"
-            : "rgba(245, 158, 11, 0.82)";
+            ? "rgba(192, 132, 252, 0.95)"
+            : "rgba(168, 85, 247, 0.85)"
+          : sc.hasReal
+            ? isHovered
+              ? "rgba(52, 211, 153, 0.95)"
+              : "rgba(16, 185, 129, 0.82)"
+            : isHovered
+              ? "rgba(251, 191, 36, 0.95)"
+              : "rgba(245, 158, 11, 0.82)";
       ctx.shadowBlur = isSelected ? 24 : isHovered ? 22 : 16;
       ctx.fillStyle = "#09090b";
       ctx.beginPath();
@@ -1773,9 +1957,11 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
       ctx.save();
       ctx.strokeStyle = isSelected
         ? "rgba(255, 255, 255, 0.52)"
-        : sc.hasReal
-          ? "rgba(52, 211, 153, 0.44)"
-          : "rgba(251, 191, 36, 0.44)";
+        : sc.isUnassigned
+          ? "rgba(192, 132, 252, 0.48)"
+          : sc.hasReal
+            ? "rgba(52, 211, 153, 0.44)"
+            : "rgba(251, 191, 36, 0.44)";
       ctx.lineWidth = isSelected || isHovered ? 5 : 4;
       ctx.beginPath();
       ctx.roundRect(cx - cardW / 2 - 1, cy - cardH / 2 - 1, cardW + 2, cardH + 2, 8 * trimScale);
@@ -1806,7 +1992,7 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
         }
         ctx.drawImage(img, sx, sy, sw, sh, cx - cardW / 2, cy - cardH / 2, cardW, cardH);
       } else {
-        ctx.fillStyle = sc.hasReal ? "#064e3b" : "#78350f";
+        ctx.fillStyle = sc.isUnassigned ? "#3b0764" : sc.hasReal ? "#064e3b" : "#78350f";
         ctx.fillRect(cx - cardW / 2, cy - cardH / 2, cardW, cardH);
       }
       ctx.restore();
@@ -1814,7 +2000,13 @@ const OfflineVectorMapCanvas: React.FC<OfflineVectorMapCanvasProps> = ({
       // Crisp luminous rim border
       ctx.beginPath();
       ctx.roundRect(cx - cardW / 2, cy - cardH / 2, cardW, cardH, 7 * trimScale);
-      ctx.strokeStyle = isSelected ? "#ffffff" : sc.hasReal ? "#34d399" : "#fbbf24";
+      ctx.strokeStyle = isSelected
+        ? "#ffffff"
+        : sc.isUnassigned
+          ? "#c084fc"
+          : sc.hasReal
+            ? "#34d399"
+            : "#fbbf24";
       ctx.lineWidth = isSelected ? 2.6 : 2.1;
       ctx.stroke();
 

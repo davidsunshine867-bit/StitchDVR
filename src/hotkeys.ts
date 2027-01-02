@@ -77,8 +77,10 @@ export interface HotkeySettings {
 }
 
 const STORAGE_KEY = "stitch_dvr_hotkeys";
+const HINTS_POS_STORAGE_KEY = "stitch_dvr_hotkey_hints_pos";
 const SETTINGS_EVENT = "stitch-hotkey-settings-changed";
 const USED_EVENT = "stitch-hotkey-used";
+const OPEN_HINTS_EVENT = "stitch-hotkey-open-hints";
 
 const defaults = (): HotkeySettings => ({
   enabled: true,
@@ -294,6 +296,46 @@ export const onHotkeyUsed = (listener: (use: HotkeyUse) => void): (() => void) =
   const handler = (e: Event) => listener((e as CustomEvent<HotkeyUse>).detail);
   window.addEventListener(USED_EVENT, handler);
   return () => window.removeEventListener(USED_EVENT, handler);
+};
+
+export interface HotkeyHintsPosition {
+  x: number;
+  y: number;
+}
+
+export const loadHotkeyHintsPosition = (): HotkeyHintsPosition | null => {
+  try {
+    const raw = JSON.parse(safeLocalStorage.getItem(HINTS_POS_STORAGE_KEY) || "null");
+    if (raw && Number.isFinite(raw.x) && Number.isFinite(raw.y)) {
+      return { x: raw.x, y: raw.y };
+    }
+  } catch {
+    // Ignore malformed saved position
+  }
+  return null;
+};
+
+export const saveHotkeyHintsPosition = (pos: HotkeyHintsPosition | null): void => {
+  try {
+    if (!pos) safeLocalStorage.removeItem(HINTS_POS_STORAGE_KEY);
+    else safeLocalStorage.setItem(HINTS_POS_STORAGE_KEY, JSON.stringify({ x: Math.round(pos.x), y: Math.round(pos.y) }));
+  } catch {
+    // Ignore storage errors
+  }
+};
+
+/** Unhides and unsnoozes the hot keys hints card and asks it to open pinned. */
+export const requestOpenHotkeyHints = (scope: HotkeyScope = "player", win: Window = window): void => {
+  setHotkeyHints(true);
+  window.dispatchEvent(new CustomEvent<{ scope: HotkeyScope; win: Window }>(OPEN_HINTS_EVENT, { detail: { scope, win } }));
+};
+
+export const onOpenHotkeyHints = (
+  listener: (detail: { scope: HotkeyScope; win: Window }) => void,
+): (() => void) => {
+  const handler = (e: Event) => listener((e as CustomEvent<{ scope: HotkeyScope; win: Window }>).detail);
+  window.addEventListener(OPEN_HINTS_EVENT, handler);
+  return () => window.removeEventListener(OPEN_HINTS_EVENT, handler);
 };
 
 export const useHotkeySettings = (): HotkeySettings => {
