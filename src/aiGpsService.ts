@@ -236,7 +236,14 @@ export function buildFolderTreeHierarchy(videos: VideoFile[]): FolderTreePromptE
     const parts = bucket.rawPath.split("/").filter(Boolean);
     const parentPath = parts.length > 1 ? parts.slice(0, -1).join("/") : undefined;
     const folderName = parts[parts.length - 1] || bucket.rawPath;
-    const siblings = (childrenByParent.get(parentPath || "") || []).filter((s) => s !== folderName);
+    const siblingList = childrenByParent.get(parentPath || "") || [];
+    const selfIdx = siblingList.indexOf(folderName);
+    const nearbySiblings: string[] = [];
+    if (selfIdx !== -1) {
+      for (let i = Math.max(0, selfIdx - 2); i <= Math.min(siblingList.length - 1, selfIdx + 2); i++) {
+        if (i !== selfIdx) nearbySiblings.push(siblingList[i]);
+      }
+    }
     let topKnown: string | undefined;
     let topCount = 0;
     for (const [loc, count] of bucket.knownLocationCounts.entries()) {
@@ -255,8 +262,8 @@ export function buildFolderTreeHierarchy(videos: VideoFile[]): FolderTreePromptE
       folderPath: bucket.rawPath,
       ...(parentPath ? { parentPath } : {}),
       folderName,
-      ...(siblings.length > 0 ? { siblingFolders: siblings.slice(0, 16) } : {}),
-      ...(bucket.sampleFiles.length > 0 ? { sampleFiles: bucket.sampleFiles } : {}),
+      ...(nearbySiblings.length > 0 ? { siblingFolders: nearbySiblings } : {}),
+      ...(bucket.sampleFiles.length > 0 ? { sampleFiles: bucket.sampleFiles.slice(0, 5) } : {}),
       ...(anchorCoords ? { anchorCoords } : {}),
       itemCount: bucket.itemCount,
       dateHint: formatDateHint(bucket.minTs, bucket.maxTs),
@@ -274,26 +281,102 @@ export function buildFolderTreeHierarchy(videos: VideoFile[]): FolderTreePromptE
   return entries;
 }
 
-function parseJsonArrayFromText(rawText: string): any[] {
-  const cleaned = rawText
+function salvageCompleteObjectsFromTruncatedJson(text: string): any[] {
+  const startArr = text.indexOf("[");
+  const slice = startArr !== -1 ? text.slice(startArr) : text;
+  const salvaged: any[] = [];
+  let inString = false;
+  let escape = false;
+  let depth = 0;
+  let objStart = -1;
+
+  for (let i = 0; i < slice.length; i++) {
+    const ch = slice[i];
+    if (inString) {
+      if (escape) {
+        escape = false;
+      } else if (ch === "\\") {
+        escape = true;
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+      continue;
+    }
+    if (ch === "{") {
+      if (depth === 0) objStart = i;
+      depth++;
+    } else if (ch === "}") {
+      if (depth > 0) {
+        depth--;
+        if (depth === 0 && objStart !== -1) {
+          const candidate = slice.slice(objStart, i + 1);
+          try {
+            const obj = JSON.parse(candidate);
+            if (obj && typeof obj === "object" && !Array.isArray(obj)) {
+              salvaged.push(obj);
+            }
+          } catch {
+            // Skip malformed fragment
+          }
+          objStart = -1;
+        }
+      }
+    }
+  }
+  return salvaged;
+}
+
+function parseJsonArrayFromText(
+  rawText: string,
+  opts?: { finishReason?: string | null },
+): { items: any[]; salvagedFromTruncation: boolean } {
+  // Strip inline <think>...</think> blocks emitted by some reasoning models
+  const withoutThink = rawText.replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
+  // Prefer content inside a fenced ```json ... ``` block if present
+  const fencedMatch = withoutThink.match(/```(?:json)?\s*([\s\S]*?)(?:```|$)/i);
+  const cleaned = (fencedMatch ? fencedMatch[1] : withoutThink)
     .replace(/^```(?:json)?\s*/i, "")
     .replace(/\s*```$/i, "")
     .trim();
+
   try {
     const parsed = JSON.parse(cleaned);
-    if (Array.isArray(parsed)) return parsed;
-    if (parsed && Array.isArray((parsed as any).results)) return (parsed as any).results;
-    if (parsed && Array.isArray((parsed as any).folders)) return (parsed as any).folders;
+    if (Array.isArray(parsed)) return { items: parsed, salvagedFromTruncation: false };
+    if (parsed && Array.isArray((parsed as any).results)) {
+      return { items: (parsed as any).results, salvagedFromTruncation: false };
+    }
+    if (parsed && Array.isArray((parsed as any).folders)) {
+      return { items: (parsed as any).folders, salvagedFromTruncation: false };
+    }
+    if (parsed && Array.isArray((parsed as any).items)) {
+      return { items: (parsed as any).items, salvagedFromTruncation: false };
+    }
   } catch {
     const match = cleaned.match(/\[[\s\S]*\]/);
     if (match) {
       try {
         const parsed = JSON.parse(match[0]);
-        if (Array.isArray(parsed)) return parsed;
+        if (Array.isArray(parsed)) return { items: parsed, salvagedFromTruncation: false };
       } catch {
-        // ignore
+        // Fall through to object salvaging
       }
     }
+  }
+
+  // Salvage complete objects if the array was truncated mid-stream (e.g. finish_reason: "length")
+  const salvaged = salvageCompleteObjectsFromTruncatedJson(cleaned);
+  if (salvaged.length > 0) {
+    return { items: salvaged, salvagedFromTruncation: true };
+  }
+
+  if (opts?.finishReason === "length") {
+    throw new Error(
+      "LLM response hit max_tokens before returning a complete JSON array (common with reasoning models). Increase Max Response Tokens or lower Folders per Batch in Settings -> AI & LLM.",
+    );
   }
   throw new Error("The configured LLM did not return a valid JSON array.");
 }
@@ -364,7 +447,9 @@ export interface CalculateFolderTreeGpsOptions {
 export interface CalculateFolderTreeGpsResult {
   suggestions: AiGpsFolderSuggestion[];
   totalFoldersAnalyzed: number;
+  totalFoldersAvailable?: number;
   model: string;
+  truncated?: boolean;
 }
 
 /**
@@ -398,10 +483,8 @@ export async function calculateFolderTreeGpsWithAi({
 
   const promptPayload = batchFolders.map((f) => ({
     folderPath: f.folderPath,
-    ...(f.parentPath ? { parentPath: f.parentPath } : {}),
-    folderName: f.folderName,
-    ...(f.siblingFolders?.length ? { siblingFolders: f.siblingFolders } : {}),
-    ...(gpsCfg.includeFilenamesInPass1 && f.sampleFiles?.length ? { sampleFiles: f.sampleFiles } : {}),
+    ...(f.siblingFolders?.length ? { neighborFolders: f.siblingFolders } : {}),
+    ...(gpsCfg.includeFilenamesInPass1 && f.sampleFiles?.length ? { sampleFiles: f.sampleFiles.slice(0, 5) } : {}),
     ...(gpsCfg.includeAnchorContext && f.anchorCoords ? { anchorCoords: f.anchorCoords } : {}),
     itemCount: f.itemCount,
     ...(f.dateHint ? { dateHint: f.dateHint } : {}),
@@ -451,13 +534,14 @@ export async function calculateFolderTreeGpsWithAi({
       headers["Authorization"] = `Bearer ${config.lmStudioApiKey.trim()}`;
     }
     const model = config.lmStudioModel || config.lastVerifiedModel || "local-model";
+    const maxTok = Math.max(1024, gpsCfg.maxResponseTokens || config.lmStudioMaxTokens || 4096);
     const res = await fetch(`${baseUrl}/chat/completions`, {
       method: "POST",
       headers,
       body: JSON.stringify({
         model,
         temperature: gpsCfg.promptTemperature ?? 0.1,
-        max_tokens: Math.max(1024, gpsCfg.maxResponseTokens || config.lmStudioMaxTokens || 2048),
+        max_tokens: maxTok,
         messages: [
           { role: "system", content: AI_GPS_SYSTEM_PROMPT },
           { role: "user", content: userPrompt },
@@ -467,15 +551,20 @@ export async function calculateFolderTreeGpsWithAi({
     });
     if (!res.ok) {
       const txt = await res.text().catch(() => "");
-      throw new Error(`LM Studio returned HTTP ${res.status}${txt ? `: ${txt.slice(0, 140)}` : ""}`);
+      throw new Error(`LM Studio returned HTTP ${res.status}${txt ? `: ${txt.slice(0, 180)}` : ""}`);
     }
     const data = await res.json();
-    const content = String(data?.choices?.[0]?.message?.content || "[]");
-    const parsed = parseJsonArrayFromText(content);
+    const choice = data?.choices?.[0];
+    const finishReason = choice?.finish_reason || null;
+    const rawContent = String(choice?.message?.content || "").trim();
+    const content = rawContent || String(choice?.message?.reasoning_content || "");
+    const { items: parsed, salvagedFromTruncation } = parseJsonArrayFromText(content, { finishReason });
     return {
       suggestions: sanitizeSuggestions(parsed, entriesByPath, model),
       totalFoldersAnalyzed: batchFolders.length,
+      totalFoldersAvailable: hierarchy.length,
       model,
+      truncated: finishReason === "length" || salvagedFromTruncation,
     };
   }
 
@@ -500,21 +589,24 @@ export async function calculateFolderTreeGpsWithAi({
           { role: "system", content: AI_GPS_SYSTEM_PROMPT },
           { role: "user", content: userPrompt },
         ],
-        options: { temperature: gpsCfg.promptTemperature ?? 0.1, num_predict: Math.max(1024, gpsCfg.maxResponseTokens || 2048) },
+        options: { temperature: gpsCfg.promptTemperature ?? 0.1, num_predict: Math.max(1024, gpsCfg.maxResponseTokens || 4096) },
       }),
       signal,
     });
     if (!res.ok) {
       const txt = await res.text().catch(() => "");
-      throw new Error(`Ollama returned HTTP ${res.status}${txt ? `: ${txt.slice(0, 140)}` : ""}`);
+      throw new Error(`Ollama returned HTTP ${res.status}${txt ? `: ${txt.slice(0, 180)}` : ""}`);
     }
     const data = await res.json();
-    const content = String(data?.message?.content || "[]");
-    const parsed = parseJsonArrayFromText(content);
+    const finishReason = data?.done_reason || null;
+    const content = String(data?.message?.content || "");
+    const { items: parsed, salvagedFromTruncation } = parseJsonArrayFromText(content, { finishReason });
     return {
       suggestions: sanitizeSuggestions(parsed, entriesByPath, model),
       totalFoldersAnalyzed: batchFolders.length,
+      totalFoldersAvailable: hierarchy.length,
       model,
+      truncated: finishReason === "length" || salvagedFromTruncation,
     };
   }
 
@@ -546,11 +638,13 @@ export async function calculateFolderTreeGpsWithAi({
     }
     const data = await res.json();
     const text = String(data?.candidates?.[0]?.content?.parts?.[0]?.text || "[]");
-    const parsed = parseJsonArrayFromText(text);
+    const { items: parsed, salvagedFromTruncation } = parseJsonArrayFromText(text);
     return {
       suggestions: sanitizeSuggestions(parsed, entriesByPath, model),
       totalFoldersAnalyzed: batchFolders.length,
+      totalFoldersAvailable: hierarchy.length,
       model,
+      truncated: salvagedFromTruncation,
     };
   }
 
@@ -690,7 +784,7 @@ export async function calculateDeepItemGpsWithAi({
       body: JSON.stringify({
         model,
         temperature: gpsCfg.promptTemperature ?? 0.1,
-        max_tokens: Math.max(1024, gpsCfg.maxResponseTokens || config.lmStudioMaxTokens || 2048),
+        max_tokens: Math.max(1024, gpsCfg.maxResponseTokens || config.lmStudioMaxTokens || 4096),
         messages: [
           { role: "system", content: AI_DEEP_GPS_SYSTEM_PROMPT },
           { role: "user", content: userPrompt },
@@ -700,11 +794,15 @@ export async function calculateDeepItemGpsWithAi({
     });
     if (!res.ok) {
       const txt = await res.text().catch(() => "");
-      throw new Error(`LM Studio HTTP ${res.status}${txt ? `: ${txt.slice(0, 140)}` : ""}`);
+      throw new Error(`LM Studio HTTP ${res.status}${txt ? `: ${txt.slice(0, 180)}` : ""}`);
     }
     const data = await res.json();
-    const content = String(data?.choices?.[0]?.message?.content || "[]");
-    return { suggestions: sanitizeDeep(parseJsonArrayFromText(content), model), model };
+    const choice = data?.choices?.[0];
+    const finishReason = choice?.finish_reason || null;
+    const rawContent = String(choice?.message?.content || "").trim();
+    const content = rawContent || String(choice?.message?.reasoning_content || "");
+    const { items: parsed } = parseJsonArrayFromText(content, { finishReason });
+    return { suggestions: sanitizeDeep(parsed, model), model };
   }
 
   if (config.provider === "ollama") {
@@ -726,18 +824,20 @@ export async function calculateDeepItemGpsWithAi({
         ],
         options: {
           temperature: gpsCfg.promptTemperature ?? 0.1,
-          num_predict: Math.max(1024, gpsCfg.maxResponseTokens || 2048),
+          num_predict: Math.max(1024, gpsCfg.maxResponseTokens || 4096),
         },
       }),
       signal,
     });
     if (!res.ok) {
       const txt = await res.text().catch(() => "");
-      throw new Error(`Ollama HTTP ${res.status}${txt ? `: ${txt.slice(0, 140)}` : ""}`);
+      throw new Error(`Ollama HTTP ${res.status}${txt ? `: ${txt.slice(0, 180)}` : ""}`);
     }
     const data = await res.json();
-    const content = String(data?.message?.content || "[]");
-    return { suggestions: sanitizeDeep(parseJsonArrayFromText(content), model), model };
+    const finishReason = data?.done_reason || null;
+    const content = String(data?.message?.content || "");
+    const { items: parsed } = parseJsonArrayFromText(content, { finishReason });
+    return { suggestions: sanitizeDeep(parsed, model), model };
   }
 
   if (config.provider === "gemini") {
@@ -763,7 +863,8 @@ export async function calculateDeepItemGpsWithAi({
     }
     const data = await res.json();
     const text = String(data?.candidates?.[0]?.content?.parts?.[0]?.text || "[]");
-    return { suggestions: sanitizeDeep(parseJsonArrayFromText(text), model), model };
+    const { items: parsed } = parseJsonArrayFromText(text);
+    return { suggestions: sanitizeDeep(parsed, model), model };
   }
 
   throw new Error("Unsupported LLM provider.");

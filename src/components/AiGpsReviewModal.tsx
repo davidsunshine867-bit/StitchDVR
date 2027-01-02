@@ -57,6 +57,8 @@ export const AiGpsReviewModal: React.FC<AiGpsReviewModalProps> = ({
   const [selectedPaths, setSelectedPaths] = useState<Set<string>>(new Set());
   const [modelUsed, setModelUsed] = useState<string>("");
   const [totalAnalyzed, setTotalAnalyzed] = useState<number>(0);
+  const [totalAvailable, setTotalAvailable] = useState<number>(0);
+  const [wasTruncated, setWasTruncated] = useState<boolean>(false);
   const [savedTick, setSavedTick] = useState(0);
 
   const albumFolderKeys = useMemo(() => {
@@ -96,6 +98,8 @@ export const AiGpsReviewModal: React.FC<AiGpsReviewModalProps> = ({
       });
       setSuggestions(res.suggestions);
       setTotalAnalyzed(res.totalFoldersAnalyzed);
+      setTotalAvailable(res.totalFoldersAvailable || res.totalFoldersAnalyzed);
+      setWasTruncated(Boolean(res.truncated));
       setModelUsed(res.model);
       // Pre-select high/medium confidence suggestions (>= 0.5)
       const preSelected = new Set(
@@ -289,10 +293,22 @@ export const AiGpsReviewModal: React.FC<AiGpsReviewModalProps> = ({
               </div>
             ) : (
               <>
+                {(wasTruncated || totalAvailable > totalAnalyzed) && (
+                  <div className="px-3 py-2 rounded-lg bg-amber-950/40 border border-amber-700/50 text-[11px] font-mono text-amber-200 flex items-start gap-2">
+                    <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-400" />
+                    <span>
+                      {wasTruncated
+                        ? `Recovered ${suggestions.length} complete folder entries before the model hit max_tokens. Increase Max Response Tokens (e.g. 4096–8192) or lower Folders per Batch in Settings -> AI & LLM for full output.`
+                        : `Analyzed the first ${totalAnalyzed} of ${totalAvailable} folders in this batch. Use AI Dashboard for automatic multi-batch processing of the rest.`}
+                    </span>
+                  </div>
+                )}
+
                 <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-zinc-400">
                   <span>
                     Matched <strong className="text-cyan-300">{suggestions.length}</strong> of{" "}
                     <strong className="text-zinc-200">{totalAnalyzed || suggestions.length}</strong> folders
+                    {totalAvailable > totalAnalyzed ? ` (${totalAvailable} total)` : ""}
                     {modelUsed ? ` · Model: ${modelUsed}` : ""}
                   </span>
                   <div className="flex items-center gap-2">

@@ -421,6 +421,14 @@ export async function runPass1Now(videosOverride?: VideoFile[], opts?: { chainPa
             });
           }
         }
+        if (res.truncated) {
+          pushFeed({
+            pass: 1,
+            level: "warn",
+            title: "Response hit max_tokens (salvaged partial JSON)",
+            reasoning: `Recovered ${res.suggestions.length} entries before cutoff. Raise Max Response Tokens or lower Folders per Batch in Settings.`,
+          });
+        }
         state.pass1DoneFolders += chunk.length;
         emit();
       } catch (err: unknown) {

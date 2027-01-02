@@ -807,14 +807,14 @@ export const AiLlmSettingsSection: React.FC<AiLlmSettingsSectionProps> = ({
           </div>
 
           <div className="space-y-1">
-            <label className="text-[10.5px] text-zinc-400 block">Max Response Tokens</label>
+            <label className="text-[10.5px] text-zinc-400 block">Max Response Tokens (4096+ for reasoning)</label>
             <input
               type="number"
               min={512}
-              max={8192}
+              max={16384}
               step={256}
               value={gpsCfg.maxResponseTokens}
-              onChange={(e) => commitGps({ maxResponseTokens: Number(e.target.value) || 2048 })}
+              onChange={(e) => commitGps({ maxResponseTokens: Number(e.target.value) || 4096 })}
               className="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-zinc-100 tabular-nums"
             />
           </div>

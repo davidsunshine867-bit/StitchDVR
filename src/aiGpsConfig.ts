@@ -59,7 +59,7 @@ export const DEFAULT_AI_GPS_CONFIG: AiGpsConfig = {
   respectExistingRealGps: true,
   recordHistory: true,
   promptTemperature: 0.1,
-  maxResponseTokens: 2048,
+  maxResponseTokens: 4096,
 };
 
 function clampNum(v: unknown, min: number, max: number, fallback: number): number {
@@ -93,7 +93,7 @@ export function getAiGpsConfig(): AiGpsConfig {
       respectExistingRealGps: parsed?.respectExistingRealGps !== false,
       recordHistory: parsed?.recordHistory !== false,
       promptTemperature: Math.round(clampNum(parsed?.promptTemperature, 0, 1, 0.1) * 100) / 100,
-      maxResponseTokens: Math.round(clampNum(parsed?.maxResponseTokens, 512, 8192, 2048)),
+      maxResponseTokens: Math.round(clampNum(parsed?.maxResponseTokens, 512, 16384, 4096)),
     };
   } catch {
     return { ...DEFAULT_AI_GPS_CONFIG };
@@ -122,7 +122,7 @@ export function saveAiGpsConfig(partial: Partial<AiGpsConfig>): AiGpsConfig {
     promptTemperature:
       Math.round(clampNum(partial.promptTemperature ?? current.promptTemperature, 0, 1, 0.1) * 100) / 100,
     maxResponseTokens: Math.round(
-      clampNum(partial.maxResponseTokens ?? current.maxResponseTokens, 512, 8192, 2048),
+      clampNum(partial.maxResponseTokens ?? current.maxResponseTokens, 512, 16384, 4096),
     ),
   };
   safeLocalStorage.setItem(AI_GPS_CONFIG_STORAGE_KEY, JSON.stringify(next));
