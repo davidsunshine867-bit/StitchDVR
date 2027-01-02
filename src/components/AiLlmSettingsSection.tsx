@@ -12,41 +12,63 @@ import {
   Sliders,
   Unplug,
   Trash2,
+  Eye,
+  EyeOff,
+  Activity,
+  RotateCcw,
 } from "lucide-react";
 import {
   AiVisionConfig,
   AiVisionProvider,
+  ModelDiagnostics,
+  detectVisionCapability,
   fetchLmStudioModels,
+  fetchOllamaModelDiagnostics,
   fetchOllamaModels,
   fetchServerAiStatus,
+  formatContextSize,
   getAiProviderDisplayName,
   getAiVisionConfig,
   isLlmConnected,
+  isVisualSearchEnabled,
   resetAiVisionConfig,
   saveAiVisionConfig,
   testGeminiConnection,
   testServerGeminiConnection,
 } from "../aiVisionUtils";
+import {
+  AI_GPS_CONFIG_UPDATED_EVENT,
+  AiGpsAutoMode,
+  AiGpsConfig,
+  getAiGpsConfig,
+  resetAiGpsConfig,
+  saveAiGpsConfig,
+} from "../aiGpsConfig";
 import { clearAllAiCalculatedGps, getAiGpsCount } from "../aiGpsStore";
 import { showAppToast } from "../toastUtils";
 
 interface AiLlmSettingsSectionProps {
   onOpenVisualSettings?: () => void;
+  onOpenDashboard?: (tab?: "dashboard" | "pins" | "historian") => void;
   onConfigUpdated?: (next: AiVisionConfig) => void;
 }
 
 export const AiLlmSettingsSection: React.FC<AiLlmSettingsSectionProps> = ({
   onOpenVisualSettings,
+  onOpenDashboard,
   onConfigUpdated,
 }) => {
   const [config, setConfig] = useState<AiVisionConfig>(() => getAiVisionConfig());
+  const [gpsCfg, setGpsCfg] = useState<AiGpsConfig>(() => getAiGpsConfig());
   const [serverGeminiAvailable, setServerGeminiAvailable] = useState<boolean>(false);
   const [serverModels, setServerModels] = useState<Array<{ id: string; label: string }>>([
     { id: "gemini-helium", label: "Gemini Helium (Recommended · Fast)" },
     { id: "gemini-3.5-flash-lite", label: "Gemini 3.5 Flash-Lite (Ultra Fast)" },
   ]);
   const [lmModels, setLmModels] = useState<string[]>([]);
+  const [lmModelsMeta, setLmModelsMeta] = useState<Record<string, ModelDiagnostics>>({});
   const [ollamaModels, setOllamaModels] = useState<string[]>([]);
+  const [ollamaModelsMeta, setOllamaModelsMeta] = useState<Record<string, ModelDiagnostics>>({});
   const [isTesting, setIsTesting] = useState(false);
   const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
   const [savedAiFolderCount, setSavedAiFolderCount] = useState<number>(() => getAiGpsCount());
@@ -65,21 +87,37 @@ export const AiLlmSettingsSection: React.FC<AiLlmSettingsSectionProps> = ({
       const detail = (e as CustomEvent<AiVisionConfig> | undefined)?.detail;
       setConfig(detail || getAiVisionConfig());
     };
+    const onGpsCfg = (e: Event) => {
+      const detail = (e as CustomEvent<AiGpsConfig> | undefined)?.detail;
+      setGpsCfg(detail || getAiGpsConfig());
+    };
     const onAiGps = () => setSavedAiFolderCount(getAiGpsCount());
     window.addEventListener("stitch-ai-vision-config-changed", onCfg);
+    window.addEventListener(AI_GPS_CONFIG_UPDATED_EVENT, onGpsCfg);
     window.addEventListener("stitch-ai-gps-updated", onAiGps);
     return () => {
       window.removeEventListener("stitch-ai-vision-config-changed", onCfg);
+      window.removeEventListener(AI_GPS_CONFIG_UPDATED_EVENT, onGpsCfg);
       window.removeEventListener("stitch-ai-gps-updated", onAiGps);
     };
   }, []);
 
   const connected = isLlmConnected(config);
+  const visualActive = isVisualSearchEnabled(config);
 
   const commit = (partial: Partial<AiVisionConfig>) => {
     const next = saveAiVisionConfig({ ...config, ...partial });
     setConfig(next);
     onConfigUpdated?.(next);
+    return next;
+  };
+
+  const commitGps = (partial: Partial<AiGpsConfig>) => {
+    const next = saveAiGpsConfig(partial);
+    setGpsCfg(next);
+    if (partial.concurrentPredictions != null && partial.concurrentPredictions !== config.concurrency) {
+      commit({ concurrency: partial.concurrentPredictions });
+    }
     return next;
   };
 
@@ -92,8 +130,49 @@ export const AiLlmSettingsSection: React.FC<AiLlmSettingsSectionProps> = ({
     const changingProvider = provider !== config.provider;
     commit({
       provider,
-      ...(changingProvider ? { connectionVerified: false, enabled: false } : {}),
+      ...(changingProvider
+        ? {
+            connectionVerified: false,
+            enabled: false,
+            detectedContextSize: null,
+            detectedMaxContextSize: null,
+            detectedVisionCapable: null,
+            detectedModelInfo: null,
+          }
+        : {}),
     });
+  };
+
+  const handleSelectLmModel = (modelId: string) => {
+    const meta = lmModelsMeta[modelId];
+    commit({
+      lmStudioModel: modelId,
+      detectedContextSize: meta?.contextSize ?? null,
+      detectedMaxContextSize: meta?.maxContextSize ?? null,
+      detectedVisionCapable: meta ? meta.visionCapable : detectVisionCapability(modelId),
+      detectedModelInfo: meta?.summary ?? null,
+    });
+  };
+
+  const handleSelectOllamaModel = async (modelId: string) => {
+    const baseMeta = ollamaModelsMeta[modelId];
+    commit({
+      ollamaModel: modelId,
+      detectedContextSize: baseMeta?.contextSize ?? null,
+      detectedMaxContextSize: baseMeta?.maxContextSize ?? null,
+      detectedVisionCapable: baseMeta ? baseMeta.visionCapable : detectVisionCapability(modelId),
+      detectedModelInfo: baseMeta?.summary ?? null,
+    });
+    const diag = await fetchOllamaModelDiagnostics(config.ollamaBaseUrl, modelId, config.ollamaApiKey);
+    if (diag) {
+      setOllamaModelsMeta((prev) => ({ ...prev, [modelId]: diag }));
+      commit({
+        detectedContextSize: diag.contextSize,
+        detectedMaxContextSize: diag.maxContextSize,
+        detectedVisionCapable: diag.visionCapable,
+        detectedModelInfo: diag.summary ?? null,
+      });
+    }
   };
 
   const handleTestAndConnect = async () => {
@@ -109,6 +188,10 @@ export const AiLlmSettingsSection: React.FC<AiLlmSettingsSectionProps> = ({
             enabled: true,
             lastConnectedAt: Date.now(),
             lastVerifiedModel: res.model || config.geminiServerModel,
+            detectedContextSize: 1048576,
+            detectedMaxContextSize: 1048576,
+            detectedVisionCapable: false,
+            detectedModelInfo: "Server text-only folder/item GPS endpoint",
           });
           setStatus({ ok: true, text: res.message });
         } else {
@@ -121,8 +204,14 @@ export const AiLlmSettingsSection: React.FC<AiLlmSettingsSectionProps> = ({
       if (config.provider === "lm_studio") {
         const res = await fetchLmStudioModels(config.lmStudioBaseUrl, config.lmStudioApiKey);
         setLmModels(res.models);
+        setLmModelsMeta(res.modelsMeta || {});
         if (res.ok && res.models.length > 0) {
-          const pickedModel = config.lmStudioModel || res.models[0];
+          const pickedModel =
+            config.lmStudioModel && res.models.includes(config.lmStudioModel)
+              ? config.lmStudioModel
+              : res.models[0];
+          const meta = res.modelsMeta?.[pickedModel];
+          const visionDetected = meta ? meta.visionCapable : detectVisionCapability(pickedModel);
           commit({
             provider: "lm_studio",
             lmStudioModel: pickedModel,
@@ -130,10 +219,16 @@ export const AiLlmSettingsSection: React.FC<AiLlmSettingsSectionProps> = ({
             enabled: true,
             lastConnectedAt: Date.now(),
             lastVerifiedModel: pickedModel,
+            detectedContextSize: meta?.contextSize ?? null,
+            detectedMaxContextSize: meta?.maxContextSize ?? null,
+            detectedVisionCapable: visionDetected,
+            detectedModelInfo: meta?.summary ?? null,
           });
+          const ctxMsg = meta?.contextSize ? ` · Context ${formatContextSize(meta.contextSize)}` : "";
+          const visMsg = visionDetected ? " · Vision detected" : " · Text-only (Visual Search off unless overridden)";
           setStatus({
             ok: true,
-            text: `Connected to LM Studio · ${res.models.length} model${res.models.length === 1 ? "" : "s"} (${pickedModel})`,
+            text: `Connected to LM Studio · ${pickedModel}${ctxMsg}${visMsg}`,
           });
         } else {
           commit({ connectionVerified: false, enabled: false });
@@ -145,8 +240,15 @@ export const AiLlmSettingsSection: React.FC<AiLlmSettingsSectionProps> = ({
       if (config.provider === "ollama") {
         const res = await fetchOllamaModels(config.ollamaBaseUrl, config.ollamaApiKey);
         setOllamaModels(res.models);
+        setOllamaModelsMeta(res.modelsMeta || {});
         if (res.ok && res.models.length > 0) {
-          const pickedModel = config.ollamaModel || res.models[0];
+          const pickedModel =
+            config.ollamaModel && res.models.includes(config.ollamaModel)
+              ? config.ollamaModel
+              : res.models[0];
+          const diag = await fetchOllamaModelDiagnostics(config.ollamaBaseUrl, pickedModel, config.ollamaApiKey);
+          const meta = diag || res.modelsMeta?.[pickedModel];
+          const visionDetected = meta ? meta.visionCapable : detectVisionCapability(pickedModel);
           commit({
             provider: "ollama",
             ollamaModel: pickedModel,
@@ -154,10 +256,15 @@ export const AiLlmSettingsSection: React.FC<AiLlmSettingsSectionProps> = ({
             enabled: true,
             lastConnectedAt: Date.now(),
             lastVerifiedModel: pickedModel,
+            detectedContextSize: meta?.contextSize ?? null,
+            detectedMaxContextSize: meta?.maxContextSize ?? null,
+            detectedVisionCapable: visionDetected,
+            detectedModelInfo: meta?.summary ?? null,
           });
+          const ctxMsg = meta?.contextSize ? ` · Context ${formatContextSize(meta.contextSize)}` : "";
           setStatus({
             ok: true,
-            text: `Connected to Ollama · ${res.models.length} model${res.models.length === 1 ? "" : "s"} (${pickedModel})`,
+            text: `Connected to Ollama · ${pickedModel}${ctxMsg}${visionDetected ? " · Vision detected" : " · Text-only"}`,
           });
         } else {
           commit({ connectionVerified: false, enabled: false });
@@ -175,6 +282,8 @@ export const AiLlmSettingsSection: React.FC<AiLlmSettingsSectionProps> = ({
             enabled: true,
             lastConnectedAt: Date.now(),
             lastVerifiedModel: config.geminiModel,
+            detectedVisionCapable: true,
+            detectedModelInfo: "Cloud multimodal Gemini",
           });
           setStatus({ ok: true, text: res.message });
         } else {
@@ -195,9 +304,15 @@ export const AiLlmSettingsSection: React.FC<AiLlmSettingsSectionProps> = ({
     showAppToast({
       variant: "info",
       title: "AI & LLM Disconnected",
-      message: "All AI action buttons and search fields are now hidden. Existing saved AI Calculated GPS pins remain visible.",
+      message: "All AI action buttons and search fields are now disabled. Saved AI Calculated GPS pins remain visible.",
     });
   };
+
+  const showDiagnosticsBar =
+    config.provider !== "off" &&
+    (config.detectedContextSize != null ||
+      config.detectedVisionCapable != null ||
+      Boolean(config.detectedModelInfo));
 
   return (
     <div className="bg-zinc-900/40 border border-zinc-800/80 rounded-2xl p-5 space-y-5">
@@ -220,7 +335,7 @@ export const AiLlmSettingsSection: React.FC<AiLlmSettingsSectionProps> = ({
             </span>
           </h3>
           <p className="text-xs text-zinc-400 max-w-2xl leading-relaxed">
-            All AI/LLM UI across StitchDVR stays completely hidden for standard users until you manually configure, test, and enable a connection here. Disabling or disconnecting immediately hides all AI action buttons again while preserving previously saved <span className="font-mono text-zinc-200">ai_calculated</span> GPS pins.
+            All AI/LLM UI across StitchDVR stays completely disabled unless manually enabled by connecting and testing an LLM. Disabling or disconnecting immediately disables all AI action buttons and functionality again while preserving saved AI generated data, e.g.: <span className="font-mono text-zinc-200">ai_calculated</span> GPS pins.
           </p>
         </div>
 
@@ -255,7 +370,7 @@ export const AiLlmSettingsSection: React.FC<AiLlmSettingsSectionProps> = ({
             {
               id: "off" as const,
               title: "Off (Default)",
-              desc: "Hide all AI UI across the app",
+              desc: "All AI UI disabled.",
               icon: PowerOff,
             },
             {
@@ -312,7 +427,7 @@ export const AiLlmSettingsSection: React.FC<AiLlmSettingsSectionProps> = ({
             <div>
               <div className="text-xs font-bold text-white">Gemini (Server Endpoint)</div>
               <div className="text-[11px] font-mono text-zinc-400">
-                Runs batch folder-tree GPS inference through the server without exposing credentials to the browser.
+                Runs batch folder-tree &amp; detective GPS inference through the server without exposing credentials to the browser.
               </div>
             </div>
             <button
@@ -361,7 +476,7 @@ export const AiLlmSettingsSection: React.FC<AiLlmSettingsSectionProps> = ({
               <span>Test &amp; Connect</span>
             </button>
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div className="space-y-1">
               <label className="text-[11px] font-mono text-zinc-400 block">Endpoint Base URL</label>
               <input
@@ -377,7 +492,7 @@ export const AiLlmSettingsSection: React.FC<AiLlmSettingsSectionProps> = ({
               {lmModels.length > 0 ? (
                 <select
                   value={config.lmStudioModel}
-                  onChange={(e) => commit({ lmStudioModel: e.target.value })}
+                  onChange={(e) => handleSelectLmModel(e.target.value)}
                   className="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-3 py-1.5 text-xs font-mono text-zinc-100"
                 >
                   {lmModels.map((m) => (
@@ -390,11 +505,27 @@ export const AiLlmSettingsSection: React.FC<AiLlmSettingsSectionProps> = ({
                 <input
                   type="text"
                   value={config.lmStudioModel}
-                  onChange={(e) => commit({ lmStudioModel: e.target.value })}
+                  onChange={(e) => handleSelectLmModel(e.target.value)}
                   placeholder="Auto-detect on connect"
                   className="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-3 py-1.5 text-xs font-mono text-zinc-100"
                 />
               )}
+            </div>
+            <div className="space-y-1">
+              <label className="text-[11px] font-mono text-zinc-400 block">Concurrent Predictions</label>
+              <input
+                type="number"
+                min={1}
+                max={8}
+                value={gpsCfg.concurrentPredictions}
+                onChange={(e) =>
+                  commitGps({
+                    concurrentPredictions: Math.max(1, Math.min(8, Math.round(Number(e.target.value) || 1))),
+                  })
+                }
+                className="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-3 py-1.5 text-xs font-mono text-zinc-100 tabular-nums"
+              />
+              <span className="text-[10px] font-mono text-zinc-500">Default: 1 (recommended for local GPUs)</span>
             </div>
           </div>
         </div>
@@ -419,7 +550,7 @@ export const AiLlmSettingsSection: React.FC<AiLlmSettingsSectionProps> = ({
               <span>Test &amp; Connect</span>
             </button>
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div className="space-y-1">
               <label className="text-[11px] font-mono text-zinc-400 block">Ollama Base URL</label>
               <input
@@ -435,7 +566,7 @@ export const AiLlmSettingsSection: React.FC<AiLlmSettingsSectionProps> = ({
               {ollamaModels.length > 0 ? (
                 <select
                   value={config.ollamaModel}
-                  onChange={(e) => commit({ ollamaModel: e.target.value })}
+                  onChange={(e) => void handleSelectOllamaModel(e.target.value)}
                   className="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-3 py-1.5 text-xs font-mono text-zinc-100"
                 >
                   {ollamaModels.map((m) => (
@@ -448,13 +579,96 @@ export const AiLlmSettingsSection: React.FC<AiLlmSettingsSectionProps> = ({
                 <input
                   type="text"
                   value={config.ollamaModel}
-                  onChange={(e) => commit({ ollamaModel: e.target.value })}
+                  onChange={(e) => void handleSelectOllamaModel(e.target.value)}
                   placeholder="Auto-detect on connect"
                   className="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-3 py-1.5 text-xs font-mono text-zinc-100"
                 />
               )}
             </div>
+            <div className="space-y-1">
+              <label className="text-[11px] font-mono text-zinc-400 block">Concurrent Predictions</label>
+              <input
+                type="number"
+                min={1}
+                max={8}
+                value={gpsCfg.concurrentPredictions}
+                onChange={(e) =>
+                  commitGps({
+                    concurrentPredictions: Math.max(1, Math.min(8, Math.round(Number(e.target.value) || 1))),
+                  })
+                }
+                className="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-3 py-1.5 text-xs font-mono text-zinc-100 tabular-nums"
+              />
+              <span className="text-[10px] font-mono text-zinc-500">Default: 1</span>
+            </div>
           </div>
+        </div>
+      )}
+
+      {/* Detected Model Diagnostics (Context Size + Vision Detection + Manual Override) */}
+      {showDiagnosticsBar && (
+        <div className="p-3.5 rounded-xl bg-zinc-950/80 border border-zinc-800 flex flex-wrap items-center justify-between gap-3 text-xs">
+          <div className="flex flex-wrap items-center gap-3 font-mono">
+            <div>
+              <span className="text-zinc-500">Context Size: </span>
+              <span className="text-zinc-100 font-semibold tabular-nums">
+                {formatContextSize(config.detectedContextSize)}
+              </span>
+              {config.detectedMaxContextSize &&
+                config.detectedContextSize &&
+                config.detectedMaxContextSize > config.detectedContextSize && (
+                  <span className="text-zinc-500 text-[10.5px]">
+                    {" "}
+                    (max {formatContextSize(config.detectedMaxContextSize)})
+                  </span>
+                )}
+            </div>
+
+            <span
+              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[10.5px] ${
+                config.detectedVisionCapable === true
+                  ? "bg-emerald-950/60 border-emerald-700/60 text-emerald-300"
+                  : config.detectedVisionCapable === false
+                    ? "bg-amber-950/60 border-amber-700/60 text-amber-300"
+                    : "bg-zinc-900 border-zinc-700 text-zinc-400"
+              }`}
+            >
+              {config.detectedVisionCapable ? (
+                <Eye className="w-3 h-3" />
+              ) : (
+                <EyeOff className="w-3 h-3" />
+              )}
+              <span>
+                {config.detectedVisionCapable === true
+                  ? "Vision Detected"
+                  : config.detectedVisionCapable === false
+                    ? "No Vision Detected"
+                    : "Vision Unknown"}
+              </span>
+            </span>
+
+            {config.detectedModelInfo && (
+              <span className="text-zinc-500 text-[10.5px]">{config.detectedModelInfo}</span>
+            )}
+          </div>
+
+          {config.provider !== "gemini_server" && (
+            <label
+              className="flex items-center gap-2 text-[11px] font-mono text-zinc-300 cursor-pointer"
+              title="Enable Visual Search even if auto-detection incorrectly flagged this model as non-vision."
+            >
+              <input
+                type="checkbox"
+                checked={Boolean(config.manualVisionOverride)}
+                onChange={(e) => commit({ manualVisionOverride: e.target.checked })}
+                className="accent-cyan-500 cursor-pointer"
+              />
+              <span>
+                Force Enable Visual Search
+                <span className="text-zinc-500"> ({visualActive ? "ON" : "OFF"})</span>
+              </span>
+            </label>
+          )}
         </div>
       )}
 
@@ -474,6 +688,165 @@ export const AiLlmSettingsSection: React.FC<AiLlmSettingsSectionProps> = ({
           <span>{status.text}</span>
         </div>
       )}
+
+      {/* Two-Pass AI GPS Strategy & Performance Settings */}
+      <div className="p-4 rounded-xl bg-zinc-950/70 border border-zinc-800 space-y-4">
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div>
+            <h4 className="text-xs font-bold text-white uppercase tracking-wider font-mono">
+              AI GPS Strategy &amp; Performance Settings
+            </h4>
+            <p className="text-[11px] text-zinc-400 mt-1 max-w-2xl leading-relaxed">
+              <strong className="text-cyan-300">Fastest Accurate Method:</strong> Pass 1 sends a compact JSON tree of GPS-less folders (plus sample filenames &amp; nearby real anchors) to drop one high-confidence <span className="font-mono text-zinc-200">ai_calculated</span> anchor per folder so your map populates in seconds. Pass 2 then runs in the background as a geographic detective, refining individual unlocated photos/videos using sibling names and timelines.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              const def = resetAiGpsConfig();
+              setGpsCfg(def);
+              commit({ concurrency: def.concurrentPredictions });
+              showAppToast({ variant: "info", title: "AI GPS Defaults Restored", message: "Performance settings reset to recommended defaults." });
+            }}
+            className="px-2.5 py-1 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-[11px] font-mono text-zinc-300 flex items-center gap-1 cursor-pointer"
+          >
+            <RotateCcw className="w-3 h-3" />
+            <span>Defaults</span>
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs font-mono">
+          <div className="space-y-1">
+            <label className="text-[10.5px] text-zinc-400 block">Auto Calculation Mode</label>
+            <select
+              value={gpsCfg.autoMode}
+              onChange={(e) => commitGps({ autoMode: e.target.value as AiGpsAutoMode })}
+              className="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-zinc-100"
+            >
+              <option value="idle_global">Idle Background (Default)</option>
+              <option value="idle_map">Idle in Map View Only</option>
+              <option value="continuous">Always On (Continuous)</option>
+              <option value="paused">Paused (Manual Only)</option>
+            </select>
+          </div>
+
+          <div className="space-y-1">
+            <label className="text-[10.5px] text-zinc-400 block">Concurrent Predictions</label>
+            <input
+              type="number"
+              min={1}
+              max={8}
+              value={gpsCfg.concurrentPredictions}
+              onChange={(e) =>
+                commitGps({ concurrentPredictions: Math.max(1, Math.min(8, Math.round(Number(e.target.value) || 1))) })
+              }
+              className="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-zinc-100 tabular-nums"
+            />
+          </div>
+
+          <div className="space-y-1">
+            <label className="text-[10.5px] text-zinc-400 block">Pass 1 Folders / Batch</label>
+            <input
+              type="number"
+              min={5}
+              max={120}
+              value={gpsCfg.maxFoldersPerBatch}
+              onChange={(e) => commitGps({ maxFoldersPerBatch: Number(e.target.value) || 30 })}
+              className="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-zinc-100 tabular-nums"
+            />
+          </div>
+
+          <div className="space-y-1">
+            <label className="text-[10.5px] text-zinc-400 block">Pass 2 Items / Batch</label>
+            <input
+              type="number"
+              min={5}
+              max={60}
+              value={gpsCfg.maxItemsPerDeepBatch}
+              onChange={(e) => commitGps({ maxItemsPerDeepBatch: Number(e.target.value) || 20 })}
+              className="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-zinc-100 tabular-nums"
+            />
+          </div>
+
+          <div className="space-y-1">
+            <label className="text-[10.5px] text-zinc-400 block">Min Confidence ({Math.round(gpsCfg.minConfidenceToApply * 100)}%)</label>
+            <input
+              type="range"
+              min={0.1}
+              max={0.95}
+              step={0.05}
+              value={gpsCfg.minConfidenceToApply}
+              onChange={(e) => commitGps({ minConfidenceToApply: Number(e.target.value) })}
+              className="w-full accent-cyan-500 cursor-pointer"
+            />
+          </div>
+
+          <div className="space-y-1">
+            <label className="text-[10.5px] text-zinc-400 block">Idle Delay (sec)</label>
+            <input
+              type="number"
+              min={1}
+              max={30}
+              value={Math.round(gpsCfg.idleDelayMs / 1000)}
+              onChange={(e) => commitGps({ idleDelayMs: Math.max(1, Math.min(30, Number(e.target.value) || 3)) * 1000 })}
+              className="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-zinc-100 tabular-nums"
+            />
+          </div>
+
+          <div className="space-y-1">
+            <label className="text-[10.5px] text-zinc-400 block">Temperature</label>
+            <input
+              type="number"
+              min={0}
+              max={1}
+              step={0.05}
+              value={gpsCfg.promptTemperature}
+              onChange={(e) => commitGps({ promptTemperature: Number(e.target.value) })}
+              className="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-zinc-100 tabular-nums"
+            />
+          </div>
+
+          <div className="space-y-1">
+            <label className="text-[10.5px] text-zinc-400 block">Max Response Tokens</label>
+            <input
+              type="number"
+              min={512}
+              max={8192}
+              step={256}
+              value={gpsCfg.maxResponseTokens}
+              onChange={(e) => commitGps({ maxResponseTokens: Number(e.target.value) || 2048 })}
+              className="w-full bg-zinc-900 border border-zinc-800 rounded-lg px-2.5 py-1.5 text-zinc-100 tabular-nums"
+            />
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 text-[11px] font-mono text-zinc-300 pt-1">
+          <label className="flex items-center gap-2 cursor-pointer">
+            <input type="checkbox" checked={gpsCfg.pass1Enabled} onChange={(e) => commitGps({ pass1Enabled: e.target.checked })} className="accent-cyan-500" />
+            <span>Enable Pass 1 (Folder Anchors)</span>
+          </label>
+          <label className="flex items-center gap-2 cursor-pointer">
+            <input type="checkbox" checked={gpsCfg.pass2Enabled} onChange={(e) => commitGps({ pass2Enabled: e.target.checked })} className="accent-cyan-500" />
+            <span>Enable Pass 2 (Deep Detective)</span>
+          </label>
+          <label className="flex items-center gap-2 cursor-pointer">
+            <input type="checkbox" checked={gpsCfg.autoRunPass2AfterPass1} onChange={(e) => commitGps({ autoRunPass2AfterPass1: e.target.checked })} className="accent-cyan-500" />
+            <span>Auto-chain Pass 2 after Pass 1</span>
+          </label>
+          <label className="flex items-center gap-2 cursor-pointer">
+            <input type="checkbox" checked={gpsCfg.includeFilenamesInPass1} onChange={(e) => commitGps({ includeFilenamesInPass1: e.target.checked })} className="accent-cyan-500" />
+            <span>Include sample filenames in Pass 1</span>
+          </label>
+          <label className="flex items-center gap-2 cursor-pointer">
+            <input type="checkbox" checked={gpsCfg.includeAnchorContext} onChange={(e) => commitGps({ includeAnchorContext: e.target.checked })} className="accent-cyan-500" />
+            <span>Include nearby EXIF/manual anchors</span>
+          </label>
+          <label className="flex items-center gap-2 cursor-pointer">
+            <input type="checkbox" checked={gpsCfg.respectExistingRealGps} onChange={(e) => commitGps({ respectExistingRealGps: e.target.checked })} className="accent-cyan-500" />
+            <span>Lock Manual &amp; EXIF pins</span>
+          </label>
+        </div>
+      </div>
 
       {/* Utility Footer */}
       <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-zinc-800/80 text-xs font-mono">
@@ -499,16 +872,28 @@ export const AiLlmSettingsSection: React.FC<AiLlmSettingsSectionProps> = ({
           )}
         </div>
 
-        {onOpenVisualSettings && (
-          <button
-            type="button"
-            onClick={onOpenVisualSettings}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-200 cursor-pointer"
-          >
-            <Sliders className="w-3.5 h-3.5 text-cyan-400" />
-            <span>Advanced Visual Search Options</span>
-          </button>
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          {onOpenDashboard && (
+            <button
+              type="button"
+              onClick={() => onOpenDashboard(connected ? "dashboard" : "pins")}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-cyan-600/20 hover:bg-cyan-600/35 border border-cyan-500/40 text-cyan-200 cursor-pointer"
+            >
+              <Activity className="w-3.5 h-3.5" />
+              <span>{connected ? "Dashboard, Pins & Historian" : "Pin Manager & Historian"}</span>
+            </button>
+          )}
+          {onOpenVisualSettings && (
+            <button
+              type="button"
+              onClick={onOpenVisualSettings}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-200 cursor-pointer"
+            >
+              <Sliders className="w-3.5 h-3.5 text-cyan-400" />
+              <span>Advanced Visual Search Options</span>
+            </button>
+          )}
+        </div>
       </div>
     </div>
   );

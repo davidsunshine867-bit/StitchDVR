@@ -58,7 +58,10 @@ import { rifeExportQueue, useRifeExportQueue } from "../rifeExportQueue";
 import { useLlmConnection } from "../aiGpsService";
 import { AI_GPS_UPDATED_EVENT, getAiGpsCount } from "../aiGpsStore";
 import { AiGpsReviewModal } from "./AiGpsReviewModal";
+import { AiGpsDashboardModal } from "./AiGpsDashboardModal";
+import { registerEngineVideos } from "../aiGpsEngine";
 import {
+  Activity,
   HardDrive,
   Folder,
   FolderOpen,
@@ -2637,6 +2640,7 @@ export default function AlbumDirectoryBrowser({
   const [aiSavedCount, setAiSavedCount] = useState<number>(() => getAiGpsCount());
   const [aiReviewOpen, setAiReviewOpen] = useState(false);
   const [aiReviewAutoRun, setAiReviewAutoRun] = useState(false);
+  const [aiDashboardOpen, setAiDashboardOpen] = useState(false);
 
   useEffect(() => {
     const sync = () => setAiSavedCount(getAiGpsCount());
@@ -2644,6 +2648,12 @@ export default function AlbumDirectoryBrowser({
     window.addEventListener(AI_GPS_UPDATED_EVENT, sync);
     return () => window.removeEventListener(AI_GPS_UPDATED_EVENT, sync);
   }, []);
+
+  useEffect(() => {
+    if (videos.length > 0) {
+      registerEngineVideos(videos);
+    }
+  }, [videos]);
   const exportQueueSnapshot = useRifeExportQueue();
   const [highlightedVideoId, setHighlightedVideoId] = useState<string | null>(null);
 
@@ -3771,6 +3781,20 @@ export default function AlbumDirectoryBrowser({
                     </span>
                   </button>
                 )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (videos.length > 0) {
+                      registerEngineVideos(videos);
+                    }
+                    setAiDashboardOpen(true);
+                  }}
+                  className="px-2 py-1 bg-zinc-900 border border-cyan-500/30 hover:border-cyan-400/50 rounded-md text-[11px] font-medium text-cyan-200 flex items-center gap-1 cursor-pointer transition-colors"
+                  title="Open AI GPS Dashboard, Pin Manager (ExifTool batch save), and GPS Historian"
+                >
+                  <Activity className="w-3 h-3 text-cyan-300" />
+                  <span className="hidden xl:inline">AI Dashboard</span>
+                </button>
               </>
             )}
           </div>
@@ -4760,6 +4784,11 @@ export default function AlbumDirectoryBrowser({
         onApplied={() => {
           setAiSavedCount(getAiGpsCount());
         }}
+      />
+      <AiGpsDashboardModal
+        isOpen={aiDashboardOpen && isLlmConnected}
+        onClose={() => setAiDashboardOpen(false)}
+        videos={videos}
       />
     </div>
   );

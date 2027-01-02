@@ -11,11 +11,15 @@ import { getItemFolderPath, normalizeGpsInput } from "./gpsUtils";
 import { getManualGpsOverride } from "./gpsManualStore";
 import { getAiGpsForFolder, normalizeFolderKey } from "./aiGpsStore";
 
+import { getAiGpsConfig } from "./aiGpsConfig";
+
 export interface FolderTreePromptEntry {
   folderPath: string;
   parentPath?: string;
   folderName: string;
   siblingFolders?: string[];
+  sampleFiles?: string[];
+  anchorCoords?: string;
   itemCount: number;
   dateHint?: string;
   existingKnownLocation?: string;
@@ -23,6 +27,18 @@ export interface FolderTreePromptEntry {
   exifCount: number;
   aiCount: number;
   unlocatedCount: number;
+}
+
+export interface AiGpsDeepItemSuggestion {
+  videoId: string;
+  fileName: string;
+  folderPath: string;
+  placeName: string;
+  lat: number;
+  lon: number;
+  confidence: number;
+  reasoning: string;
+  model?: string;
 }
 
 export interface AiGpsFolderSuggestion {
@@ -132,6 +148,10 @@ export function buildFolderTreeHierarchy(videos: VideoFile[]): FolderTreePromptE
       aiCount: number;
       unlocatedCount: number;
       knownLocationCounts: Map<string, number>;
+      sampleFiles: string[];
+      anchorLatSum: number;
+      anchorLonSum: number;
+      anchorCoordCount: number;
     }
   >();
 
@@ -152,11 +172,18 @@ export function buildFolderTreeHierarchy(videos: VideoFile[]): FolderTreePromptE
         aiCount: 0,
         unlocatedCount: 0,
         knownLocationCounts: new Map(),
+        sampleFiles: [],
+        anchorLatSum: 0,
+        anchorLonSum: 0,
+        anchorCoordCount: 0,
       };
       byFolder.set(key, bucket);
     }
 
     bucket.itemCount++;
+    if (bucket.sampleFiles.length < 8 && v.name && !bucket.sampleFiles.includes(v.name)) {
+      bucket.sampleFiles.push(v.name.slice(0, 80));
+    }
     const ts = v.startTime > 0 ? v.startTime : v.lastModified || 0;
     if (ts > 0) {
       if (ts < bucket.minTs) bucket.minTs = ts;
@@ -166,10 +193,21 @@ export function buildFolderTreeHierarchy(videos: VideoFile[]): FolderTreePromptE
     const manual = getManualGpsOverride(v);
     if (manual || v.gpsSource === "manual") {
       bucket.manualCount++;
+      if (manual && Number.isFinite(manual.lat) && Number.isFinite(manual.lng)) {
+        bucket.anchorLatSum += manual.lat;
+        bucket.anchorLonSum += manual.lng;
+        bucket.anchorCoordCount++;
+      }
       const loc = (manual?.locationName || v.locationName || "").trim();
       if (loc) bucket.knownLocationCounts.set(loc, (bucket.knownLocationCounts.get(loc) || 0) + 1);
     } else if (v.gpsSource === "exif" || normalizeGpsInput(v.gps)) {
       bucket.exifCount++;
+      const c = normalizeGpsInput(v.gps);
+      if (c) {
+        bucket.anchorLatSum += c.lat;
+        bucket.anchorLonSum += c.lng;
+        bucket.anchorCoordCount++;
+      }
       const loc = (v.locationName || "").trim();
       if (loc) bucket.knownLocationCounts.set(loc, (bucket.knownLocationCounts.get(loc) || 0) + 1);
     } else if (v.gpsSource === "ai_calculated" || getAiGpsForFolder(cleaned)) {
@@ -208,11 +246,18 @@ export function buildFolderTreeHierarchy(videos: VideoFile[]): FolderTreePromptE
       }
     }
 
+    const anchorCoords =
+      bucket.anchorCoordCount > 0
+        ? `${(bucket.anchorLatSum / bucket.anchorCoordCount).toFixed(4)}, ${(bucket.anchorLonSum / bucket.anchorCoordCount).toFixed(4)}`
+        : undefined;
+
     entries.push({
       folderPath: bucket.rawPath,
       ...(parentPath ? { parentPath } : {}),
       folderName,
       ...(siblings.length > 0 ? { siblingFolders: siblings.slice(0, 16) } : {}),
+      ...(bucket.sampleFiles.length > 0 ? { sampleFiles: bucket.sampleFiles } : {}),
+      ...(anchorCoords ? { anchorCoords } : {}),
       itemCount: bucket.itemCount,
       dateHint: formatDateHint(bucket.minTs, bucket.maxTs),
       ...(topKnown ? { existingKnownLocation: topKnown } : {}),
@@ -312,6 +357,8 @@ export interface CalculateFolderTreeGpsOptions {
   albumName?: string;
   config?: AiVisionConfig;
   signal?: AbortSignal;
+  /** Optional explicit subset of folders (for chunked background Pass 1 runs). */
+  folderEntriesOverride?: FolderTreePromptEntry[];
 }
 
 export interface CalculateFolderTreeGpsResult {
@@ -329,19 +376,21 @@ export async function calculateFolderTreeGpsWithAi({
   albumName,
   config: providedConfig,
   signal,
+  folderEntriesOverride,
 }: CalculateFolderTreeGpsOptions): Promise<CalculateFolderTreeGpsResult> {
   const config = providedConfig || getAiVisionConfig();
+  const gpsCfg = getAiGpsConfig();
   if (!isLlmConnected(config)) {
     throw new Error("No LLM is connected. Configure and enable a provider in Settings -> AI & LLM.");
   }
 
-  const hierarchy = buildFolderTreeHierarchy(videos);
+  const hierarchy = folderEntriesOverride ?? buildFolderTreeHierarchy(videos);
   if (hierarchy.length === 0) {
     throw new Error("No folders found in the selected album or view.");
   }
 
-  // Cap batch cleanly at 250 folders per prompt for fast reliable JSON output
-  const batchFolders = hierarchy.slice(0, 250);
+  const batchCap = folderEntriesOverride ? 250 : Math.max(5, Math.min(250, gpsCfg.maxFoldersPerBatch || 30));
+  const batchFolders = hierarchy.slice(0, batchCap);
   const entriesByPath = new Map<string, FolderTreePromptEntry>();
   for (const e of batchFolders) {
     entriesByPath.set(normalizeFolderKey(e.folderPath), e);
@@ -352,9 +401,13 @@ export async function calculateFolderTreeGpsWithAi({
     ...(f.parentPath ? { parentPath: f.parentPath } : {}),
     folderName: f.folderName,
     ...(f.siblingFolders?.length ? { siblingFolders: f.siblingFolders } : {}),
+    ...(gpsCfg.includeFilenamesInPass1 && f.sampleFiles?.length ? { sampleFiles: f.sampleFiles } : {}),
+    ...(gpsCfg.includeAnchorContext && f.anchorCoords ? { anchorCoords: f.anchorCoords } : {}),
     itemCount: f.itemCount,
     ...(f.dateHint ? { dateHint: f.dateHint } : {}),
-    ...(f.existingKnownLocation ? { existingKnownLocation: f.existingKnownLocation } : {}),
+    ...(gpsCfg.includeAnchorContext && f.existingKnownLocation
+      ? { existingKnownLocation: f.existingKnownLocation }
+      : {}),
   }));
 
   if (config.provider === "gemini_server") {
@@ -403,8 +456,8 @@ export async function calculateFolderTreeGpsWithAi({
       headers,
       body: JSON.stringify({
         model,
-        temperature: 0.1,
-        max_tokens: Math.max(2048, config.lmStudioMaxTokens || 2048),
+        temperature: gpsCfg.promptTemperature ?? 0.1,
+        max_tokens: Math.max(1024, gpsCfg.maxResponseTokens || config.lmStudioMaxTokens || 2048),
         messages: [
           { role: "system", content: AI_GPS_SYSTEM_PROMPT },
           { role: "user", content: userPrompt },
@@ -447,7 +500,7 @@ export async function calculateFolderTreeGpsWithAi({
           { role: "system", content: AI_GPS_SYSTEM_PROMPT },
           { role: "user", content: userPrompt },
         ],
-        options: { temperature: 0.1 },
+        options: { temperature: gpsCfg.promptTemperature ?? 0.1, num_predict: Math.max(1024, gpsCfg.maxResponseTokens || 2048) },
       }),
       signal,
     });
@@ -499,6 +552,218 @@ export async function calculateFolderTreeGpsWithAi({
       totalFoldersAnalyzed: batchFolders.length,
       model,
     };
+  }
+
+  throw new Error("Unsupported LLM provider.");
+}
+
+export const AI_DEEP_GPS_SYSTEM_PROMPT = `You are a geographic detective for StitchDVR, a photo and video timeline organizer.
+You will receive a JSON array of unlocated photos/videos with their folderPath, filename, timestamp, folder anchor (if any), and neighboring items' filenames/locations.
+Use folder structure, filenames, timestamps, and itinerary continuity to estimate the most accurate GPS coordinates for each item.
+Return ONLY a strict JSON array matching:
+[
+  {
+    "videoId": "...",
+    "placeName": "Hoover Dam Overlook, NV",
+    "lat": 36.0161,
+    "lon": -114.7377,
+    "confidence": 0.85,
+    "reasoning": "Shot 12 minutes after Hoover Dam anchor along US-93."
+  }
+]
+Keep reasoning to ONE short sentence.`;
+
+export interface DeepGpsPromptItem {
+  video: VideoFile;
+  folderPath: string;
+  timestamp?: string;
+  folderAnchor?: string;
+  prevNeighbor?: string;
+  nextNeighbor?: string;
+}
+
+/**
+ * Pass 2: Deep detective item-level GPS inference for batches of unlocated photos/videos
+ * using folder hierarchy, sequential timelines, filenames, and nearby anchors.
+ */
+export async function calculateDeepItemGpsWithAi({
+  items,
+  config: providedConfig,
+  signal,
+}: {
+  items: DeepGpsPromptItem[];
+  config?: AiVisionConfig;
+  signal?: AbortSignal;
+}): Promise<{ suggestions: AiGpsDeepItemSuggestion[]; model: string }> {
+  const config = providedConfig || getAiVisionConfig();
+  const gpsCfg = getAiGpsConfig();
+  if (!isLlmConnected(config)) {
+    throw new Error("No LLM is connected. Configure and enable a provider in Settings -> AI & LLM.");
+  }
+  if (!items.length) return { suggestions: [], model: "" };
+
+  const capped = items.slice(0, Math.max(1, Math.min(60, gpsCfg.maxItemsPerDeepBatch || 20)));
+  const byId = new Map<string, DeepGpsPromptItem>();
+  for (const it of capped) byId.set(it.video.id, it);
+
+  const payload = capped.map((it) => ({
+    videoId: it.video.id,
+    fileName: it.video.name,
+    folderPath: it.folderPath,
+    ...(it.timestamp ? { timestamp: it.timestamp } : {}),
+    ...(it.folderAnchor ? { folderAnchor: it.folderAnchor } : {}),
+    ...(it.prevNeighbor ? { prevNeighbor: it.prevNeighbor } : {}),
+    ...(it.nextNeighbor ? { nextNeighbor: it.nextNeighbor } : {}),
+  }));
+
+  const sanitizeDeep = (rawArr: any[], modelUsed: string): AiGpsDeepItemSuggestion[] => {
+    const out: AiGpsDeepItemSuggestion[] = [];
+    const seen = new Set<string>();
+    for (const r of rawArr) {
+      if (!r || typeof r !== "object") continue;
+      const videoId = typeof r.videoId === "string" ? r.videoId.trim() : "";
+      const source = byId.get(videoId);
+      if (!source || seen.has(videoId)) continue;
+      const lat = Number(r.lat);
+      const lon = Number(r.lon ?? r.lng);
+      if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue;
+      if (lat < -90 || lat > 90 || lon < -180 || lon > 180) continue;
+      if (Math.abs(lat) < 0.0001 && Math.abs(lon) < 0.0001) continue;
+      const confRaw = Number(r.confidence);
+      const confidence = Number.isFinite(confRaw)
+        ? Math.max(0, Math.min(1, Math.round(confRaw * 100) / 100))
+        : 0.65;
+      seen.add(videoId);
+      out.push({
+        videoId,
+        fileName: source.video.name,
+        folderPath: source.folderPath,
+        placeName:
+          typeof r.placeName === "string" && r.placeName.trim()
+            ? r.placeName.trim().slice(0, 140)
+            : `${lat.toFixed(4)}, ${lon.toFixed(4)}`,
+        lat: Math.round(lat * 1e6) / 1e6,
+        lon: Math.round(lon * 1e6) / 1e6,
+        confidence,
+        reasoning:
+          typeof r.reasoning === "string" && r.reasoning.trim()
+            ? r.reasoning.trim().slice(0, 240)
+            : "Refined from folder structure and timeline context.",
+        model: modelUsed,
+      });
+    }
+    return out;
+  };
+
+  if (config.provider === "gemini_server") {
+    const model = config.geminiServerModel || "gemini-helium";
+    const res = await fetch("/api/ai/deep-gps", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ model, items: payload }),
+      signal,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data?.ok) {
+      throw new Error(data?.error || `Server Gemini deep GPS failed (HTTP ${res.status}).`);
+    }
+    return {
+      suggestions: sanitizeDeep(Array.isArray(data.results) ? data.results : [], data.model || model),
+      model: data.model || model,
+    };
+  }
+
+  const userPrompt = `Refine GPS coordinates for these items and return strictly typed JSON:\n${JSON.stringify(
+    { items: payload },
+    null,
+    2,
+  )}`;
+
+  if (config.provider === "lm_studio") {
+    const baseUrl = normalizeLmStudioBaseUrl(config.lmStudioBaseUrl);
+    const headers: Record<string, string> = { "Content-Type": "application/json" };
+    if (config.lmStudioApiKey?.trim()) headers["Authorization"] = `Bearer ${config.lmStudioApiKey.trim()}`;
+    const model = config.lmStudioModel || config.lastVerifiedModel || "local-model";
+    const res = await fetch(`${baseUrl}/chat/completions`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        model,
+        temperature: gpsCfg.promptTemperature ?? 0.1,
+        max_tokens: Math.max(1024, gpsCfg.maxResponseTokens || config.lmStudioMaxTokens || 2048),
+        messages: [
+          { role: "system", content: AI_DEEP_GPS_SYSTEM_PROMPT },
+          { role: "user", content: userPrompt },
+        ],
+      }),
+      signal,
+    });
+    if (!res.ok) {
+      const txt = await res.text().catch(() => "");
+      throw new Error(`LM Studio HTTP ${res.status}${txt ? `: ${txt.slice(0, 140)}` : ""}`);
+    }
+    const data = await res.json();
+    const content = String(data?.choices?.[0]?.message?.content || "[]");
+    return { suggestions: sanitizeDeep(parseJsonArrayFromText(content), model), model };
+  }
+
+  if (config.provider === "ollama") {
+    const baseUrl = normalizeOllamaBaseUrl(config.ollamaBaseUrl);
+    const headers: Record<string, string> = { "Content-Type": "application/json" };
+    if (config.ollamaApiKey?.trim()) headers["Authorization"] = `Bearer ${config.ollamaApiKey.trim()}`;
+    const model = config.ollamaModel || config.lastVerifiedModel || "";
+    if (!model) throw new Error("No Ollama model selected in Settings -> AI & LLM.");
+    const res = await fetch(`${baseUrl}/api/chat`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        model,
+        stream: false,
+        format: "json",
+        messages: [
+          { role: "system", content: AI_DEEP_GPS_SYSTEM_PROMPT },
+          { role: "user", content: userPrompt },
+        ],
+        options: {
+          temperature: gpsCfg.promptTemperature ?? 0.1,
+          num_predict: Math.max(1024, gpsCfg.maxResponseTokens || 2048),
+        },
+      }),
+      signal,
+    });
+    if (!res.ok) {
+      const txt = await res.text().catch(() => "");
+      throw new Error(`Ollama HTTP ${res.status}${txt ? `: ${txt.slice(0, 140)}` : ""}`);
+    }
+    const data = await res.json();
+    const content = String(data?.message?.content || "[]");
+    return { suggestions: sanitizeDeep(parseJsonArrayFromText(content), model), model };
+  }
+
+  if (config.provider === "gemini") {
+    const key = (config.geminiCustomApiKey || "").trim();
+    if (!key) throw new Error("No Gemini BYOK API key configured.");
+    const model = config.geminiModel || "gemini-2.5-flash";
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+      model,
+    )}:generateContent?key=${encodeURIComponent(key)}`;
+    const res = await fetch(endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: AI_DEEP_GPS_SYSTEM_PROMPT }] },
+        contents: [{ role: "user", parts: [{ text: userPrompt }] }],
+        generationConfig: { responseMimeType: "application/json", temperature: gpsCfg.promptTemperature ?? 0.1 },
+      }),
+      signal,
+    });
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      throw new Error(errData?.error?.message || `Gemini API returned HTTP ${res.status}.`);
+    }
+    const data = await res.json();
+    const text = String(data?.candidates?.[0]?.content?.parts?.[0]?.text || "[]");
+    return { suggestions: sanitizeDeep(parseJsonArrayFromText(text), model), model };
   }
 
   throw new Error("Unsupported LLM provider.");

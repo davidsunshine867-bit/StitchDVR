@@ -9,7 +9,7 @@ import {
   FolderHeart, ListFilter, Sparkles, FolderPlus, HardDrive, RefreshCw, FolderCog, Loader2,
   ArrowUp, ArrowDown, Flag as FlagIcon,
   LayoutGrid, List, Grid, Search, Sliders, GripVertical, ChevronDown, Image as ImageIcon,
-  Dices, ArrowUpDown, Eye, Film, Youtube, Link2, Pause, Database, MapPin
+  Dices, ArrowUpDown, Eye, Film, Youtube, Link2, Pause, Database, MapPin, Activity
 } from 'lucide-react';
 import { VideoFile, Album, AlbumScanStats, Flag, AlbumGroup, isYouTubeAlbum, YouTubeAlbum, YouTubeVideoItem, YouTubeWatchFilter } from '../types';
 import { isPhoto, isSteamDashFragmentName, createPlayableMediaUrl, doesMediaMatchAlbumEntry, compileAlbumEntryMatcher, doesVideoMatchCompiledEntries, formatBytes, formatDuration, safeLocalStorage, safePrompt, safeConfirm, safeAlert, getMobileFiles, saveMobileFiles, getMediaRotations, setMediaRotation, ThumbnailPrioritization, generateConfigExportFilename, exportMediaDatabaseLines, importMediaDatabaseEntry, generateThumb, isThumbDecoderBusy } from '../utils';
@@ -58,6 +58,8 @@ import { YouTubeAlbumManagerModal } from './youtube/YouTubeAlbumManagerModal';
 import { useLlmConnection } from '../aiGpsService';
 import { AI_GPS_UPDATED_EVENT, getAiGpsCount } from '../aiGpsStore';
 import { AiGpsReviewModal } from './AiGpsReviewModal';
+import { AiGpsDashboardModal } from './AiGpsDashboardModal';
+import { registerEngineVideos } from '../aiGpsEngine';
 
 interface CachedAlbumCoreEntry {
   albumVids: VideoFile[];
@@ -337,6 +339,7 @@ export default function AlbumManager({
   const [aiSavedCount, setAiSavedCount] = useState<number>(() => getAiGpsCount());
   const [aiReviewOpen, setAiReviewOpen] = useState(false);
   const [aiReviewAutoRun, setAiReviewAutoRun] = useState(false);
+  const [aiDashboardOpen, setAiDashboardOpen] = useState(false);
 
   useEffect(() => {
     const sync = () => setAiSavedCount(getAiGpsCount());
@@ -360,6 +363,12 @@ export default function AlbumManager({
     }
     return out;
   }, [videos, albumVideosCache]);
+
+  useEffect(() => {
+    if (aiGpsScopeVideos.length > 0) {
+      registerEngineVideos(aiGpsScopeVideos);
+    }
+  }, [aiGpsScopeVideos]);
   const [syncingAlbumIds, setSyncingAlbumIds] = useState<Record<string, boolean>>({});
   const [editingAlbumId, setEditingAlbumId] = useState<string | null>(null);
   const [editingInitialFocusPath, setEditingInitialFocusPath] = useState<string | null>(null);
@@ -3914,6 +3923,20 @@ export default function AlbumManager({
                       </span>
                     </button>
                   )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (aiGpsScopeVideos.length > 0) {
+                        registerEngineVideos(aiGpsScopeVideos);
+                      }
+                      setAiDashboardOpen(true);
+                    }}
+                    className="flex items-center gap-1.5 py-1.5 px-3 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-cyan-200 border border-cyan-500/30 text-xs transition-colors cursor-pointer active:scale-95"
+                    title="Open AI GPS Dashboard, Pin Manager (ExifTool batch save), and GPS Historian"
+                  >
+                    <Activity className="w-3.5 h-3.5 text-cyan-300" />
+                    <span>AI Dashboard</span>
+                  </button>
                 </>
               )}
             </div>
@@ -6661,6 +6684,11 @@ export default function AlbumManager({
         onApplied={() => {
           setAiSavedCount(getAiGpsCount());
         }}
+      />
+      <AiGpsDashboardModal
+        isOpen={aiDashboardOpen && isLlmConnected}
+        onClose={() => setAiDashboardOpen(false)}
+        videos={aiGpsScopeVideos}
       />
     </div>
   );

@@ -36,10 +36,33 @@ interface FolderGpsPromptEntry {
   parentPath?: string;
   folderName: string;
   siblingFolders?: string[];
+  sampleFiles?: string[];
+  anchorCoords?: string;
   itemCount: number;
   dateHint?: string;
   existingKnownLocation?: string;
 }
+
+const DEEP_GPS_RESPONSE_SCHEMA = {
+  type: "array",
+  items: {
+    type: "object",
+    properties: {
+      videoId: { type: "string", description: "Exact videoId from the input array." },
+      placeName: { type: "string", description: "Concise place name or landmark." },
+      lat: { type: "number", description: "Latitude in decimal degrees (-90 to 90)." },
+      lon: { type: "number", description: "Longitude in decimal degrees (-180 to 180)." },
+      confidence: { type: "number", description: "Confidence between 0.0 and 1.0." },
+      reasoning: { type: "string", description: "Short detective explanation (1 sentence)." },
+    },
+    required: ["videoId", "placeName", "lat", "lon", "confidence", "reasoning"],
+  },
+};
+
+const DEEP_GPS_SYSTEM_INSTRUCTION = `You are a geographic detective for StitchDVR, a photo and video timeline organizer.
+You will receive a JSON array of unlocated photos/videos along with each item's exact folderPath, filename, timestamp, neighboring filenames/locations, and any nearby folder anchor coordinates.
+Infer the most accurate GPS coordinates using folder hierarchy, descriptive filenames, chronological sequence, and travel speed plausibility between known anchors.
+Return ONLY a strict JSON array of objects with exact keys: videoId, placeName, lat, lon, confidence (0.0-1.0), reasoning (1 short sentence).`;
 
 const AI_GPS_RESPONSE_SCHEMA = {
   type: "array",
@@ -275,11 +298,22 @@ async function startServer() {
             .map((s: string) => s.trim().slice(0, 100))
         : undefined;
 
+      const sampleFiles = Array.isArray(entry.sampleFiles)
+        ? entry.sampleFiles
+            .filter((s: unknown): s is string => typeof s === "string" && s.trim().length > 0)
+            .slice(0, 10)
+            .map((s: string) => s.trim().slice(0, 120))
+        : undefined;
+      const anchorCoords =
+        typeof entry.anchorCoords === "string" ? entry.anchorCoords.trim().slice(0, 80) : undefined;
+
       sanitized.push({
         folderPath,
         ...(parentPath ? { parentPath } : {}),
         folderName,
         ...(siblingFolders?.length ? { siblingFolders } : {}),
+        ...(sampleFiles?.length ? { sampleFiles } : {}),
+        ...(anchorCoords ? { anchorCoords } : {}),
         itemCount,
         ...(dateHint ? { dateHint } : {}),
         ...(existingKnownLocation ? { existingKnownLocation } : {}),
@@ -366,6 +400,107 @@ async function startServer() {
       res.json({ ok: true, model, results });
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "Failed to calculate GPS with Gemini.";
+      res.status(502).json({ ok: false, error: msg });
+    }
+  });
+
+  app.post("/api/ai/deep-gps", async (req, res) => {
+    const ai = getServerGeminiClient();
+    if (!ai) {
+      res.status(503).json({
+        ok: false,
+        error: "Server Gemini API key is not configured. Check Settings > Secrets or switch to LM Studio / Ollama.",
+      });
+      return;
+    }
+
+    const rawItems = req.body?.items;
+    if (!Array.isArray(rawItems) || rawItems.length === 0) {
+      res.status(400).json({ ok: false, error: "Request must include a non-empty items array." });
+      return;
+    }
+    if (rawItems.length > 60) {
+      res.status(400).json({ ok: false, error: "Too many items in a single deep batch (max 60)." });
+      return;
+    }
+
+    const sanitized = rawItems
+      .map((it: any) => {
+        if (!it || typeof it !== "object") return null;
+        const videoId = typeof it.videoId === "string" ? it.videoId.trim().slice(0, 180) : "";
+        const fileName = typeof it.fileName === "string" ? it.fileName.trim().slice(0, 220) : "";
+        if (!videoId || !fileName) return null;
+        return {
+          videoId,
+          fileName,
+          folderPath: typeof it.folderPath === "string" ? it.folderPath.trim().slice(0, 320) : "",
+          timestamp: typeof it.timestamp === "string" ? it.timestamp.trim().slice(0, 64) : undefined,
+          folderAnchor: typeof it.folderAnchor === "string" ? it.folderAnchor.trim().slice(0, 140) : undefined,
+          prevNeighbor: typeof it.prevNeighbor === "string" ? it.prevNeighbor.trim().slice(0, 200) : undefined,
+          nextNeighbor: typeof it.nextNeighbor === "string" ? it.nextNeighbor.trim().slice(0, 200) : undefined,
+        };
+      })
+      .filter((x): x is NonNullable<typeof x> => x !== null);
+
+    if (sanitized.length === 0) {
+      res.status(400).json({ ok: false, error: "No valid media items provided." });
+      return;
+    }
+
+    const model = resolveServerGeminiModel(req.body?.model);
+    try {
+      const interaction = await ai.interactions.create({
+        model,
+        system_instruction: DEEP_GPS_SYSTEM_INSTRUCTION,
+        input: `Refine GPS coordinates for these unlocated items as a JSON array:\n${JSON.stringify({ items: sanitized }, null, 2)}`,
+        response_format: {
+          type: "text",
+          mime_type: "application/json",
+          schema: DEEP_GPS_RESPONSE_SCHEMA as unknown as Record<string, unknown>,
+        },
+        generation_config: { thinking_level: "low" },
+        store: false,
+      });
+
+      const rawText = (interaction.output_text || "[]").trim();
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(rawText);
+      } catch {
+        const match = rawText.match(/\[[\s\S]*\]/);
+        parsed = match ? JSON.parse(match[0]) : [];
+      }
+      if (!Array.isArray(parsed)) {
+        res.status(502).json({ ok: false, error: "Model did not return a valid JSON array." });
+        return;
+      }
+
+      const validIds = new Set(sanitized.map((s) => s.videoId));
+      const results = parsed
+        .map((item: any) => {
+          if (!item || typeof item !== "object") return null;
+          const videoId = typeof item.videoId === "string" ? item.videoId.trim() : "";
+          const lat = Number(item.lat);
+          const lon = Number(item.lon ?? item.lng);
+          if (!videoId || !validIds.has(videoId)) return null;
+          if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
+          if (lat < -90 || lat > 90 || lon < -180 || lon > 180) return null;
+          if (Math.abs(lat) < 0.0001 && Math.abs(lon) < 0.0001) return null;
+          const conf = Number(item.confidence);
+          return {
+            videoId,
+            placeName: (typeof item.placeName === "string" ? item.placeName.trim().slice(0, 140) : "") || `${lat.toFixed(4)}, ${lon.toFixed(4)}`,
+            lat: Math.round(lat * 1e6) / 1e6,
+            lon: Math.round(lon * 1e6) / 1e6,
+            confidence: Number.isFinite(conf) ? Math.max(0, Math.min(1, Math.round(conf * 100) / 100)) : 0.65,
+            reasoning: (typeof item.reasoning === "string" ? item.reasoning.trim().slice(0, 240) : "") || "Inferred from folder and timeline clues.",
+          };
+        })
+        .filter((x): x is NonNullable<typeof x> => x !== null);
+
+      res.json({ ok: true, model, results });
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "Failed to run deep GPS refinement.";
       res.status(502).json({ ok: false, error: msg });
     }
   });

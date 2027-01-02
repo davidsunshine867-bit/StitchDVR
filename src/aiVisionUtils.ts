@@ -125,6 +125,25 @@ export interface AiVisionConfig {
   videoSamplingMode: AiVideoSamplingMode;
   confidenceThreshold: number;
   concurrency: number;
+  // Auto-detected model diagnostics (populated during Test & Connect)
+  detectedContextSize?: number | null;
+  detectedMaxContextSize?: number | null;
+  detectedVisionCapable?: boolean | null;
+  detectedModelInfo?: string | null;
+  /** Manual override to enable Visual Search even when auto-detection reports non-vision. */
+  manualVisionOverride: boolean;
+}
+
+export interface ModelDiagnostics {
+  id: string;
+  contextSize: number | null;
+  maxContextSize: number | null;
+  visionCapable: boolean | null;
+  type?: string;
+  quantization?: string;
+  architecture?: string;
+  state?: string;
+  summary?: string;
 }
 
 export interface AiVisionMatchResult {
@@ -175,6 +194,11 @@ export const DEFAULT_AI_VISION_CONFIG: AiVisionConfig = {
   videoSamplingMode: 'thumbnail',
   confidenceThreshold: 60,
   concurrency: 1,
+  detectedContextSize: null,
+  detectedMaxContextSize: null,
+  detectedVisionCapable: null,
+  detectedModelInfo: null,
+  manualVisionOverride: false,
 };
 
 export function isLlmConnected(config?: AiVisionConfig | null): boolean {
@@ -195,6 +219,70 @@ export function isLlmConnected(config?: AiVisionConfig | null): boolean {
     return true;
   }
   return false;
+}
+
+const VISION_NAME_REGEX =
+  /(?:^|[-_/.:\s])(vl|vlm|vision|llava|pixtral|gemma[-_]?3|gemma[-_]?4|minicpm[-_]?v|internvl|moondream|bakllava|cogvlm|idefics|qwen[\d.]*[-_]?vl|phi[-_\d.]*vision|llama[-_]?3\.2[-_]?[\d]*b?[-_]?vision|mistral[-_]?small[-_]?3\.1|omni|paligemma|molmo|smolvlm)(?:$|[-_/.:\s])/i;
+
+export function detectVisionCapability(
+  modelId: string,
+  meta?: {
+    type?: unknown;
+    capabilities?: unknown;
+    modalities?: unknown;
+    architecture?: unknown;
+    projector_info?: unknown;
+  },
+): boolean {
+  if (meta) {
+    const t = String(meta.type || '').toLowerCase();
+    if (t === 'vlm' || t.includes('vision') || t.includes('multimodal')) return true;
+    const caps = Array.isArray(meta.capabilities)
+      ? meta.capabilities.map((c) => String(c).toLowerCase())
+      : [];
+    if (caps.some((c) => c.includes('vision') || c.includes('image') || c === 'vlm')) {
+      return true;
+    }
+    if (meta.projector_info && typeof meta.projector_info === 'object' && Object.keys(meta.projector_info as object).length > 0) {
+      return true;
+    }
+    const arch = String(meta.architecture || '').toLowerCase();
+    if (arch.includes('vl') || arch.includes('vision') || arch.includes('llava')) {
+      return true;
+    }
+    const mods = Array.isArray(meta.modalities)
+      ? meta.modalities.map((m) => String(m).toLowerCase())
+      : [];
+    if (mods.includes('image') || mods.includes('vision')) return true;
+    // Explicitly declared text-only LLM in LM Studio /api/v0/models
+    if (t === 'llm' && caps.length > 0 && !caps.some((c) => c.includes('vision') || c.includes('image'))) {
+      return false;
+    }
+  }
+  return VISION_NAME_REGEX.test(modelId || '');
+}
+
+/**
+ * Returns true if Visual Search UI & execution should be enabled.
+ * Strictly requires an active LLM connection AND either a vision-capable model
+ * (auto-detected) or the user's explicit manualVisionOverride toggle.
+ */
+export function isVisualSearchEnabled(config?: AiVisionConfig | null): boolean {
+  const cfg = config ?? getAiVisionConfig();
+  if (!isLlmConnected(cfg)) return false;
+  if (cfg.provider === 'gemini_server') return false;
+  if (cfg.manualVisionOverride) return true;
+  if (cfg.detectedVisionCapable === false) return false;
+  return true;
+}
+
+export function formatContextSize(tokens?: number | null): string {
+  if (!tokens || !Number.isFinite(tokens) || tokens <= 0) return 'Unknown';
+  if (tokens >= 1024) {
+    const k = tokens / 1024;
+    return `${Number.isInteger(k) ? k : k.toFixed(1)}K (${tokens.toLocaleString()})`;
+  }
+  return tokens.toLocaleString();
 }
 
 export function clampGridDimension(val: number, fallback: number = 10): number {
@@ -236,6 +324,22 @@ export function getAiVisionConfig(): AiVisionConfig {
       gridRows: clampGridDimension(parsed?.gridRows, 10),
       gridShowCoords: parsed?.gridShowCoords !== false,
       gridTwoPassVerify: Boolean(parsed?.gridTwoPassVerify),
+      concurrency: Math.max(1, Math.min(8, Math.round(Number(parsed?.concurrency) || 1))),
+      detectedContextSize:
+        Number.isFinite(Number(parsed?.detectedContextSize)) && Number(parsed?.detectedContextSize) > 0
+          ? Math.round(Number(parsed.detectedContextSize))
+          : null,
+      detectedMaxContextSize:
+        Number.isFinite(Number(parsed?.detectedMaxContextSize)) && Number(parsed?.detectedMaxContextSize) > 0
+          ? Math.round(Number(parsed.detectedMaxContextSize))
+          : null,
+      detectedVisionCapable:
+        typeof parsed?.detectedVisionCapable === 'boolean' ? parsed.detectedVisionCapable : null,
+      detectedModelInfo:
+        typeof parsed?.detectedModelInfo === 'string' && parsed.detectedModelInfo.trim()
+          ? parsed.detectedModelInfo.trim()
+          : null,
+      manualVisionOverride: Boolean(parsed?.manualVisionOverride),
     };
   } catch {
     return { ...DEFAULT_AI_VISION_CONFIG };
@@ -371,25 +475,99 @@ export function normalizeLmStudioBaseUrl(rawUrl: string): string {
   return clean;
 }
 
+function parsePositiveInt(v: unknown): number | null {
+  const n = Number(v);
+  return Number.isFinite(n) && n > 0 ? Math.round(n) : null;
+}
+
+function buildDiagnosticsSummary(diag: ModelDiagnostics): string {
+  const parts: string[] = [];
+  if (diag.type) parts.push(diag.type.toUpperCase());
+  if (diag.architecture) parts.push(diag.architecture);
+  if (diag.quantization) parts.push(diag.quantization);
+  if (diag.state) parts.push(diag.state);
+  return parts.join(' · ');
+}
+
 export async function fetchLmStudioModels(
   baseUrl: string,
   apiKey: string = 'lm-studio',
   timeoutMs: number = 8000
-): Promise<{ ok: boolean; models: string[]; error?: string }> {
+): Promise<{
+  ok: boolean;
+  models: string[];
+  modelsMeta?: Record<string, ModelDiagnostics>;
+  error?: string;
+}> {
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+  const normalizedV1 = normalizeLmStudioBaseUrl(baseUrl);
+  const rootBase = normalizedV1.replace(/\/v1$/i, '');
   try {
-    const url = `${normalizeLmStudioBaseUrl(baseUrl)}/models`;
     const headers: Record<string, string> = {};
     if (apiKey && apiKey.trim()) {
       headers['Authorization'] = `Bearer ${apiKey.trim()}`;
     }
-    const res = await fetch(url, {
+
+    const modelsMeta: Record<string, ModelDiagnostics> = {};
+    const list: string[] = [];
+    const seen = new Set<string>();
+
+    // Prefer LM Studio native /api/v0/models for context length + vision capability + quantization
+    try {
+      const v0Res = await fetch(`${rootBase}/api/v0/models`, {
+        method: 'GET',
+        headers,
+        signal: controller.signal,
+      });
+      if (v0Res.ok) {
+        const v0Data = await v0Res.json();
+        const items = Array.isArray(v0Data?.data) ? v0Data.data : [];
+        for (const m of items) {
+          const id = String(m?.id || '').trim();
+          if (!id) continue;
+          const loadedCtx = parsePositiveInt(m?.loaded_context_length ?? m?.context_length);
+          const maxCtx = parsePositiveInt(m?.max_context_length ?? m?.context_length);
+          const typeStr = typeof m?.type === 'string' ? m.type : undefined;
+          const vision =
+            typeStr?.toLowerCase() === 'vlm'
+              ? true
+              : detectVisionCapability(id, {
+                  type: m?.type,
+                  capabilities: m?.capabilities,
+                  architecture: m?.arch ?? m?.architecture,
+                });
+          const diag: ModelDiagnostics = {
+            id,
+            contextSize: loadedCtx ?? maxCtx,
+            maxContextSize: maxCtx,
+            visionCapable: vision,
+            type: typeStr,
+            quantization: typeof m?.quantization === 'string' ? m.quantization : undefined,
+            architecture: typeof (m?.arch ?? m?.architecture) === 'string' ? (m.arch ?? m.architecture) : undefined,
+            state: typeof m?.state === 'string' ? m.state : undefined,
+          };
+          diag.summary = buildDiagnosticsSummary(diag);
+          modelsMeta[id] = diag;
+          if (!seen.has(id)) {
+            seen.add(id);
+            // Put currently loaded models first
+            if (diag.state === 'loaded') list.unshift(id);
+            else list.push(id);
+          }
+        }
+      }
+    } catch {
+      // Fall back silently to standard OpenAI-compatible /v1/models below
+    }
+
+    // Standard OpenAI-compatible /v1/models (also merges any missing models)
+    const res = await fetch(`${normalizedV1}/models`, {
       method: 'GET',
       headers,
       signal: controller.signal,
     });
-    if (!res.ok) {
+    if (!res.ok && list.length === 0) {
       const txt = await res.text().catch(() => '');
       return {
         ok: false,
@@ -397,13 +575,45 @@ export async function fetchLmStudioModels(
         error: `LM Studio responded with HTTP ${res.status}${txt ? `: ${txt.slice(0, 140)}` : ''}`,
       };
     }
-    const data = await res.json();
-    const list: string[] = Array.isArray(data?.data)
-      ? data.data.map((m: any) => String(m.id || '')).filter(Boolean)
-      : [];
+    if (res.ok) {
+      const data = await res.json();
+      const items = Array.isArray(data?.data) ? data.data : [];
+      for (const m of items) {
+        const id = String(m?.id || '').trim();
+        if (!id) continue;
+        if (!seen.has(id)) {
+          seen.add(id);
+          list.push(id);
+        }
+        if (!modelsMeta[id]) {
+          const ctx = parsePositiveInt(
+            m?.loaded_context_length ??
+              m?.context_length ??
+              m?.max_model_len ??
+              m?.max_context_length ??
+              m?.meta?.n_ctx_train ??
+              m?.meta?.context_length,
+          );
+          const diag: ModelDiagnostics = {
+            id,
+            contextSize: ctx,
+            maxContextSize: parsePositiveInt(m?.max_context_length ?? m?.meta?.n_ctx_train) ?? ctx,
+            visionCapable: detectVisionCapability(id, {
+              type: m?.type,
+              capabilities: m?.capabilities,
+              architecture: m?.architecture ?? m?.arch,
+            }),
+          };
+          diag.summary = buildDiagnosticsSummary(diag);
+          modelsMeta[id] = diag;
+        }
+      }
+    }
+
     return {
       ok: true,
       models: list,
+      modelsMeta,
       error:
         list.length === 0
           ? 'Connected to LM Studio, but no model is currently loaded.'
@@ -437,11 +647,72 @@ export function normalizeOllamaBaseUrl(rawUrl: string): string {
   return clean;
 }
 
+export async function fetchOllamaModelDiagnostics(
+  baseUrl: string,
+  model: string,
+  apiKey: string = '',
+  timeoutMs: number = 6000,
+): Promise<ModelDiagnostics | null> {
+  if (!model) return null;
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+  const cleanBase = normalizeOllamaBaseUrl(baseUrl);
+  try {
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (apiKey && apiKey.trim()) {
+      headers['Authorization'] = `Bearer ${apiKey.trim()}`;
+    }
+    const res = await fetch(`${cleanBase}/api/show`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ name: model }),
+      signal: controller.signal,
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    const info = data?.model_info && typeof data.model_info === 'object' ? data.model_info : {};
+    let ctx: number | null = null;
+    for (const [k, v] of Object.entries(info)) {
+      if (/context_length$/i.test(k)) {
+        const parsed = parsePositiveInt(v);
+        if (parsed && (!ctx || parsed > ctx)) ctx = parsed;
+      }
+    }
+    const params = String(data?.parameters || '');
+    const numCtxMatch = params.match(/num_ctx\s+(\d+)/i);
+    const loadedCtx = numCtxMatch ? parsePositiveInt(numCtxMatch[1]) : null;
+    const vision = detectVisionCapability(model, {
+      capabilities: data?.capabilities,
+      projector_info: data?.projector_info,
+      architecture: data?.details?.family,
+    });
+    const diag: ModelDiagnostics = {
+      id: model,
+      contextSize: loadedCtx ?? ctx,
+      maxContextSize: ctx,
+      visionCapable: vision,
+      quantization: typeof data?.details?.quantization_level === 'string' ? data.details.quantization_level : undefined,
+      architecture: typeof data?.details?.family === 'string' ? data.details.family : undefined,
+    };
+    diag.summary = buildDiagnosticsSummary(diag);
+    return diag;
+  } catch {
+    return null;
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
 export async function fetchOllamaModels(
   baseUrl: string,
   apiKey: string = '',
   timeoutMs: number = 8000
-): Promise<{ ok: boolean; models: string[]; error?: string }> {
+): Promise<{
+  ok: boolean;
+  models: string[];
+  modelsMeta?: Record<string, ModelDiagnostics>;
+  error?: string;
+}> {
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), timeoutMs);
   const cleanBase = normalizeOllamaBaseUrl(baseUrl);
@@ -475,9 +746,19 @@ export async function fetchOllamaModels(
       const v1List: string[] = Array.isArray(v1Data?.data)
         ? v1Data.data.map((m: any) => String(m.id || '')).filter(Boolean)
         : [];
+      const modelsMeta: Record<string, ModelDiagnostics> = {};
+      for (const id of v1List) {
+        modelsMeta[id] = {
+          id,
+          contextSize: null,
+          maxContextSize: null,
+          visionCapable: detectVisionCapability(id),
+        };
+      }
       return {
         ok: true,
         models: v1List,
+        modelsMeta,
         error:
           v1List.length === 0
             ? 'Connected to Ollama, but no models are installed yet (run e.g. ollama pull qwen2.5vl).'
@@ -495,12 +776,27 @@ export async function fetchOllamaModels(
     }
 
     const data = await res.json();
-    const list: string[] = Array.isArray(data?.models)
-      ? data.models.map((m: any) => String(m.name || m.model || '')).filter(Boolean)
-      : [];
+    const rawModels = Array.isArray(data?.models) ? data.models : [];
+    const list: string[] = rawModels
+      .map((m: any) => String(m.name || m.model || ''))
+      .filter(Boolean);
+    const modelsMeta: Record<string, ModelDiagnostics> = {};
+    for (const m of rawModels) {
+      const id = String(m.name || m.model || '').trim();
+      if (!id) continue;
+      modelsMeta[id] = {
+        id,
+        contextSize: null,
+        maxContextSize: null,
+        visionCapable: detectVisionCapability(id, { architecture: m?.details?.family }),
+        quantization: m?.details?.quantization_level,
+        architecture: m?.details?.family,
+      };
+    }
     return {
       ok: true,
       models: list,
+      modelsMeta,
       error:
         list.length === 0
           ? 'Connected to Ollama, but no models are installed yet (run e.g. ollama pull qwen2.5vl).'

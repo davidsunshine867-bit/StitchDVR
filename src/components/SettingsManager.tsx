@@ -99,6 +99,8 @@ import {
 } from "../gpsUtils";
 import AiVisionSettingsModal from "./AiVisionSettingsModal";
 import { AiLlmSettingsSection } from "./AiLlmSettingsSection";
+import { AiGpsDashboardModal, AiGpsDashboardTab } from "./AiGpsDashboardModal";
+import { getRegisteredEngineVideos } from "../aiGpsEngine";
 import { RifeExportPanel } from "./RifeExportModal";
 import { HotkeySettingsCard } from "./HotkeySettingsCard";
 import { FilmstripSettingsCard } from "./FilmstripSettingsCard";
@@ -1687,6 +1689,8 @@ export default function SettingsManager({
   const [selectedGroupCategory, setSelectedGroupCategory] = useState<string>("all");
   const [aiVisionConfig, setAiVisionConfig] = useState<AiVisionConfig>(() => getAiVisionConfig());
   const [isAiVisionModalOpen, setIsAiVisionModalOpen] = useState<boolean>(false);
+  const [aiDashboardOpen, setAiDashboardOpen] = useState<boolean>(false);
+  const [aiDashboardTab, setAiDashboardTab] = useState<AiGpsDashboardTab>("dashboard");
 
   const [perfSettings, setPerfSettings] = useState<VideoPerformanceSettings>(() =>
     getPerformanceSettings(),
@@ -10425,6 +10429,10 @@ export default function SettingsManager({
               )}
               <AiLlmSettingsSection
                 onOpenVisualSettings={() => setIsAiVisionModalOpen(true)}
+                onOpenDashboard={(tab = "dashboard") => {
+                  setAiDashboardTab(tab);
+                  setAiDashboardOpen(true);
+                }}
                 onConfigUpdated={(next) => setAiVisionConfig(next)}
               />
             </div>
@@ -11035,6 +11043,13 @@ export default function SettingsManager({
         isOpen={isAiVisionModalOpen}
         onClose={() => setIsAiVisionModalOpen(false)}
         onConfigUpdated={(next) => setAiVisionConfig(next)}
+      />
+
+      <AiGpsDashboardModal
+        isOpen={aiDashboardOpen}
+        onClose={() => setAiDashboardOpen(false)}
+        videos={getRegisteredEngineVideos()}
+        initialTab={aiDashboardTab}
       />
     </div>
   );

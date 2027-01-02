@@ -8,6 +8,7 @@ import {
 } from "./gpsUtils";
 import { ensureOfflineCitiesLoaded, searchOfflineCities, OfflineCity } from "./map/offlineMapData";
 import { safeLocalStorage } from "./utils";
+import { recordGpsHistoryBatch } from "./gpsHistorianStore";
 
 export const MANUAL_GPS_OVERRIDES_UPDATED_EVENT = "stitch-manual-gps-overrides-updated";
 
@@ -312,6 +313,22 @@ export async function saveManualGpsOverride(
   }
 
   flushManualOverridesNow();
+  recordGpsHistoryBatch(
+    saved.map((s) => ({
+      videoId: s.videoId,
+      fileName: (s.filePath || "").split(/[/\\]/).pop() || s.key.split("/").pop() || "Media",
+      folderPath: (s.filePath || "").replace(/\\/g, "/").split("/").slice(0, -1).join("/"),
+      action: "manual_placed",
+      previousSource: s.previousSource || "none",
+      newSource: "manual",
+      lat: s.lat,
+      lon: s.lng,
+      placeName: s.locationName || null,
+      confidence: 1.0,
+      details: "User placed or edited GPS pin manually",
+      timestamp: now,
+    })),
+  );
   if (typeof window !== "undefined") {
     window.dispatchEvent(
       new CustomEvent(MANUAL_GPS_OVERRIDES_UPDATED_EVENT, {
@@ -407,6 +424,17 @@ export async function revertManualGpsOverride(
 
   if (removedAny) {
     flushManualOverridesNow();
+    recordGpsHistoryBatch(
+      items
+        .filter((it) => revertedIds.includes(it.id))
+        .map((it) => ({
+          video: it as any,
+          action: "manual_reverted",
+          previousSource: "manual",
+          newSource: (it as any).gpsSource || "none",
+          details: "Reverted manual GPS override",
+        })),
+    );
     if (typeof window !== "undefined") {
       window.dispatchEvent(
         new CustomEvent(MANUAL_GPS_OVERRIDES_UPDATED_EVENT, {

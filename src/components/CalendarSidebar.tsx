@@ -18,7 +18,7 @@ import {
   AiVisionProgress,
   getAiVisionConfig,
   getAiProviderDisplayName,
-  isLlmConnected,
+  isVisualSearchEnabled,
   runAiVisionSearch,
 } from '../aiVisionUtils';
 import {
@@ -689,7 +689,7 @@ export default function CalendarSidebar({
   }, [dateFilteredVideos, daypartFilter]);
 
   const handleRunSidebarAiScan = useCallback(async () => {
-    if (!isLlmConnected(aiConfig)) {
+    if (!isVisualSearchEnabled(aiConfig)) {
       return;
     }
     const q = (searchInput || searchQuery || "").trim();
@@ -1574,8 +1574,8 @@ export default function CalendarSidebar({
             </button>
           </div>
 
-          {/* Optional AI Visual Search Hook Bar — strictly hidden unless LLM is connected & enabled */}
-          {isLlmConnected(aiConfig) && (
+          {/* Optional AI Visual Search Hook Bar — hidden unless LLM is connected & vision-enabled (or manually overridden) */}
+          {isVisualSearchEnabled(aiConfig) && (
             <div className="flex items-center gap-1 w-full min-w-0">
               <button
                 type="button"

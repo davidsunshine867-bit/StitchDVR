@@ -53,6 +53,7 @@ import {
   Link2,
   Link2Off,
   ArrowLeft,
+  Activity,
 } from "lucide-react";
 import { getVideoAbsoluteOrRelativePath, getVideoFolderFromVideo } from "../contextMenuTypes";
 import { Album, MapAlbumFilterState, VideoFile, isYouTubeAlbum } from "../types";
@@ -94,6 +95,8 @@ import { getManualGpsOverride } from "../gpsManualStore";
 import { useLlmConnection } from "../aiGpsService";
 import { AI_GPS_UPDATED_EVENT, getAiGpsCount } from "../aiGpsStore";
 import { AiGpsReviewModal } from "./AiGpsReviewModal";
+import { AiGpsDashboardModal, ManagedPinCandidate } from "./AiGpsDashboardModal";
+import { registerEngineVideos, setAiGpsEngineActiveView } from "../aiGpsEngine";
 import { Virtuoso, VirtuosoHandle, type StateSnapshot } from "react-virtuoso";
 import type { GlobeOrbitSnapshot } from "./WorldGlobe3DCanvas";
 import {
@@ -1204,6 +1207,12 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
   const [aiSavedCount, setAiSavedCount] = useState<number>(() => getAiGpsCount());
   const [aiReviewOpen, setAiReviewOpen] = useState(false);
   const [aiReviewAutoRun, setAiReviewAutoRun] = useState(false);
+  const [aiDashboardOpen, setAiDashboardOpen] = useState(false);
+
+  useEffect(() => {
+    setAiGpsEngineActiveView("map");
+    return () => setAiGpsEngineActiveView("other");
+  }, []);
 
   useEffect(() => {
     const sync = () => setAiSavedCount(getAiGpsCount());
@@ -1885,6 +1894,25 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
     datasetVersion: uploadedDatasetVersion,
     gpsScan,
   } = builtData;
+
+  useEffect(() => {
+    if (allPoints.length === 0 && allUnassignedPoints.length === 0) return;
+    const seen = new Set<string>();
+    const allVids: VideoFile[] = [];
+    for (const p of allPoints) {
+      if (!seen.has(p.video.id)) {
+        seen.add(p.video.id);
+        allVids.push(p.video);
+      }
+    }
+    for (const p of allUnassignedPoints) {
+      if (!seen.has(p.video.id)) {
+        seen.add(p.video.id);
+        allVids.push(p.video);
+      }
+    }
+    registerEngineVideos(allVids);
+  }, [allPoints, allUnassignedPoints]);
 
   // Album-scoped subset computed instantaneously in memory (no rebuild when toggling album checkboxes)
   const albumScopedPoints = useMemo(() => {
@@ -4706,6 +4734,32 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
                   </span>
                 </button>
               )}
+              <button
+                type="button"
+                onClick={() => {
+                  const seen = new Set<string>();
+                  const allVids: VideoFile[] = [];
+                  for (const p of allPoints) {
+                    if (!seen.has(p.video.id)) {
+                      seen.add(p.video.id);
+                      allVids.push(p.video);
+                    }
+                  }
+                  for (const p of allUnassignedPoints) {
+                    if (!seen.has(p.video.id)) {
+                      seen.add(p.video.id);
+                      allVids.push(p.video);
+                    }
+                  }
+                  registerEngineVideos(allVids);
+                  setAiDashboardOpen(true);
+                }}
+                className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 border border-cyan-500/30 text-cyan-200 text-[11px] font-medium cursor-pointer transition-colors"
+                title="Open AI GPS Dashboard, Pin Manager (ExifTool batch save), and GPS Historian"
+              >
+                <Activity className="w-3.5 h-3.5 text-cyan-300" />
+                <span className="hidden xl:inline">AI Dashboard</span>
+              </button>
             </>
           )}
 
@@ -7405,6 +7459,39 @@ const WorldMapView: React.FC<WorldMapViewProps> = ({
         onApplied={() => {
           setAiSavedCount(getAiGpsCount());
         }}
+      />
+      <AiGpsDashboardModal
+        isOpen={aiDashboardOpen}
+        onClose={() => setAiDashboardOpen(false)}
+        videos={(() => {
+          const seen = new Set<string>();
+          const out: VideoFile[] = [];
+          const push = (v: VideoFile) => {
+            if (!v || seen.has(v.id)) return;
+            seen.add(v.id);
+            out.push(v);
+          };
+          for (const p of albumScopedPoints) push(p.video);
+          for (const p of albumScopedUnassignedPoints) push(p.video);
+          if (selectedAlbumIds === null || localAlbums.length === 0) {
+            for (const v of videos) push(v);
+          }
+          return out;
+        })()}
+        extraPins={allPoints.map(
+          (pt): ManagedPinCandidate => ({
+            video: pt.video,
+            lat: pt.coords.lat,
+            lon: pt.coords.lng,
+            source:
+              pt.gpsSource ||
+              (pt.isCalculated ? "inferred" : "exif"),
+            placeName: pt.gpsPlaceName || pt.locationLabel,
+            confidence: pt.gpsConfidence,
+            reasoning: pt.gpsReasoning || (pt.calcMatch ? `Interpolated from ${pt.calcMatch.sourceVideoName}` : null),
+            folderPath: getItemFolderPath(pt.video) || pt.video.relativePath || "(Root)",
+          }),
+        )}
       />
     </div>
   );

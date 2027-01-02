@@ -75,7 +75,7 @@ import {
   AiVisionProgress,
   getAiVisionConfig,
   getAiProviderDisplayName,
-  isLlmConnected,
+  isVisualSearchEnabled,
   runAiVisionSearch,
 } from '../aiVisionUtils';
 import AiVisionSettingsModal from './AiVisionSettingsModal';
@@ -1491,18 +1491,18 @@ export default function ThumbnailGridView({
                 value={searchQuery}
                 onChange={(e) => onSearchQueryChange(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter' && aiSearchMode && isLlmConnected(aiConfig)) {
+                  if (e.key === 'Enter' && aiSearchMode && isVisualSearchEnabled(aiConfig)) {
                     e.preventDefault();
                     handleRunAiScan();
                   }
                 }}
                 placeholder={
-                  aiSearchMode && isLlmConnected(aiConfig)
+                  aiSearchMode && isVisualSearchEnabled(aiConfig)
                     ? 'AI Visual Search: e.g. "Find a picture of a track light head"...'
                     : 'Search filenames, folders, or partial words...'
                 }
                 className={`w-full bg-zinc-950 border rounded-lg pl-8 pr-8 py-1.5 text-xs font-mono text-zinc-100 placeholder:text-zinc-500 focus:outline-none transition-colors ${
-                  aiSearchMode && isLlmConnected(aiConfig)
+                  aiSearchMode && isVisualSearchEnabled(aiConfig)
                     ? 'border-emerald-500/70 focus:border-emerald-400'
                     : 'border-zinc-800 focus:border-blue-500'
                 }`}
@@ -1556,8 +1556,8 @@ export default function ThumbnailGridView({
               <span>Folders</span>
             </button>
 
-            {/* AI Visual Search Controls — strictly hidden unless LLM is connected & enabled */}
-            {isLlmConnected(aiConfig) && (
+            {/* AI Visual Search Controls — hidden unless LLM is connected & vision-enabled (or manually overridden) */}
+            {isVisualSearchEnabled(aiConfig) && (
               <div className="flex items-center bg-zinc-950 border border-zinc-800 rounded-lg p-0.5 shrink-0">
                 <button
                   type="button"

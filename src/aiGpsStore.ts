@@ -3,6 +3,8 @@ import { GPS_SOURCE_PRECEDENCE, type GpsSource, type VideoFile } from "./types";
 import { getManualGpsOverride } from "./gpsManualStore";
 import { getItemFolderPath, normalizeGpsInput } from "./gpsUtils";
 import { safeLocalStorage } from "./utils";
+import { recordGpsHistoryBatch } from "./gpsHistorianStore";
+import { updateCachedMediaDetailsGps } from "./mediaDetailsCache";
 
 export const AI_GPS_UPDATED_EVENT = "stitch-ai-gps-updated";
 
@@ -27,6 +29,7 @@ export interface AiCalculatedGpsItemRecord {
   key: string;
   idKey?: string | null;
   videoId?: string;
+  fileName?: string;
   folderPath: string;
   placeName: string;
   lat: number;
@@ -34,6 +37,7 @@ export interface AiCalculatedGpsItemRecord {
   confidence: number;
   reasoning: string;
   gpsSource: "ai_calculated";
+  pass?: 1 | 2;
   model?: string;
   albumId?: string;
   updatedAt: number;
@@ -233,6 +237,16 @@ export function getAiGpsCount(): number {
   return folderRecords.size;
 }
 
+export function getAiGpsItemCount(): number {
+  hydrateSyncIfNeeded();
+  return itemRecordsByKey.size;
+}
+
+export function getAllAiGpsItemRecords(): AiCalculatedGpsItemRecord[] {
+  hydrateSyncIfNeeded();
+  return Array.from(itemRecordsByKey.values()).sort((a, b) => b.updatedAt - a.updatedAt);
+}
+
 export function getAiGpsForVideo(
   video: Partial<VideoFile> | null | undefined,
 ): AiCalculatedGpsItemRecord | AiCalculatedGpsFolderRecord | null {
@@ -319,6 +333,25 @@ export function applyAiCalculatedGpsBatch(
     appliedFolders++;
   }
 
+  const historyInputs: Parameters<typeof recordGpsHistoryBatch>[0] = [];
+  for (const folderRec of suggestionByFolderKey.values()) {
+    historyInputs.push({
+      fileName: "(Folder Anchor)",
+      folderPath: folderRec.folderPath,
+      action: "ai_pass1_anchor",
+      previousSource: "none",
+      newSource: "ai_calculated",
+      lat: folderRec.lat,
+      lon: folderRec.lon,
+      placeName: folderRec.placeName,
+      confidence: folderRec.confidence,
+      reasoning: folderRec.reasoning,
+      model: folderRec.model,
+      details: "Pass 1 fast folder-tree anchor",
+      timestamp: now,
+    });
+  }
+
   for (const v of videos) {
     if (!v) continue;
     const folderKey = normalizeFolderKey(getItemFolderPath(v));
@@ -351,6 +384,7 @@ export function applyAiCalculatedGpsBatch(
       key,
       idKey,
       videoId: v.id,
+      fileName: v.name,
       folderPath: folderRec.folderPath,
       placeName: folderRec.placeName,
       lat: folderRec.lat,
@@ -358,6 +392,7 @@ export function applyAiCalculatedGpsBatch(
       confidence: folderRec.confidence,
       reasoning: folderRec.reasoning,
       gpsSource: "ai_calculated",
+      pass: 1,
       model: folderRec.model,
       albumId: folderRec.albumId,
       updatedAt: now,
@@ -377,6 +412,10 @@ export function applyAiCalculatedGpsBatch(
     appliedItems++;
   }
 
+  if (historyInputs.length > 0) {
+    recordGpsHistoryBatch(historyInputs);
+  }
+
   if (appliedFolders > 0 || appliedItems > 0) {
     flushAiGpsStoreNow();
     emitAiGpsUpdated({
@@ -390,14 +429,263 @@ export function applyAiCalculatedGpsBatch(
   return { appliedFolders, appliedItems, skippedHigherPriority };
 }
 
+export interface SaveAiItemRefinementInput {
+  video: VideoFile;
+  placeName: string;
+  lat: number;
+  lon: number;
+  confidence: number;
+  reasoning: string;
+  model?: string;
+  albumId?: string;
+}
+
+/**
+ * Saves Pass 2 detective item-level GPS refinements without overwriting Manual or EXIF pins.
+ * Logs every refinement into the GPS Historian.
+ */
+export function applyAiCalculatedItemRefinements(
+  items: SaveAiItemRefinementInput[],
+  options?: { overwriteHigherPriority?: boolean },
+): { applied: number; skipped: number } {
+  hydrateSyncIfNeeded();
+  const now = Date.now();
+  const forceOverwrite = Boolean(options?.overwriteHigherPriority);
+  let applied = 0;
+  let skipped = 0;
+  const historyInputs: Parameters<typeof recordGpsHistoryBatch>[0] = [];
+
+  for (const entry of items) {
+    const v = entry?.video;
+    if (!v || !Number.isFinite(entry.lat) || !Number.isFinite(entry.lon)) {
+      skipped++;
+      continue;
+    }
+    const hasManual = Boolean(getManualGpsOverride(v)) || v.gpsSource === "manual";
+    const hasExif =
+      v.gpsSource === "exif" ||
+      (!v.gpsSource && Boolean(normalizeGpsInput(v.gps)));
+    const currentSource: GpsSource = hasManual
+      ? "manual"
+      : hasExif
+        ? "exif"
+        : v.gpsSource === "ai_calculated"
+          ? "ai_calculated"
+          : v.gpsSource === "inferred"
+            ? "inferred"
+            : "none";
+
+    if (!canOverwriteGpsSource(currentSource, "ai_calculated", forceOverwrite)) {
+      skipped++;
+      continue;
+    }
+
+    const lat = Math.max(-90, Math.min(90, Math.round(entry.lat * 1e6) / 1e6));
+    const lon = Math.max(-180, Math.min(180, Math.round(entry.lon * 1e6) / 1e6));
+    const confidence = Number.isFinite(entry.confidence)
+      ? Math.max(0, Math.min(1, Math.round(entry.confidence * 100) / 100))
+      : 0.65;
+    const placeName = (entry.placeName || `${lat.toFixed(4)}, ${lon.toFixed(4)}`).trim().slice(0, 140);
+    const reasoning = (entry.reasoning || "Refined via Pass 2 timeline and folder detective analysis.")
+      .trim()
+      .slice(0, 260);
+    const folderPath = getItemFolderPath(v) || v.relativePath || "";
+
+    const key = buildItemFileKey(v);
+    const idKey = buildItemIdentityKey(v);
+    const rec: AiCalculatedGpsItemRecord = {
+      key,
+      idKey,
+      videoId: v.id,
+      fileName: v.name,
+      folderPath,
+      placeName,
+      lat,
+      lon,
+      confidence,
+      reasoning,
+      gpsSource: "ai_calculated",
+      pass: 2,
+      model: entry.model,
+      albumId: entry.albumId,
+      updatedAt: now,
+    };
+    if (key) itemRecordsByKey.set(key, rec);
+    if (idKey) itemRecordsByIdentity.set(idKey, rec);
+
+    try {
+      v.gpsSource = "ai_calculated";
+      v.gpsConfidence = confidence;
+      v.gpsReasoning = reasoning;
+      v.gpsPlaceName = placeName;
+      v.locationName = placeName;
+    } catch {
+      // ignore frozen objects
+    }
+
+    historyInputs.push({
+      video: v,
+      folderPath,
+      action: "ai_pass2_refined",
+      previousSource: currentSource,
+      newSource: "ai_calculated",
+      lat,
+      lon,
+      placeName,
+      confidence,
+      reasoning,
+      model: entry.model,
+      details: "Pass 2 deep detective refinement",
+      timestamp: now,
+    });
+    applied++;
+  }
+
+  if (historyInputs.length > 0) recordGpsHistoryBatch(historyInputs);
+  if (applied > 0) {
+    flushAiGpsStoreNow();
+    emitAiGpsUpdated({ action: "refine", applied, skipped });
+  }
+  return { applied, skipped };
+}
+
+export function deleteAiGpsForItems(videos: VideoFile[]): number {
+  hydrateSyncIfNeeded();
+  let removed = 0;
+  const now = Date.now();
+  const historyInputs: Parameters<typeof recordGpsHistoryBatch>[0] = [];
+  for (const v of videos) {
+    if (!v) continue;
+    const key = buildItemFileKey(v);
+    const idKey = buildItemIdentityKey(v);
+    const existing = (key && itemRecordsByKey.get(key)) || (idKey && itemRecordsByIdentity.get(idKey)) || null;
+    if (existing) {
+      if (key) itemRecordsByKey.delete(key);
+      if (existing.key) itemRecordsByKey.delete(existing.key);
+      if (existing.idKey) itemRecordsByIdentity.delete(existing.idKey);
+      if (idKey) itemRecordsByIdentity.delete(idKey);
+      removed++;
+      historyInputs.push({
+        video: v,
+        action: "ai_deleted",
+        previousSource: "ai_calculated",
+        newSource: "none",
+        lat: existing.lat,
+        lon: existing.lon,
+        placeName: existing.placeName,
+        details: "Removed AI calculated item GPS record",
+        timestamp: now,
+      });
+    }
+    try {
+      if (v.gpsSource === "ai_calculated") {
+        v.gpsSource = "none";
+        v.gpsConfidence = undefined;
+        v.gpsReasoning = null;
+        v.gpsPlaceName = null;
+      }
+    } catch {
+      // ignore frozen
+    }
+  }
+  if (historyInputs.length > 0) recordGpsHistoryBatch(historyInputs);
+  if (removed > 0) {
+    flushAiGpsStoreNow();
+    emitAiGpsUpdated({ action: "delete_items", removed });
+  }
+  return removed;
+}
+
+/**
+ * Promotes selected pins (AI Calculated, Inferred, or Manual) into real EXIF GPS records
+ * in StitchDVR after ExifTool writes coordinates into file metadata (or user confirms script run).
+ */
+export function promotePinsToExif(
+  targets: Array<{
+    video: VideoFile;
+    lat: number;
+    lon: number;
+    placeName?: string | null;
+    previousSource?: GpsSource;
+    details?: string;
+  }>,
+): number {
+  hydrateSyncIfNeeded();
+  const now = Date.now();
+  let promoted = 0;
+  let aiDirty = false;
+  const historyInputs: Parameters<typeof recordGpsHistoryBatch>[0] = [];
+
+  for (const t of targets) {
+    const v = t?.video;
+    if (!v || !Number.isFinite(t.lat) || !Number.isFinite(t.lon)) continue;
+    const lat = Math.max(-90, Math.min(90, Math.round(t.lat * 1e6) / 1e6));
+    const lon = Math.max(-180, Math.min(180, Math.round(t.lon * 1e6) / 1e6));
+    const key = buildItemFileKey(v);
+    const idKey = buildItemIdentityKey(v);
+
+    // Clear item-level AI override so EXIF becomes the authoritative source
+    if (key && itemRecordsByKey.delete(key)) aiDirty = true;
+    if (idKey && itemRecordsByIdentity.delete(idKey)) aiDirty = true;
+
+    updateCachedMediaDetailsGps(v, { lat, lng: lon });
+    try {
+      v.gps = { lat, lng: lon };
+      v.gpsSource = "exif";
+      v.gpsConfidence = 1.0;
+      if (t.placeName) v.locationName = t.placeName;
+    } catch {
+      // ignore frozen objects
+    }
+
+    historyInputs.push({
+      video: v,
+      action: "saved_to_exif",
+      previousSource: t.previousSource || "ai_calculated",
+      newSource: "exif",
+      lat,
+      lon,
+      placeName: t.placeName || v.locationName || null,
+      confidence: 1.0,
+      details: t.details || "Saved to file metadata as Real GPS (EXIF)",
+      timestamp: now,
+    });
+    promoted++;
+  }
+
+  if (historyInputs.length > 0) recordGpsHistoryBatch(historyInputs);
+  if (aiDirty || promoted > 0) {
+    flushAiGpsStoreNow();
+    emitAiGpsUpdated({ action: "promoted_to_exif", promoted });
+  }
+  return promoted;
+}
+
 export function deleteAiGpsForFolders(folderPaths: string[]): number {
   hydrateSyncIfNeeded();
   const keys = new Set(folderPaths.map(normalizeFolderKey).filter(Boolean));
   if (keys.size === 0) return 0;
 
   let removed = 0;
+  const now = Date.now();
+  const historyInputs: Parameters<typeof recordGpsHistoryBatch>[0] = [];
   for (const key of keys) {
-    if (folderRecords.delete(key)) removed++;
+    const rec = folderRecords.get(key);
+    if (rec && folderRecords.delete(key)) {
+      removed++;
+      historyInputs.push({
+        fileName: "(Folder Anchor)",
+        folderPath: rec.folderPath,
+        action: "ai_deleted",
+        previousSource: "ai_calculated",
+        newSource: "none",
+        lat: rec.lat,
+        lon: rec.lon,
+        placeName: rec.placeName,
+        details: "Removed saved AI folder anchor",
+        timestamp: now,
+      });
+    }
   }
   for (const [k, rec] of itemRecordsByKey.entries()) {
     if (keys.has(normalizeFolderKey(rec.folderPath))) {
@@ -405,6 +693,7 @@ export function deleteAiGpsForFolders(folderPaths: string[]): number {
       if (rec.idKey) itemRecordsByIdentity.delete(rec.idKey);
     }
   }
+  if (historyInputs.length > 0) recordGpsHistoryBatch(historyInputs);
   if (removed > 0) {
     flushAiGpsStoreNow();
     emitAiGpsUpdated({ action: "delete", removed });
@@ -415,6 +704,20 @@ export function deleteAiGpsForFolders(folderPaths: string[]): number {
 export function clearAllAiCalculatedGps(): number {
   hydrateSyncIfNeeded();
   const count = folderRecords.size;
+  const now = Date.now();
+  if (count > 0) {
+    recordGpsHistoryBatch([
+      {
+        fileName: "(All Folders)",
+        folderPath: "",
+        action: "ai_deleted",
+        previousSource: "ai_calculated",
+        newSource: "none",
+        details: `Cleared all ${count} saved AI GPS folder records`,
+        timestamp: now,
+      },
+    ]);
+  }
   folderRecords.clear();
   itemRecordsByKey.clear();
   itemRecordsByIdentity.clear();

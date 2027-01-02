@@ -19,6 +19,7 @@ import {
   Play,
   SlidersHorizontal,
   Waves,
+  History,
   X,
 } from "lucide-react";
 import { Album, VideoFile } from "../types";
@@ -46,6 +47,11 @@ import {
   MANUAL_GPS_OVERRIDES_UPDATED_EVENT,
   getManualGpsOverride,
 } from "../gpsManualStore";
+import {
+  GPS_HISTORIAN_UPDATED_EVENT,
+  getGpsHistoryActionLabel,
+  getGpsHistoryForVideo,
+} from "../gpsHistorianStore";
 import {
   getKeepOriginalBackupSetting,
   writeDateMetadataBatch,
@@ -369,12 +375,14 @@ export const AdvancedInfoPanel: React.FC<AdvancedInfoPanelProps> = ({
     window.addEventListener(MEDIA_DETAILS_UPDATED_EVENT, onUpdated);
     window.addEventListener(MANUAL_GPS_OVERRIDES_UPDATED_EVENT, onOverrideOrRerun);
     window.addEventListener(RERUN_GPS_INFERENCE_EVENT, onOverrideOrRerun);
+    window.addEventListener(GPS_HISTORIAN_UPDATED_EVENT, onOverrideOrRerun);
     setEditingTimeField(null);
     return () => {
       isOld = true;
       window.removeEventListener(MEDIA_DETAILS_UPDATED_EVENT, onUpdated);
       window.removeEventListener(MANUAL_GPS_OVERRIDES_UPDATED_EVENT, onOverrideOrRerun);
       window.removeEventListener(RERUN_GPS_INFERENCE_EVENT, onOverrideOrRerun);
+      window.removeEventListener(GPS_HISTORIAN_UPDATED_EVENT, onOverrideOrRerun);
     };
   }, [video?.id]);
 
@@ -1401,6 +1409,29 @@ export const AdvancedInfoPanel: React.FC<AdvancedInfoPanelProps> = ({
                   </div>
                 </div>
               )}
+
+              {(() => {
+                const fileHistory = getGpsHistoryForVideo(video).slice(0, 6);
+                if (fileHistory.length === 0) return null;
+                return (
+                  <div className="pt-1.5 border-t border-zinc-800/70 space-y-1">
+                    <span className="text-[9.5px] uppercase tracking-wide text-zinc-500 font-semibold flex items-center gap-1">
+                      <History className="w-3 h-3 text-cyan-400" />
+                      <span>GPS History ({fileHistory.length})</span>
+                    </span>
+                    <div className="space-y-1">
+                      {fileHistory.map((h) => (
+                        <div key={h.id} className="text-[10px] font-mono text-zinc-400 flex items-center justify-between gap-2">
+                          <span className="text-zinc-200 truncate">{getGpsHistoryActionLabel(h.action)}</span>
+                          <span className="text-zinc-500 shrink-0 tabular-nums">
+                            {new Date(h.timestamp).toLocaleDateString()}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })()}
 
               {matchingAlbums.length > 0 && (
                 <div className="mt-auto pt-1.5 border-t border-zinc-800/70">
